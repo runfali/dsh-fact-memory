@@ -11,3 +11,6 @@ Thumbs.db
 *.db-shm
 /backups/
 /exports/
+
+# Scratch output from the read-only audit/metrics runners
+.tmp-report*/

@@ -8,7 +8,7 @@
  * inferred content become proposals instead of facts.
  */
 
-import { judgeFact } from "./quality.js";
+import { judgeFact, judgePredicate } from "./quality.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
 import { casefold, normValue } from "./util.js";
 
@@ -102,7 +102,14 @@ export function buildRepairPrompt({ previous, error, text }) {
   ].join("\n");
 }
 
-export function buildExtractPrompt({ text, prior = "", maxFacts = 8, knownEntities = [] }) {
+export function buildExtractPrompt({
+  text,
+  prior = "",
+  maxFacts = 8,
+  knownEntities = [],
+  knownPredicates = [],
+  entityPredicates = [],
+}) {
   const context = String(prior ?? "").trim();
   // Naming the subjects that already exist is the cheapest normalization lever we
   // have: the rules path already prefers a known name, and without the same hint
@@ -110,9 +117,41 @@ export function buildExtractPrompt({ text, prior = "", maxFacts = 8, knownEntiti
   const known = [...new Set((Array.isArray(knownEntities) ? knownEntities : []).map((name) => String(name ?? "").trim()))]
     .filter((name) => name !== "")
     .slice(0, 40);
+  // Predicate hints are a nudge, not a closed vocabulary. Loose names are dropped
+  // here as well, so a broken name already in the library is never fed back as an
+  // example; the caller normally applies the same filter.
+  const globalNames = [
+    ...new Set(
+      (Array.isArray(knownPredicates) ? knownPredicates : [])
+        .map((name) => String(name ?? "").trim())
+        .filter((name) => name !== "" && judgePredicate(name).ok),
+    ),
+  ].slice(0, 20);
+  const globalFolded = new Set(globalNames.map((name) => casefold(name)));
+  const anchors = (Array.isArray(entityPredicates) ? entityPredicates : [])
+    .map((item) => ({
+      entity: String(item?.entity ?? "").trim(),
+      predicates: [
+        ...new Set(
+          (Array.isArray(item?.predicates) ? item.predicates : [])
+            .map((name) => String(name ?? "").trim())
+            .filter((name) => name !== "" && judgePredicate(name).ok && !globalFolded.has(casefold(name))),
+        ),
+      ].slice(0, 2),
+    }))
+    .filter((item) => item.entity !== "" && item.predicates.length > 0)
+    .slice(0, 3);
+  const hasHints = globalNames.length > 0 || anchors.length > 0;
   return [
     context === "" ? "" : `【上文，仅供参考，不要从中抽取】\n${context}\n`,
     known.length === 0 ? "" : `【已经记过的主体，能对上就逐字照抄，不要再造一个写法】\n${known.join("、").slice(0, 800)}\n`,
+    globalNames.length === 0
+      ? ""
+      : `【已经用过的属性名，能对上就逐字复用，不要换同义词】\n${globalNames.join("、").slice(0, 260)}\n`,
+    anchors.length === 0
+      ? ""
+      : `【文里提到的主体已经用过这些属性，仅作命名参考】\n${anchors.map((item) => `${item.entity}：${item.predicates.join("、")}`).join("\n").slice(0, 220)}\n`,
+    hasHints ? "【命名规则】如果确实是新属性，用同一语言、同一粒度的短名词（2–12 字），不要为了复用硬套；一条事实只表达一个属性。" : "",
     "【待抽取文本】",
     String(text ?? ""),
     "",

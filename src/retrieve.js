@@ -352,13 +352,15 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
   const rows = store.db
     .prepare(
       `SELECT e.id AS entity_id, e.name AS entity_name, e.scope AS entity_scope,
-              f.id AS fact_id, f.predicate, f.status, f.updated_at, f.privacy_class, f.model_use_allowed
+              f.id AS fact_id, f.predicate, f.status, f.evidence_level, f.updated_at,
+              f.privacy_class, f.model_use_allowed
          FROM facts f JOIN entities e ON e.id = f.entity_id
         WHERE f.status IN ('active','scheduled','conflict') AND ${visibleSql({ alias: "f", includeSensitive })}
         ORDER BY e.name COLLATE NOCASE, f.updated_at DESC`,
     )
     .all();
   const byEntity = new Map();
+  const globalEntities = new Map();
   for (const row of rows) {
     const key = row.entity_id;
     let group = byEntity.get(key);
@@ -367,10 +369,11 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
         entityId: row.entity_id,
         entity: row.entity_name,
         scope: row.entity_scope,
-        predicates: [],
+        predicateStats: new Map(),
         facts: 0,
         scheduled: 0,
         conflicts: 0,
+        trusted: 0,
       };
       byEntity.set(key, group);
     }
@@ -380,9 +383,36 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
     }
     group.facts += 1;
     if (row.status === "scheduled") group.scheduled += 1;
-    if (!group.predicates.includes(row.predicate) && group.predicates.length < maxPredicates) {
-      group.predicates.push(row.predicate);
-    }
+    if (row.evidence_level === "explicit_user" || row.evidence_level === "confirmed_user") group.trusted += 1;
+    const predicate = String(row.predicate ?? "");
+    if (predicate === "") continue;
+    const stats = group.predicateStats.get(predicate) ?? { local: 0, lastUpdated: "" };
+    stats.local += 1;
+    const updatedAt = String(row.updated_at ?? "");
+    if (updatedAt > stats.lastUpdated) stats.lastUpdated = updatedAt;
+    group.predicateStats.set(predicate, stats);
+    const entities = globalEntities.get(predicate) ?? new Set();
+    entities.add(row.entity_id);
+    globalEntities.set(predicate, entities);
+  }
+  for (const group of byEntity.values()) {
+    group.predicates = [...group.predicateStats.entries()]
+      .map(([predicate, stats]) => ({
+        predicate,
+        local: stats.local,
+        global: globalEntities.get(predicate)?.size ?? 0,
+        lastUpdated: stats.lastUpdated,
+      }))
+      .sort(
+        (left, right) =>
+          right.local - left.local ||
+          right.global - left.global ||
+          String(right.lastUpdated).localeCompare(String(left.lastUpdated)) ||
+          left.predicate.localeCompare(right.predicate),
+      )
+      .slice(0, Math.max(0, Number(maxPredicates) || 0))
+      .map((item) => item.predicate);
+    delete group.predicateStats;
   }
   return [...byEntity.values()]
     .filter((group) => group.facts > 0 || group.conflicts > 0)

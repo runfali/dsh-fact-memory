@@ -135,6 +135,8 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `dataDir` | `""` | 数据目录；空表示 `<DSH_HOME>/fact-memory`。指向别处等于换一个库（不迁移）。 |
 | `injectDirectory` | `true` | 把预算内目录放进每次请求的动态上下文。 |
 | `directoryBudget` | `800` | 目录预算（tokens），按 2 字符/token 折算；超出截断并给出剩余条数。 |
+| `directoryMaxPredicates` | `4` | 每个主体显示几个属性名（1–10）；其余仍可用 `memory_search` 检索。排序优先本地复用，再看全局复用与最近更新。 |
+| `directoryFooterNames` | `5` | 页脚列出几个隐藏主体（0–10）。只列有待裁决、未生效或高可信事实的主体；没有这类主体时只报数量。 |
 | `injectReminder` | `true` | 每轮一条提醒（同一轮只一次）。 |
 | `autoCapture` | `false` | 规则式捕获用户陈述。凭据与个人隐私仍然跳过。 |
 | `refuseCredentials` | `true` | 拒绝形似凭据的写入。关闭后仍按敏感事实保存，且永远不进入模型上下文。 |
@@ -170,6 +172,7 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `extractThinking` | `false` | 是否让抽取模型先思考。默认关：思考会吃掉输出预算，而抽取不需要推理。 |
 | `extractMerge` | `true` | 多段之间出现重复或同一属性两个值时，额外调一次模型归并。模型只能重排给定候选，编造值即整份作废。 |
 | `extractChunksPerPass` | `2` | 一轮最多处理几段（1–4）。 |
+| `extractPredicateHints` | `true` | 把库里跨主体复用的属性名（以及文内主体用过的属性名）喂给抽取模型。它只是提示，不封闭词表；新属性仍可新建。 |
 | `extractFallbackTurns` | `3` | 没命中信号词时保留原文的轮数：游标不前进，连续这么多轮后仍让模型看一次；`0` 表示纯预过滤。 |
 | `extractFallbackChars` | `800` | 没命中信号词但累计到这个字数，也立刻让模型看一次。 |
 | `extractIncludeAssistant` | `true` | 同时读取助手回复：事实常在助手查完、改完的回复里；关掉后只读用户原话。 |

@@ -135,6 +135,8 @@ Every key is live: the settings card writes through the host's config service an
 | `dataDir` | `""` | Store directory; empty means `<DSH_HOME>/fact-memory`. Pointing it elsewhere switches to another store (no migration). |
 | `injectDirectory` | `true` | Put the budgeted directory into every request's dynamic context. |
 | `directoryBudget` | `800` | Directory budget in tokens, converted at 2 characters per token; overflow is truncated with a count. |
+| `directoryMaxPredicates` | `4` | Predicate names shown per subject (1–10); the rest stay reachable through `memory_search`. Ranking prefers local reuse, then global reuse, then recency. |
+| `directoryFooterNames` | `5` | Hidden subjects named in the footer (0–10). Only subjects with conflicts, scheduled facts or high-trust evidence are named; otherwise the footer reports the count alone. |
 | `injectReminder` | `true` | One notice per turn (exactly once per turn). |
 | `autoCapture` | `false` | Rule-based capture of user statements. Credentials and personal data are still skipped. |
 | `refuseCredentials` | `true` | Refuse writes that look like a credential. Turn it off and such a value is stored as a sensitive fact instead — still never model-visible. |
@@ -170,6 +172,7 @@ Every key is live: the settings card writes through the host's config service an
 | `extractThinking` | `false` | Let the extraction model think before answering. Off by default: reasoning consumes the output budget and extraction needs none. |
 | `extractMerge` | `true` | When segments repeat or disagree, make one extra model call to consolidate them. The answer may only recombine the given candidates; an invented value discards it. |
 | `extractChunksPerPass` | `2` | How many segments one pass covers (1–4). |
+| `extractPredicateHints` | `true` | Feed the extraction model predicate names already reused across subjects (and names used by subjects in the text). A hint, not a closed vocabulary; new properties may still be created. |
 | `extractFallbackTurns` | `3` | Signal-free text is kept this many turns (the cursor does not move); then the model reads it anyway. `0` = prefilter only. |
 | `extractFallbackChars` | `800` | Signal-free text this long goes to the model at once. |
 | `extractIncludeAssistant` | `true` | Read the assistant's replies too: facts often land in the reply after the work; off = only the user's own words. |

@@ -1158,6 +1158,22 @@ test("the extraction prompt reuses the subjects that already exist", () => {
   assert.ok((capped.match(/服务\d+/g) ?? []).length <= 40, "the hint list is capped");
 });
 
+test("the extraction prompt reuses predicate names without closing the vocabulary", () => {
+  const prompt = buildExtractPrompt({
+    text: "dsh-fact-memory 的检查通过了",
+    knownEntities: ["dsh-fact-memory"],
+    knownPredicates: ["测试结果", "版本", "  ", "测试结果", "带,逗号"],
+    entityPredicates: [{ entity: "dsh-fact-memory", predicates: ["测试结果", "目录 token 上限"] }],
+  });
+  assert.match(prompt, /【已经用过的属性名/);
+  assert.match(prompt, /【命名规则】/);
+  assert.equal((prompt.match(/测试结果/g) ?? []).length, 1, "global and anchor hints dedupe");
+  assert.doesNotMatch(prompt, /带,逗号/, "invalid predicate shapes are not fed back");
+  const plain = buildExtractPrompt({ text: "x", knownEntities: ["a"] });
+  assert.equal(plain.includes("已经用过的属性名"), false);
+  assert.equal(plain.includes("命名规则"), false);
+});
+
 test("autoExtract with no usable model does not silence the rule path", async () => {
   const { ctx, dataDir } = boot({ overrides: { autoCapture: true, autoExtract: true } });
   ctx.__agent("session-1");

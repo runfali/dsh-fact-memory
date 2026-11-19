@@ -32,6 +32,7 @@ import { realpathSync } from "node:fs";
 import {
   SCHEMA_VERSION,
   budgetChars,
+  casefold,
   clampCodepoints,
   defaultDataDir,
   looksLikeTranscript,
@@ -43,6 +44,7 @@ import {
   uuid,
 } from "./src/util.js";
 import { claimKeyOf, qualifierKey, MemoryStore, visibleSql } from "./src/store.js";
+import { judgePredicate } from "./src/quality.js";
 import { NOTE_PREDICATE, extractFacts, isMemoryRequest } from "./src/extract.js";
 import { renderHits, search } from "./src/retrieve.js";
 import { buildDirectory, dreamCueHits, dreamCueText, messageText, reminderText } from "./src/inject.js";
@@ -137,6 +139,10 @@ const Config = z
     injectDirectory: z.boolean().default(true),
     /** Directory budget in tokens (converted to characters conservatively). */
     directoryBudget: z.number().min(100).max(4000).step(50).default(800),
+    /** Predicate names shown per entity before the directory truncates. */
+    directoryMaxPredicates: z.number().min(1).max(10).step(1).default(4),
+    /** High-signal hidden entity names named in the directory footer. */
+    directoryFooterNames: z.number().min(0).max(10).step(1).default(5),
     /** One notice message per turn, injected before the turn's first step. */
     injectReminder: z.boolean().default(true),
     /** Rule-based capture of user statements. Off by default. */
@@ -188,6 +194,8 @@ const Config = z
     extractThinking: z.boolean().default(false),
     extractMerge: z.boolean().default(true),
     extractChunksPerPass: z.number().min(1).max(4).step(1).default(2),
+    /** Feed already-used predicate names into the extraction prompt. */
+    extractPredicateHints: z.boolean().default(true),
     /** Master switch: when off, nothing is injected, captured or searched automatically. */
     enabled: z.boolean().default(true),
     /** Character budget for the reminder notice (0 disables the reminder body). */
@@ -321,6 +329,89 @@ function knownEntityNames(store) {
     return new Set(store.db.prepare("SELECT norm_name FROM entities WHERE status = 'active'").all().map((row) => row.norm_name));
   } catch {
     return new Set();
+  }
+}
+
+/**
+ * Predicate names the extraction prompt should offer back to the model.
+ *
+ * Two layers, because they answer different questions. The global layer is the
+ * actual reuse signal: a predicate used by two or more subjects is a slot, not a
+ * one-off property. The in-text layer is only a style anchor for subjects the
+ * passage names, so the model sees how this project names things even when the
+ * global list is short. Both are filtered by the same shape gate as a write, so a
+ * malformed name already in the library is never fed back as an example.
+ */
+function knownPredicateHints(store, text) {
+  const empty = { knownPredicates: [], entityPredicates: [] };
+  try {
+    const foldedText = casefold(text);
+    const entityNames = knownEntityNames(store);
+    const globalRows = store.db
+      .prepare(
+        `SELECT predicate, COUNT(DISTINCT entity_id) AS entities, COUNT(*) AS facts
+           FROM facts
+          WHERE status IN ('active','scheduled')
+          GROUP BY predicate
+         HAVING COUNT(DISTINCT entity_id) >= 2
+          ORDER BY entities DESC, facts DESC, predicate ASC
+          LIMIT 40`,
+      )
+      .all();
+    const knownPredicates = [];
+    const seen = new Set();
+    for (const row of globalRows) {
+      const name = String(row.predicate ?? "").trim();
+      if (name === "") continue;
+      const folded = casefold(name);
+      if (entityNames.has(folded) || seen.has(folded) || !judgePredicate(name).ok) continue;
+      seen.add(folded);
+      knownPredicates.push(name);
+      if (knownPredicates.length >= 20) break;
+    }
+
+    const entities = store.db.prepare("SELECT id, name, norm_name FROM entities WHERE status = 'active'").all();
+    const appears = (normName) => {
+      const norm = String(normName ?? "");
+      if (norm === "") return false;
+      if (/^[\x00-\x7f]+$/.test(norm)) {
+        const escaped = norm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`).test(foldedText);
+      }
+      return foldedText.includes(norm);
+    };
+    const matched = entities
+      .filter((row) => appears(row.norm_name))
+      .sort((left, right) => String(right.norm_name).length - String(left.norm_name).length)
+      .slice(0, 3);
+    const entityPredicates = [];
+    for (const entity of matched) {
+      const predicates = [];
+      const rows = store.db
+        .prepare(
+          `SELECT predicate, COUNT(*) AS facts, MAX(updated_at) AS last
+             FROM facts
+            WHERE entity_id = ? AND status IN ('active','scheduled')
+            GROUP BY predicate
+            ORDER BY facts DESC, last DESC
+            LIMIT 8`,
+        )
+        .all(entity.id);
+      for (const row of rows) {
+        const name = String(row.predicate ?? "").trim();
+        if (name === "") continue;
+        const folded = casefold(name);
+        if (seen.has(folded) || !judgePredicate(name).ok) continue;
+        seen.add(folded);
+        predicates.push(name);
+        if (predicates.length >= 2) break;
+      }
+      if (predicates.length > 0) entityPredicates.push({ entity: String(entity.name), predicates });
+      if (entityPredicates.length >= 3) break;
+    }
+    return { knownPredicates, entityPredicates };
+  } catch {
+    return empty;
   }
 }
 
@@ -894,6 +985,8 @@ function apply(ctx, config) {
           try {
             return buildDirectory(handle.store, {
               tokenBudget: Number(cfg.directoryBudget ?? 800),
+              maxPredicates: Number(cfg.directoryMaxPredicates ?? 4),
+              footerNames: Number(cfg.directoryFooterNames ?? 5),
               includeSensitive: safetyOf(cfg).sensitiveModelVisible,
             }).text;
           } catch (error) {
@@ -2122,10 +2215,20 @@ function apply(ctx, config) {
     if (!force && !shouldExtract(text)) return { status: "skipped", reason: "no_signal" };
     const provider = await extractionProvider(sessionId, cfg);
     if (!provider) return { status: "unconfigured" };
+    const knownEntities = store ? [...knownEntityNames(store)] : [];
+    const hints =
+      store && cfg.extractPredicateHints !== false
+        ? knownPredicateHints(store, text)
+        : { knownPredicates: [], entityPredicates: [] };
     let answer;
     try {
       answer = await callExtractModel(provider, {
-        prompt: buildExtractPrompt({ text, knownEntities: store ? [...knownEntityNames(store)] : [] }),
+        prompt: buildExtractPrompt({
+          text,
+          knownEntities,
+          knownPredicates: hints.knownPredicates,
+          entityPredicates: hints.entityPredicates,
+        }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
         thinking: cfg.extractThinking === true,
       });
