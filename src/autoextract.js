@@ -109,14 +109,33 @@ export function buildExtractPrompt({
   knownEntities = [],
   knownPredicates = [],
   entityPredicates = [],
+  sessionSubject = "",
 }) {
   const context = String(prior ?? "").trim();
+  const subject = String(sessionSubject ?? "").trim().slice(0, MAX_NAME);
   // Naming the subjects that already exist is the cheapest normalization lever we
   // have: the rules path already prefers a known name, and without the same hint
   // the model invents a second spelling for a subject it has seen before.
-  const known = [...new Set((Array.isArray(knownEntities) ? knownEntities : []).map((name) => String(name ?? "").trim()))]
-    .filter((name) => name !== "")
-    .slice(0, 40);
+  //
+  // The list is built by relevance, not by table order. A raw 40-name cap used to
+  // cut every subject created after the first forty rows, so an ambiguous turn
+  // ("M2 also please start") fell back to whichever project happened to be row 1.
+  // Names that occur in this text are kept first; the rest follow in the order the
+  // caller supplied (it ranks by latest fact). A character budget bounds the
+  // prompt instead of an arbitrary count.
+  const allKnown = [...new Set((Array.isArray(knownEntities) ? knownEntities : []).map((name) => String(name ?? "").trim()))]
+    .filter((name) => name !== "");
+  const foldedText = casefold(text);
+  const mentioned = allKnown.filter((name) => foldedText.includes(casefold(name)));
+  const rest = allKnown.filter((name) => !mentioned.includes(name));
+  const known = [];
+  let knownChars = 0;
+  for (const name of [...mentioned, ...rest]) {
+    const extra = (known.length === 0 ? 0 : 1) + name.length;
+    if (known.length >= 100 || knownChars + extra > 1200) break;
+    known.push(name);
+    knownChars += extra;
+  }
   // Predicate hints are a nudge, not a closed vocabulary. Loose names are dropped
   // here as well, so a broken name already in the library is never fed back as an
   // example; the caller normally applies the same filter.
@@ -144,7 +163,10 @@ export function buildExtractPrompt({
   const hasHints = globalNames.length > 0 || anchors.length > 0;
   return [
     context === "" ? "" : `【上文，仅供参考，不要从中抽取】\n${context}\n`,
-    known.length === 0 ? "" : `【已经记过的主体，能对上就逐字照抄，不要再造一个写法】\n${known.join("、").slice(0, 800)}\n`,
+    subject === ""
+      ? ""
+      : `【本会话此前记录的主体（文本没有明确写出主体时优先用它，不要换成另一个项目）】\n${subject}\n`,
+    known.length === 0 ? "" : `【已经记过的主体，能对上就逐字照抄，不要再造一个写法】\n${known.join("、")}\n`,
     globalNames.length === 0
       ? ""
       : `【已经用过的属性名，能对上就逐字复用，不要换同义词】\n${globalNames.join("、").slice(0, 260)}\n`,
@@ -159,6 +181,34 @@ export function buildExtractPrompt({
   ]
     .filter((line) => line !== "")
     .join("\n");
+}
+
+/**
+ * A model that cannot see the session subject will guess one. When the session
+ * already has a subject and the answer names a *different* known subject that
+ * the text never mentions, that candidate is not safe to auto-write: queue it as
+ * a proposal instead, where a human can see the mismatch.
+ *
+ * New names are left alone (the model may legitimately be naming a new project),
+ * and an explicit name in the text always wins over the session hint.
+ */
+export function markUnanchoredEntities(candidates, { text = "", knownEntities = [], sessionSubject = "" } = {}) {
+  const subject = casefold(String(sessionSubject ?? "").trim());
+  if (subject === "") return candidates;
+  const textFolded = casefold(text);
+  const known = new Set(
+    (Array.isArray(knownEntities) ? knownEntities : [])
+      .map((name) => casefold(String(name ?? "").trim()))
+      .filter((name) => name !== ""),
+  );
+  return (Array.isArray(candidates) ? candidates : []).map((candidate) => {
+    if (!candidate || typeof candidate !== "object") return candidate;
+    const name = String(candidate.entity?.name ?? "").trim();
+    const folded = casefold(name);
+    if (folded === "" || folded === "user" || folded === subject || !known.has(folded)) return candidate;
+    if (textFolded.includes(folded)) return candidate;
+    return { ...candidate, pendingOnly: true, pendingReason: "entity_not_named_in_text" };
+  });
 }
 
 /** Cheap prefilter: no cue, no model call. The fallback pass covers misses. */

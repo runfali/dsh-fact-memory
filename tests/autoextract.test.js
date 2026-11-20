@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../index.js";
 import { MemoryStore } from "../src/store.js";
-import { MERGE_SCHEMA, buildExtractPrompt, mergeCandidates, normalizeCandidates, packChunks, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
+import { MERGE_SCHEMA, buildExtractPrompt, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
 import { callCustomText } from "../src/llm.js";
 
 const dirs = [];
@@ -1154,8 +1154,107 @@ test("the extraction prompt reuses the subjects that already exist", () => {
   assert.equal((prompt.match(/订单服务/g) ?? []).length, 1);
   assert.equal(buildExtractPrompt({ text: "端口从 7801 改成 7802" }).includes("已经记过"), false, "no hint when nothing is known");
   const many = Array.from({ length: 100 }, (_, index) => `服务${index}`);
-  const capped = buildExtractPrompt({ text: "x", knownEntities: many });
-  assert.ok((capped.match(/服务\d+/g) ?? []).length <= 40, "the hint list is capped");
+  const listed = buildExtractPrompt({ text: "x", knownEntities: many });
+  assert.ok((listed.match(/服务\d+/g) ?? []).length > 40, "the hint list is not cut at table row 40");
+  assert.match(listed, /服务99/, "the last known subject still reaches the prompt");
+});
+
+test("the extraction prompt anchors the subject this session already records", () => {
+  const prompt = buildExtractPrompt({
+    text: "M2 也请开始",
+    knownEntities: ["dsh-fact-memory", "asset"],
+    sessionSubject: "asset",
+  });
+  assert.match(prompt, /【本会话此前记录的主体/);
+  assert.ok(prompt.includes("asset"), "the session subject reaches the prompt");
+});
+
+test("a known entity the text never names is proposed, not auto-written", () => {
+  const candidate = {
+    entity: { name: "dsh-fact-memory", type: "project" },
+    predicate: "最新提交",
+    value: "433e30c",
+    confidence: 0.9,
+    evidenceLevel: "observed",
+    pendingOnly: false,
+  };
+  const [mismatch] = markUnanchoredEntities([candidate], {
+    text: "M2 也请开始",
+    knownEntities: ["dsh-fact-memory", "asset"],
+    sessionSubject: "asset",
+  });
+  assert.equal(mismatch.pendingOnly, true, "a different project is not written as a fact");
+  assert.equal(mismatch.pendingReason, "entity_not_named_in_text");
+
+  const [anchored] = markUnanchoredEntities([{ ...candidate, entity: { name: "asset", type: "project" } }], {
+    text: "M2 也请开始",
+    knownEntities: ["dsh-fact-memory", "asset"],
+    sessionSubject: "asset",
+  });
+  assert.equal(anchored.pendingOnly, false, "the session subject is allowed even when the text omits it");
+});
+
+test("the extraction prompt carries the subject this session already recorded", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      {
+        entity: "dsh-fact-memory",
+        entityType: "project",
+        predicate: "待办",
+        value: "M3",
+        cardinality: "single",
+        confidence: 0.9,
+        quote: "M2 也请开始",
+      },
+    ],
+  });
+  const llm = scriptedLlm([answer]);
+  const { ctx, dataDir } = boot({ llm });
+  const store = MemoryStore.open({ dataDir });
+  store.writeFact({
+    entity: { name: "dsh-fact-memory", type: "project" },
+    predicate: "版本",
+    value: "0.10.0",
+  });
+  store.writeFact({
+    entity: { name: "asset", type: "project" },
+    predicate: "阶段",
+    value: "M2",
+    source: {
+      sourceType: "session",
+      namespace: "extract",
+      sessionId: "sess-1",
+      seq: 1,
+      messageId: "m0",
+      role: "user",
+      quote: "asset 阶段 M2",
+      evidenceHash: "asset-m2",
+    },
+  });
+  store.close();
+
+  const events = [userEvent("m1", "记住：M2 也请开始")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => llm.calls.length > 0);
+  const prompt = llm.calls[0].messages[0].content[0].text;
+  assert.match(prompt, /【本会话此前记录的主体/);
+  assert.match(prompt, /asset/, "the session subject reaches the prompt");
+  await until(async () => ["ok", "skipped", "invalid"].includes((await status(ctx)).extraction.lastRun?.status));
+  const after = MemoryStore.open({ dataDir });
+  assert.equal(after.db.prepare("SELECT COUNT(*) AS n FROM facts").get().n, 2, "the mismatched subject is queued, not written");
+  assert.equal(
+    after.db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'").get().n,
+    1,
+    "the mismatch is waiting for a human",
+  );
+  after.close();
+  ctx.__dispose();
 });
 
 test("the extraction prompt reuses predicate names without closing the vocabulary", () => {

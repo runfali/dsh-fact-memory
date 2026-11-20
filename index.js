@@ -73,6 +73,7 @@ import {
   buildExtractPrompt,
   buildMergePrompt,
   buildRepairPrompt,
+  markUnanchoredEntities,
   mergeCandidates,
   normalizeCandidates,
   packChunks,
@@ -326,9 +327,51 @@ function safetyOf(cfg) {
  */
 function knownEntityNames(store) {
   try {
-    return new Set(store.db.prepare("SELECT norm_name FROM entities WHERE status = 'active'").all().map((row) => row.norm_name));
+    return new Set(
+      store.db
+        .prepare(
+          `SELECT e.norm_name
+             FROM entities e
+             LEFT JOIN facts f
+               ON f.entity_id = e.id AND f.status IN ('active','scheduled')
+            WHERE e.status = 'active'
+            GROUP BY e.id
+            ORDER BY MAX(f.created_at) DESC, e.norm_name ASC`,
+        )
+        .all()
+        .map((row) => row.norm_name),
+    );
   } catch {
     return new Set();
+  }
+}
+
+/**
+ * The subject this session has already been recording. It is the fallback the
+ * extraction prompt uses when the new text never names a project ("M2 also please
+ * start"): without it, the model picks whichever known name came first.
+ *
+ * Count first, recency second: one mistaken run must not make its wrong entity the
+ * session subject for every later turn.
+ */
+function sessionSubjectName(store, sessionId) {
+  if (!store || !sessionId) return "";
+  try {
+    const row = store.db
+      .prepare(
+        `SELECT e.norm_name AS name, COUNT(*) AS fact_count, MAX(fs.created_at) AS last
+           FROM fact_sources fs
+           JOIN facts f ON f.id = fs.fact_id
+           JOIN entities e ON e.id = f.entity_id
+          WHERE fs.session_id = ? AND e.status = 'active' AND f.status IN ('active','scheduled')
+          GROUP BY e.id
+          ORDER BY fact_count DESC, last DESC
+          LIMIT 1`,
+      )
+      .get(sessionId);
+    return String(row?.name ?? "").trim();
+  } catch {
+    return "";
   }
 }
 
@@ -2216,6 +2259,7 @@ function apply(ctx, config) {
     const provider = await extractionProvider(sessionId, cfg);
     if (!provider) return { status: "unconfigured" };
     const knownEntities = store ? [...knownEntityNames(store)] : [];
+    const sessionSubject = sessionSubjectName(store, sessionId);
     const hints =
       store && cfg.extractPredicateHints !== false
         ? knownPredicateHints(store, text)
@@ -2228,6 +2272,7 @@ function apply(ctx, config) {
           knownEntities,
           knownPredicates: hints.knownPredicates,
           entityPredicates: hints.entityPredicates,
+          sessionSubject,
         }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
         thinking: cfg.extractThinking === true,
@@ -2286,9 +2331,10 @@ function apply(ctx, config) {
         return { status: "invalid", error: "no candidate matched the schema", repaired: true, rejectedDetails: rejected };
       }
     }
+    const anchored = markUnanchoredEntities(candidates, { text, knownEntities, sessionSubject });
     return {
       status: "ok",
-      candidates: candidates.map((candidate) => ({ ...candidate, sources: [chunk] })),
+      candidates: anchored.map((candidate) => ({ ...candidate, sources: [chunk] })),
       rejected: rejected.length,
       rejectedDetails: rejected,
       provider: provider.kind,
