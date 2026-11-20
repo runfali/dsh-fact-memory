@@ -1227,6 +1227,32 @@ test("a spelling variant of a known entity is guarded by its canonical name", ()
   assert.equal(viaAlias.pendingOnly, true, "an alias of another subject is guarded too");
 });
 
+test("an anchored candidate drops a stale pending mark from an earlier chunk", () => {
+  const candidate = {
+    entity: { name: "dsh-amazon-image-studio插件", type: "project" },
+    predicate: "unit测试通过数",
+    value: "96",
+    confidence: 0.9,
+    evidenceLevel: "observed",
+    pendingOnly: true,
+    pendingReason: "entity_not_named_in_text",
+  };
+  const [named] = markUnanchoredEntities([candidate], {
+    text: "dsh-amazon-image-studio 的测试是 96",
+    knownEntities: ["dsh-amazon-image-studio", "dsh-web-custom"],
+    sessionSubject: "dsh-web-custom",
+  });
+  assert.equal(named.pendingOnly, undefined, "a named spelling must clear the old pending flag");
+  assert.equal(named.pendingReason, undefined);
+
+  const [subjectAllowed] = markUnanchoredEntities([candidate], {
+    text: "M2 也请开始",
+    knownEntities: ["dsh-amazon-image-studio", "dsh-web-custom"],
+    sessionSubject: "dsh-amazon-image-studio",
+  });
+  assert.equal(subjectAllowed.pendingOnly, undefined, "the session subject must clear it too");
+});
+
 test("the extraction prompt carries the subject this session already recorded", async () => {
   const answer = JSON.stringify({
     facts: [

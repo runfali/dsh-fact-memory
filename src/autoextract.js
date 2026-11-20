@@ -197,6 +197,15 @@ export function markUnanchoredEntities(candidates, { text = "", knownEntities = 
   const subjectKey = canonicalEntityKey(String(sessionSubject ?? "").trim());
   if (subjectKey === "") return candidates;
   const textFolded = casefold(text);
+  // A candidate can enter this function already marked from another chunk.
+  // Once the full text proves it is anchored, that stale mark must be removed;
+  // otherwise mergeAcrossChunks (which keeps the first candidate's flags) turns
+  // a named subject into a proposal.
+  const allow = (candidate) => {
+    if (candidate.pendingOnly !== true && candidate.pendingReason === undefined) return candidate;
+    const { pendingOnly, pendingReason, ...rest } = candidate;
+    return rest;
+  };
   // The writer resolves names with canonicalEntityKey (case, separators and a
   // trailing role word are folded), so the guard must use the same key. An
   // exact-name check let "dsh-amazon-image-studio插件" pass and then attach to
@@ -226,13 +235,13 @@ export function markUnanchoredEntities(candidates, { text = "", knownEntities = 
     if (!candidate || typeof candidate !== "object") return candidate;
     const name = String(candidate.entity?.name ?? "").trim();
     const folded = casefold(name);
-    if (folded === "" || folded === "user") return candidate;
+    if (folded === "" || folded === "user") return allow(candidate);
     const canonical = canonicalEntityKey(name);
     const target = knownByName.get(folded) ?? knownByCanonical.get(canonical);
-    if (!target || canonicalEntityKey(target) === subjectKey) return candidate;
+    if (!target || canonicalEntityKey(target) === subjectKey) return allow(candidate);
     const spellings = spellingsByTarget.get(canonicalEntityKey(target)) ?? new Set([casefold(target)]);
     spellings.add(folded);
-    for (const spelling of spellings) if (textFolded.includes(spelling)) return candidate;
+    for (const spelling of spellings) if (textFolded.includes(spelling)) return allow(candidate);
     return { ...candidate, pendingOnly: true, pendingReason: "entity_not_named_in_text" };
   });
 }
