@@ -826,8 +826,8 @@ export class MemoryStore {
    */
   absorbEntity({ fromId, intoId, at = nowIso() }) {
     if (!fromId || !intoId || String(fromId) === String(intoId)) return { status: "refused", reason: "same_entity" };
-    const from = this.db.prepare("SELECT id, name, status FROM entities WHERE id = ?").get(String(fromId));
-    const into = this.db.prepare("SELECT id, name, status FROM entities WHERE id = ?").get(String(intoId));
+    const from = this.db.prepare("SELECT id, name, status, aliases FROM entities WHERE id = ?").get(String(fromId));
+    const into = this.db.prepare("SELECT id, name, status, aliases FROM entities WHERE id = ?").get(String(intoId));
     if (!from) return { status: "not_found", reason: "from" };
     if (!into) return { status: "not_found", reason: "into" };
     let moved = 0;
@@ -871,6 +871,24 @@ export class MemoryStore {
           .prepare("UPDATE facts SET entity_id = ?, claim_key = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
           .run(String(intoId), claimKeyOf({ entityName: into.name, predicate: row.predicate, qualifiers, value: row.value_text }), at, row.id);
         moved += 1;
+      }
+      // Aliases are part of the entity's identity. If only the facts move, the
+      // survivor's lookup (and the extraction guard) forgets how the absorbed
+      // spelling was written; a later mention of that spelling starts a new row.
+      const intoAliases = safeParseArray(into.aliases);
+      const seenAliases = new Set(intoAliases.map((alias) => normValue(alias)).filter(Boolean));
+      const nextAliases = [...intoAliases];
+      for (const alias of [from.name, ...safeParseArray(from.aliases)]) {
+        const normalized = normValue(alias);
+        const spelled = String(alias ?? "").trim();
+        if (normalized === "" || normalized === normValue(into.name) || seenAliases.has(normalized)) continue;
+        nextAliases.push(spelled);
+        seenAliases.add(normalized);
+      }
+      if (nextAliases.length !== intoAliases.length) {
+        this.db
+          .prepare("UPDATE entities SET aliases = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
+          .run(json(nextAliases), at, String(intoId));
       }
       this.db
         .prepare("UPDATE entities SET status = 'merged', merged_into = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")

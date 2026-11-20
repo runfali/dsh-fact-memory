@@ -343,6 +343,18 @@ test("a re-spelling of one subject does not create a second entity", () => {
   assert.ok(JSON.parse(entities[0].aliases).includes("dsh-fact-memory插件"));
 });
 
+test("absorbing an entity keeps its name and aliases on the survivor", () => {
+  const { store } = freshStore();
+  const from = store.ensureEntity({ name: "dsh-m2", type: "project" });
+  const into = store.ensureEntity({ name: "asset", type: "project" });
+  store.addEntityAlias({ entityId: from.id, alias: "m2-front" });
+  const absorbed = store.absorbEntity({ fromId: from.id, intoId: into.id });
+  assert.equal(absorbed.status, "ok");
+  const aliases = JSON.parse(store.getEntity(into.id).aliases || "[]");
+  assert.ok(aliases.includes("dsh-m2"), "the absorbed entity name stays a known spelling");
+  assert.ok(aliases.includes("m2-front"), "the absorbed entity's aliases stay known spellings");
+});
+
 test("one subject cannot hold the same value under two property words", () => {
   const { store } = freshStore();
   store.writeFact(fact({ entity: { name: "DSH Fact Memory" }, predicate: "首轮开发状态", value: "首轮开发完成" }));
