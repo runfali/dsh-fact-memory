@@ -346,6 +346,32 @@ function knownEntityNames(store) {
   }
 }
 
+/** Alternate spellings of a known entity, used by the write-time subject guard. */
+function knownEntityAliases(store) {
+  try {
+    const rows = store.db
+      .prepare("SELECT name, aliases FROM entities WHERE status = 'active' AND aliases IS NOT NULL AND aliases <> '[]'")
+      .all();
+    const aliases = [];
+    for (const row of rows) {
+      let list = [];
+      try {
+        list = JSON.parse(row.aliases || "[]");
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(list)) continue;
+      for (const alias of list) {
+        const spelled = String(alias ?? "").trim();
+        if (spelled !== "") aliases.push({ alias: spelled, entity: String(row.name) });
+      }
+    }
+    return aliases;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The subject this session has already been recording. It is the fallback the
  * extraction prompt uses when the new text never names a project ("M2 also please
@@ -2252,14 +2278,35 @@ function apply(ctx, config) {
     Array.isArray(rows) && rows.length > 0 && rows.every((row) => !STRUCTURAL_REJECTS.has(String(row?.reason ?? "")));
 
   /** One model call over one text chunk, returning validated candidates only. */
-  const extractCandidates = async ({ sessionId, text, cfg, chunk = 0, store = null, force = false }) => {
+  const extractCandidates = async ({
+    sessionId,
+    text,
+    cfg,
+    chunk = 0,
+    store = null,
+    force = false,
+    knownEntities: suppliedKnownEntities = null,
+    knownAliases: suppliedKnownAliases = null,
+    sessionSubject: suppliedSessionSubject = null,
+  }) => {
     // `force` bypasses the per-chunk gate because the caller already decided for
     // the whole range (a signal anywhere, or the fallback budget ran out).
     if (!force && !shouldExtract(text)) return { status: "skipped", reason: "no_signal" };
     const provider = await extractionProvider(sessionId, cfg);
     if (!provider) return { status: "unconfigured" };
-    const knownEntities = store ? [...knownEntityNames(store)] : [];
-    const sessionSubject = sessionSubjectName(store, sessionId);
+    const knownEntities = Array.isArray(suppliedKnownEntities)
+      ? suppliedKnownEntities
+      : store
+        ? [...knownEntityNames(store)]
+        : [];
+    const knownAliases = Array.isArray(suppliedKnownAliases)
+      ? suppliedKnownAliases
+      : store
+        ? knownEntityAliases(store)
+        : [];
+    const sessionSubject = suppliedSessionSubject !== null
+      ? suppliedSessionSubject
+      : sessionSubjectName(store, sessionId);
     const hints =
       store && cfg.extractPredicateHints !== false
         ? knownPredicateHints(store, text)
@@ -2331,7 +2378,7 @@ function apply(ctx, config) {
         return { status: "invalid", error: "no candidate matched the schema", repaired: true, rejectedDetails: rejected };
       }
     }
-    const anchored = markUnanchoredEntities(candidates, { text, knownEntities, sessionSubject });
+    const anchored = markUnanchoredEntities(candidates, { text, knownEntities, knownAliases, sessionSubject });
     return {
       status: "ok",
       candidates: anchored.map((candidate) => ({ ...candidate, sources: [chunk] })),
@@ -2385,10 +2432,23 @@ function apply(ctx, config) {
     // pressed the button already decided: the prefilter is for background passes,
     // not for an explicit "read this again" request.
     const wholeSignaled = force || shouldExtract(text);
+    const knownEntities = store ? [...knownEntityNames(store)] : [];
+    const knownAliases = store ? knownEntityAliases(store) : [];
+    const sessionSubject = sessionSubjectName(store, sessionId);
     const collected = [];
     let result = { status: "skipped", reason: "no_signal", rejected: 0 };
     for (let index = 0; index < parts.length; index += 1) {
-      const one = await extractCandidates({ sessionId, text: parts[index], cfg, chunk: index, store, force: wholeSignaled });
+      const one = await extractCandidates({
+        sessionId,
+        text: parts[index],
+        cfg,
+        chunk: index,
+        store,
+        force: wholeSignaled,
+        knownEntities,
+        knownAliases,
+        sessionSubject,
+      });
       if (one.status === "unconfigured" || one.status === "error" || one.status === "invalid") {
         result = one;
         break;
@@ -2411,9 +2471,13 @@ function apply(ctx, config) {
     }
     if (result.status !== "ok") return result;
     const merged = await mergeAcrossChunks({ candidates: collected, cfg });
+    // The merge model may reselect a candidate's source; re-run the guard after
+    // it so a spelling that was marked in one chunk cannot be written from an
+    // unmarked base.
+    const anchored = markUnanchoredEntities(merged.candidates, { text, knownEntities, knownAliases, sessionSubject });
     // writeFact keeps the FTS row in step inside the same transaction, so no
     // whole-store reindex is needed here.
-    const applied = applyCandidates({ store, candidates: merged.candidates, sessionId, refs, cfg });
+    const applied = applyCandidates({ store, candidates: anchored, sessionId, refs, cfg });
     return {
       ...result,
       candidates: merged.candidates.length,
@@ -2547,11 +2611,24 @@ function apply(ctx, config) {
     // of the range the cursor is about to skip. The fallback net does the same
     // when no signal was found and the turn budget ran out. Judging and dedup stay.
     const forced = batchSignaled || (fallbackTurns > 0 && !batchSignaled);
+    const knownEntities = [...knownEntityNames(store)];
+    const knownAliases = knownEntityAliases(store);
+    const sessionSubject = sessionSubjectName(store, sessionId);
 
     const collected = [];
     let result = { status: "skipped", reason: "no_candidates", rejected: 0, rejectedDetails: [] };
     for (let index = 0; index < batch.length; index += 1) {
-      const one = await extractCandidates({ sessionId, text: batch[index].text, cfg, chunk: index, store, force: forced });
+      const one = await extractCandidates({
+        sessionId,
+        text: batch[index].text,
+        cfg,
+        chunk: index,
+        store,
+        force: forced,
+        knownEntities,
+        knownAliases,
+        sessionSubject,
+      });
       if (one.status === "unconfigured" || one.status === "error" || one.status === "invalid") {
         result = one;
         break;
@@ -2580,9 +2657,15 @@ function apply(ctx, config) {
     }
     if (result.status === "ok") {
       const merged = await mergeAcrossChunks({ candidates: collected, cfg });
+      const anchored = markUnanchoredEntities(merged.candidates, {
+        text: batch.map((chunk) => chunk.text).join("\n---\n"),
+        knownEntities,
+        knownAliases,
+        sessionSubject,
+      });
       const applied = applyCandidates({
         store,
-        candidates: merged.candidates,
+        candidates: anchored,
         sessionId,
         refs,
         chunkItems: batch.map((chunk) => chunk.items),

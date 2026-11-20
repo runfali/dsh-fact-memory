@@ -1194,6 +1194,39 @@ test("a known entity the text never names is proposed, not auto-written", () => 
   assert.equal(anchored.pendingOnly, false, "the session subject is allowed even when the text omits it");
 });
 
+test("a spelling variant of a known entity is guarded by its canonical name", () => {
+  const candidate = {
+    entity: { name: "dsh-amazon-image-studio插件", type: "project" },
+    predicate: "unit测试通过数",
+    value: "96",
+    confidence: 0.9,
+    evidenceLevel: "observed",
+    pendingOnly: false,
+  };
+  const [mismatch] = markUnanchoredEntities([candidate], {
+    text: "web-custom 的测试从 172 变成 96",
+    knownEntities: ["dsh-amazon-image-studio", "dsh-web-custom"],
+    sessionSubject: "dsh-web-custom",
+  });
+  assert.equal(mismatch.pendingOnly, true, "a canonical twin must not slip past the guard");
+  assert.equal(mismatch.pendingReason, "entity_not_named_in_text");
+
+  const [named] = markUnanchoredEntities([candidate], {
+    text: "dsh-amazon-image-studio 的测试是 96",
+    knownEntities: ["dsh-amazon-image-studio", "dsh-web-custom"],
+    sessionSubject: "dsh-web-custom",
+  });
+  assert.equal(named.pendingOnly, false, "an explicit known spelling still anchors the fact");
+
+  const [viaAlias] = markUnanchoredEntities([{ ...candidate, entity: { name: "windows-mcp", type: "project" } }], {
+    text: "web-custom 的测试从 172 变成 96",
+    knownEntities: ["dsh-windows-mcp", "dsh-web-custom"],
+    knownAliases: [{ alias: "windows-mcp", entity: "dsh-windows-mcp" }],
+    sessionSubject: "dsh-web-custom",
+  });
+  assert.equal(viaAlias.pendingOnly, true, "an alias of another subject is guarded too");
+});
+
 test("the extraction prompt carries the subject this session already recorded", async () => {
   const answer = JSON.stringify({
     facts: [

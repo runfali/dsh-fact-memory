@@ -9,6 +9,7 @@
  */
 
 import { judgeFact, judgePredicate } from "./quality.js";
+import { canonicalEntityKey } from "./dedup.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
 import { casefold, normValue } from "./util.js";
 
@@ -192,21 +193,46 @@ export function buildExtractPrompt({
  * New names are left alone (the model may legitimately be naming a new project),
  * and an explicit name in the text always wins over the session hint.
  */
-export function markUnanchoredEntities(candidates, { text = "", knownEntities = [], sessionSubject = "" } = {}) {
-  const subject = casefold(String(sessionSubject ?? "").trim());
-  if (subject === "") return candidates;
+export function markUnanchoredEntities(candidates, { text = "", knownEntities = [], knownAliases = [], sessionSubject = "" } = {}) {
+  const subjectKey = canonicalEntityKey(String(sessionSubject ?? "").trim());
+  if (subjectKey === "") return candidates;
   const textFolded = casefold(text);
-  const known = new Set(
-    (Array.isArray(knownEntities) ? knownEntities : [])
-      .map((name) => casefold(String(name ?? "").trim()))
-      .filter((name) => name !== ""),
-  );
+  // The writer resolves names with canonicalEntityKey (case, separators and a
+  // trailing role word are folded), so the guard must use the same key. An
+  // exact-name check let "dsh-amazon-image-studio插件" pass and then attach to
+  // the existing "dsh-amazon-image-studio" row.
+  const knownByName = new Map();
+  const knownByCanonical = new Map();
+  const spellingsByTarget = new Map();
+  const addKnown = (name, target = name) => {
+    const label = String(name ?? "").trim();
+    const targetLabel = String(target ?? label).trim();
+    const canonical = canonicalEntityKey(label);
+    const targetKey = canonicalEntityKey(targetLabel);
+    if (canonical === "" || targetKey === "") return;
+    if (!knownByCanonical.has(canonical)) knownByCanonical.set(canonical, targetLabel);
+    if (!knownByName.has(casefold(label))) knownByName.set(casefold(label), targetLabel);
+    const spellings = spellingsByTarget.get(targetKey) ?? new Set();
+    spellings.add(casefold(label));
+    spellings.add(casefold(targetLabel));
+    spellingsByTarget.set(targetKey, spellings);
+  };
+  for (const name of Array.isArray(knownEntities) ? knownEntities : []) addKnown(name);
+  for (const item of Array.isArray(knownAliases) ? knownAliases : []) {
+    if (typeof item === "string") addKnown(item);
+    else if (item && typeof item === "object") addKnown(item.alias, item.entity ?? item.name ?? item.alias);
+  }
   return (Array.isArray(candidates) ? candidates : []).map((candidate) => {
     if (!candidate || typeof candidate !== "object") return candidate;
     const name = String(candidate.entity?.name ?? "").trim();
     const folded = casefold(name);
-    if (folded === "" || folded === "user" || folded === subject || !known.has(folded)) return candidate;
-    if (textFolded.includes(folded)) return candidate;
+    if (folded === "" || folded === "user") return candidate;
+    const canonical = canonicalEntityKey(name);
+    const target = knownByName.get(folded) ?? knownByCanonical.get(canonical);
+    if (!target || canonicalEntityKey(target) === subjectKey) return candidate;
+    const spellings = spellingsByTarget.get(canonicalEntityKey(target)) ?? new Set([casefold(target)]);
+    spellings.add(folded);
+    for (const spelling of spellings) if (textFolded.includes(spelling)) return candidate;
     return { ...candidate, pendingOnly: true, pendingReason: "entity_not_named_in_text" };
   });
 }
