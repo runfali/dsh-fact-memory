@@ -1253,6 +1253,28 @@ test("an anchored candidate drops a stale pending mark from an earlier chunk", (
   assert.equal(subjectAllowed.pendingOnly, undefined, "the session subject must clear it too");
 });
 
+test("merge keeps the first flags, and the full-text guard releases them", () => {
+  const base = {
+    entity: { name: "dsh-amazon-image-studio插件", type: "project" },
+    predicate: "unit测试通过数",
+    value: "96",
+    confidence: 0.9,
+    evidenceLevel: "observed",
+  };
+  const merged = mergeCandidates([
+    { ...base, pendingOnly: true, pendingReason: "entity_not_named_in_text", sources: [0], quote: "172 变成 96" },
+    { ...base, sources: [1], quote: "dsh-amazon-image-studio 的测试是 96" },
+  ]);
+  assert.equal(merged.candidates.length, 1);
+  assert.equal(merged.candidates[0].pendingOnly, true, "merge keeps the first candidate's flags");
+  const [released] = markUnanchoredEntities(merged.candidates, {
+    text: "dsh-amazon-image-studio 的测试是 96",
+    knownEntities: ["dsh-amazon-image-studio", "dsh-web-custom"],
+    sessionSubject: "dsh-web-custom",
+  });
+  assert.equal(released.pendingOnly, undefined, "the merged candidate is released by the full text");
+});
+
 test("the extraction prompt carries the subject this session already recorded", async () => {
   const answer = JSON.stringify({
     facts: [
