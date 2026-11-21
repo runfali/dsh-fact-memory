@@ -3697,7 +3697,10 @@ function apply(ctx, config) {
         } catch {
           dreamNotes = 0;
         }
-        const body = clampCodepoints(reminderText({ empty, dreams: dreamNotes }), noticeBudget).text;
+        const body = clampCodepoints(
+          reminderText({ empty, dreams: dreamNotes, directory: cfg.injectDirectory !== false }),
+          noticeBudget,
+        ).text;
         return withCue({
           kind: "enter",
           messages: [...decision.messages, noticeMessage(body, empty ? "记忆已就绪（当前为空）" : "记忆已就绪")],

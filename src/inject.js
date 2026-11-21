@@ -28,8 +28,12 @@ export const HIDDEN_DIRECTORY =
 
 const HIGH_SIGNAL = (group) => group.conflicts > 0 || group.scheduled > 0 || group.trusted > 0;
 
-/** One footer line: a true count, plus up to `footerNames` high-signal names. */
-export function directoryFooter(hidden, footerNames, hiddenCount = hidden.length) {
+/**
+ * One footer line: a true count, plus up to `footerNames` high-signal names.
+ * `maxChars` lets the caller reserve room for the closing search hint; names are
+ * dropped before the line is allowed to push that hint past the budget.
+ */
+export function directoryFooter(hidden, footerNames, hiddenCount = hidden.length, maxChars = 220) {
   if (hiddenCount <= 0) return "";
   const names = [];
   const limit = Math.max(0, Math.min(10, Math.floor(Number(footerNames) || 0)));
@@ -53,12 +57,15 @@ export function directoryFooter(hidden, footerNames, hiddenCount = hidden.length
   }
   const render = () =>
     `\n… 另有 ${hiddenCount} 个主体未列出${names.length > 0 ? `（优先：${names.join("、")}）` : ""}，用 memory_search 检索。`;
+  const cap = Number.isFinite(Number(maxChars)) ? Math.max(0, Math.floor(Number(maxChars))) : 220;
   let footer = render();
-  while (footer.length > 220 && names.length > 0) {
+  while (footer.length > cap && names.length > 0) {
     names.pop();
     footer = render();
   }
-  return footer;
+  // A footer that still does not fit (only possible when the bare count line is
+  // wider than the reserve) is dropped; the closing search hint matters more.
+  return footer.length > cap ? "" : footer;
 }
 
 /** Render the resident directory within a token budget (chars are estimated). */
@@ -105,6 +112,13 @@ export function buildDirectory(
     hiddenCount = Math.max(hidden.length, activeTotal - lines.length);
     footer = directoryFooter(hidden, footerNames, hiddenCount);
   }
+  // The closing hint is part of the product, not decoration: if the footer is
+  // still too wide, give up names (and finally the footer itself) rather than
+  // letting clampCodepoints cut the hint off the end.
+  const footerCap = Math.max(0, budget - used - 1);
+  if (footer.length > footerCap) {
+    footer = directoryFooter(hidden, footerNames, hiddenCount, footerCap);
+  }
   const body = `${DIRECTORY_FRAME}\n${lines.join("\n")}${footer}${DIRECTORY_TAIL}`;
   const clamped = clampCodepoints(body, Math.max(budget, 200));
   return { text: clamped.text, count: lines.length, truncated: clamped.truncated };
@@ -112,6 +126,9 @@ export function buildDirectory(
 
 export const REMINDER_WITH_FACTS =
   "【事实记忆】本会话可用跨会话事实记忆：目录已在动态上下文中，只有索引、不含具体值。涉及此前会话的具体值、来源、时间或决定时，先调用 memory_search，不要凭目录或印象补全；用户明确给出新事实时用 memory_write；用户要求删除时用 memory_forget。当前代码/配置以现场工具为准；记忆是历史证据，与现场冲突时以现场为准。";
+
+export const REMINDER_NO_DIRECTORY =
+  "【事实记忆】本会话可用跨会话事实记忆（目录已关闭）：涉及此前会话的具体值、来源、时间或决定时，先调用 memory_search，不要凭印象补全；用户明确给出新事实时用 memory_write；用户要求删除时用 memory_forget。当前代码/配置以现场工具为准；记忆是历史证据，与现场冲突时以现场为准。";
 
 export const REMINDER_EMPTY =
   "【事实记忆】本会话可用跨会话事实记忆，当前为空。用户给出以后仍成立的事实时用 memory_write 记录（一次三条以内，key 用 entity + predicate）。";
@@ -129,8 +146,8 @@ export const REMINDER_DREAM_HINT = (count) =>
   " 篇整理记录（梦）：要过去的做法、试错过程或某件事为什么这么定时，调用 dream_read 按主题读；它是当时的叙述，不是现在成立的事实。";
 
 /** The notice text actually injected: the fact reminder, plus the note layer when it has notes. */
-export function reminderText({ empty = false, dreams = 0 } = {}) {
-  const base = empty ? REMINDER_EMPTY : REMINDER_WITH_FACTS;
+export function reminderText({ empty = false, dreams = 0, directory = true } = {}) {
+  const base = empty ? REMINDER_EMPTY : directory === false ? REMINDER_NO_DIRECTORY : REMINDER_WITH_FACTS;
   return Number(dreams) > 0 ? base + REMINDER_DREAM_HINT(dreams) : base;
 }
 

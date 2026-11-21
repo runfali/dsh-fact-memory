@@ -89,6 +89,38 @@ test("the footer names only high-signal hidden subjects", () => {
   assert.equal(directoryFooter([], 5, 0), "");
 });
 
+test("the search tail survives a tight budget even when footer names are long", () => {
+  const store = MemoryStore.open({ dataDir: tempDir() });
+  try {
+    const at = "2026-11-01T00:00:00.000Z";
+    const names = [
+      "很长的服务名称甲乙丙丁戊己庚辛壬癸子丑",
+      "很长的服务名称甲乙丙丁戊己庚辛壬癸寅卯",
+      "很长的服务名称甲乙丙丁戊己庚辛壬癸辰巳",
+      "很长的服务名称甲乙丙丁戊己庚辛壬癸午未",
+      "很长的服务名称甲乙丙丁戊己庚辛壬癸申酉",
+    ];
+    for (const name of names) {
+      const entity = { name, type: "service" };
+      store.writeFact({ entity, predicate: "版本", value: "a", cardinality: "single", observedAt: at });
+      store.writeFact({ entity, predicate: "版本", value: "b", cardinality: "single", observedAt: at });
+    }
+    const text = buildDirectory(store, { tokenBudget: 100, maxPredicates: 4, footerNames: 5 }).text;
+    assert.match(text, /以上为索引，不含具体值/);
+    assert.match(text, /先 memory_search/);
+    assert.ok(Array.from(text).length <= budgetChars(100));
+  } finally {
+    store.close();
+  }
+});
+
+test("the reminder does not claim a directory when the directory is off", () => {
+  const text = reminderText({ empty: false, dreams: 0, directory: false });
+  assert.doesNotMatch(text, /目录已在动态上下文中/);
+  assert.match(text, /目录已关闭/);
+  assert.match(text, /先调用 memory_search/);
+});
+
 test("the footer is counted inside the budget and can drop one line", () => {
   const store = seed();
   try {
