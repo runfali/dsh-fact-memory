@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { buildDirectory, directoryFooter } from "../src/inject.js";
+import { buildDirectory, directoryFooter, reminderText } from "../src/inject.js";
 import { directoryEntries } from "../src/retrieve.js";
 import { MemoryStore } from "../src/store.js";
 import { budgetChars } from "../src/util.js";
@@ -59,10 +59,20 @@ test("the directory caps predicates and ranks local use before global reuse", ()
     const text = buildDirectory(store, { tokenBudget: 800, maxPredicates: 4, footerNames: 5 }).text;
     assert.match(text, /测试结果/);
     assert.doesNotMatch(text, /通过|失败|8080|\/srv\/api/, "the directory is value-free");
+    assert.match(text, /以上为索引，不含具体值/);
+    assert.match(text, /要具体值、来源或时间，先 memory_search/);
     assert.ok(Array.from(text).length <= budgetChars(800));
   } finally {
     store.close();
   }
+});
+
+test("the reminder makes the index/value boundary and search trigger explicit", () => {
+  const text = reminderText({ empty: false, dreams: 0 });
+  assert.match(text, /只有索引、不含具体值/);
+  assert.match(text, /先调用 memory_search/);
+  assert.match(text, /不要凭目录或印象补全/);
+  assert.match(text, /现场工具为准/);
 });
 
 test("the footer names only high-signal hidden subjects", () => {

@@ -30,7 +30,7 @@ This plugin keeps a small, structured, inspectable store instead:
 
 | Surface | Detail |
 | --- | --- |
-| Dynamic context `dsh-fact-memory:directory` | A budgeted list of current facts (subject · property: value), recomputed on every request, truncated with a "N more, use memory_search" footer |
+| Dynamic context `dsh-fact-memory:directory` | A budgeted index of current facts (subject · property names and counts, **no values**), recomputed on every request, truncated with a "N more, use memory_search" footer; concrete values, sources and dates come from `memory_search` |
 | `agent/pre-step` notice | One short notice per turn (exactly once, before the turn's first step), telling the model the tools exist; when the note layer holds accepted notes, the same line also names `dream_read` and says it returns narrative rather than fact |
 | `memory_search` | BM25 over Chinese/English text, an exact-identifier channel, an optional vector channel, fused with RRF, optionally reranked; returns dated, sourced hits and says which channels ran |
 | `memory_write` | One durable fact; idempotent by content hash; single-valued slots replace or conflict by evidence level; an inferred or low-confidence value becomes a proposal instead of a row |

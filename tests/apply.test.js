@@ -140,6 +140,11 @@ function boot(overrides = {}) {
 test("apply registers the three tools, the context and the routes", () => {
   const { ctx } = boot();
   assert.deepEqual([...ctx.__tools.keys()].sort(), ["dream_read", "memory_forget", "memory_search", "memory_write"]);
+  assert.match(
+    ctx.__tools.get("memory_search").description,
+    /resident directory is an index without values/,
+    "the tool description must say the directory has no values",
+  );
   assert.equal(ctx.__contexts.length, 1);
   assert.equal(ctx.__contexts[0].name, "dsh-fact-memory:directory");
   assert.equal(ctx.__contexts[0].required, true);
