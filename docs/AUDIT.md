@@ -1,4 +1,4 @@
-# 代码审计：实体守卫 584b040..08f1902
+# 代码审计：实体守卫与 0.10.2 文案（584b040..f615c32）
 
 - 审计日期：2026-11-20
 - 被审仓库：`D:\DSH\dsh-fact-memory`
@@ -63,3 +63,44 @@
 
 - 宿主运行态未重启验证；当前进程仍加载 `8b71461`，以上提交需重启 DSH 后生效。
 - 端到端“真实模型抽取 → 写库”未跑；本次用单元 + 全量套件 + 静态图验证。
+
+## 6. 0.10.2 文案与目录预算审计（2026-11-21）
+
+- 范围：`1ed4da2`（0.10.2 文案改动）之后的改动面 + 直接调用链；审计修复提交 `f615c32`。
+- 结论：**0 P0 / 0 P1 / 2 P2（均已修复）**。
+
+### A3 — P2（已修复，`f615c32`）
+
+**现象**：`directoryBudget` 调到最小 100 token 且隐藏主体里有 5 个较长的高信号名字时，footer 把正文挤到 200 字符上限，`clampCodepoints` 从尾部截断，**0.10.2 新加的 `DIRECTORY_TAIL` 搜索提示整段消失**。probe 结果：`len=200`、`truncated=true`、`tail=false`。
+
+**根因**：`directoryFooter` 固定 `maxChars=220`，不知道当前剩余预算；`buildDirectory` 先填行再填 footer，最后才统一 `clampCodepoints`，被截断的总是尾部。
+
+**修法**：
+- `directoryFooter(hidden, footerNames, hiddenCount, maxChars=220)` 新增预算参数；放不下时逐个减名，仍放不下则整段丢弃 footer。
+- `buildDirectory` 在行循环后计算 `footerCap = Math.max(0, budget - used - 1)`，footer 超限时按剩余预算重渲染，优先保 `DIRECTORY_TAIL`。
+- 回归：`tight budget keeps the directory tail when the footer is long`。
+
+### A4 — P2（已修复，`f615c32`）
+
+**现象**：`injectDirectory=false` 且 `injectReminder=true` 时，每轮提醒仍说“目录已在动态上下文中，只有索引、不含具体值”，与实际不符；0.10.2 把提示写硬后，这句话从“泛泛而谈”变成明确的错误陈述。
+
+**修法**：新增 `REMINDER_NO_DIRECTORY`；`reminderText({ empty=false, dreams=0, directory=true })` 在 `directory === false` 时改说“目录已关闭，涉及此前会话的事实先 memory_search”；`index.js` 传入 `cfg.injectDirectory !== false`。回归：`directory-off reminder does not claim a directory exists`。
+
+### 剩余风险
+
+- **R4 — 工具限制，非代码缺陷**：`detect_changes` 报 4 个 test gap（`installAgentHooks`、`directoryFooter`、`buildDirectory`、`reminderText`），均为“仅通过 caller 到达”。其中 3 个有直接/显式用例；`installAgentHooks` 仍只经 `apply` 集成路径到达。`tests_for reminderText` 返回 0 是 JS callback 解析限制，不代表无测试。
+- 超长实体名 probe：250 字符主体名 + 100 token 预算，结果 197 字符、`tail=true`、`truncated=false`；超长行被 footer 预算循环 pop 掉，无需额外修。
+
+### 验证
+
+- `npm test`：**332/332 全过**（21.9s）
+- 目录相关目标测试：45/45
+- `node --check`、`git diff --check`、`npm pack --dry-run`（57 files / 1.6MB）通过
+- 图：`f615c32`，258 nodes / 5964 edges，`head_matches_build=true`
+- `detect_changes`（base `1ed4da2`）：risk 0.49，4 个 caller-only test gap（见 R4）
+- 工作区干净；DB 未写；无 schema/存量数据改动
+
+### 未覆盖
+
+- 宿主运行态未重启验证；当前进程仍加载 `8b71461`，`1ed4da2` + `f615c32` 需重启 DSH 后生效。
+- 未跑真实模型抽取的端到端验证；本次为代码、单测、全量套件、静态图与预算 probe。
