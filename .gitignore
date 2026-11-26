@@ -1,4 +1,7 @@
+# 依赖
 node_modules/
+
+# 日志与系统垃圾
 *.log
 .DS_Store
 Thumbs.db
@@ -14,3 +17,9 @@ Thumbs.db
 
 # Scratch output from the read-only audit/metrics runners
 .tmp-report*/
+
+# 代码图本地数据库（crg 生成，不入库）
+.code-review-graph/
+
+# 文档与只读报告产物（预演/审计报告留在本机）
+docs/
