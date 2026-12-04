@@ -32,9 +32,11 @@ This plugin keeps a small, structured, inspectable store instead:
 | --- | --- |
 | Dynamic context `dsh-fact-memory:directory` | A budgeted index of current facts (subject · property names and counts, **no values**), recomputed on every request, truncated with a "N more, use memory_search" footer; concrete values, sources and dates come from `memory_search` |
 | `agent/pre-step` notice | One short notice per turn (exactly once, before the turn's first step), telling the model the tools exist; when the note layer holds accepted notes, the same line also names `dream_read` and says it returns narrative rather than fact |
-| `memory_search` | BM25 over Chinese/English text, an exact-identifier channel, an optional vector channel, fused with RRF, optionally reranked; returns dated, sourced hits and says which channels ran |
-| `memory_write` | One durable fact; idempotent by content hash; single-valued slots replace or conflict by evidence level; an inferred or low-confidence value becomes a proposal instead of a row |
-| `memory_forget` | By fact id or subject; logical delete plus a tombstone |
+| `memory_search` | BM25 over Chinese/English text, an exact-identifier channel, an optional vector channel, fused with RRF, optionally reranked; returns dated, sourced hits and says which channels ran. A hit written after 0.11.0 also carries its evidence label — user stated, tool observed or assistant inferred — so an inference is never read as a measurement |
+| `memory_write` | One durable fact; idempotent by content hash; single-valued slots replace or conflict by evidence level; an inferred or low-confidence value becomes a proposal instead of a row. A work report (“fixed / deployed / moved”) is routed to the event timeline and an errand to the to-do list instead of the fact library |
+| `memory_forget` | By fact id or subject; logical delete plus a tombstone, and the same subject's events and errands go with it |
+| `memory_timeline` | The append-only work log: what was changed, fixed, deployed or deleted for a subject, newest first, with when it happened and its evidence level. Work reports live here instead of `facts`, so `memory_search` keeps answering about current state |
+| `memory_todos` | Open errands: list them by subject, or mark one `done` / `drop`. One open errand per subject and property — writing the same slot again updates its text instead of piling up rows |
 | `dream_read` | Opens the dream layer by topic (what was tried, what broke and why a choice was made); with no topic it lists the notes that exist. Only accepted notes are returned, each labelled as narrative rather than current fact, with its source sessions and message ranges |
 | Automatic extraction (`turn/end` → background queue → model → validation → fact or proposal) | Runs in the background after each turn so the conversation never waits; strictly FIFO within one session, parallel across sessions. That turn's new user text and the assistant's reply are sent: text only, no tools, no write access. The JSON answer is validated locally against a strict schema, and a candidate whose verbatim quote does not occur in the input is dropped. Below the confidence floor it becomes a proposal. Off by default. |
 | `POST /api/fact-memory/{status,export,rebuild,import,conflicts,resolve,proposals,proposal-apply,proposal-reject,proposal-revise,proposal-prune,audit,review-seen,graph,index-vectors,calibrate,consolidate,extract,key,activity,sessions,queue,facts,fact,fact-update,fact-expire,fact-restore,extract-run,entity,wipe}` | JSONL exchange, index rebuild, conflict list and settlement, the proposal queue (one aggregated card can lose a row with `proposal-prune`), the health check (`{force:true}` runs it now, `{summary:true}` reads the ledger, `review-seen` marks the queue as read), the graph projection, the semantic index/calibration, one sweep of the near-duplicate review (`{force:true}` runs it now, `{summary:true}` reads the ledger), one-off extraction of a text, storing an API key in the host credential store, and a factory reset (confirm token required, backup written first) |
@@ -255,6 +257,17 @@ The **Dreams** tab leads with the accepted notes: one line each, carrying the ti
 
 Everything is plain SQLite and plain JSONL: you can read, edit and re-import it without this plugin.
 
+### Rolling back to 0.10.2
+
+0.11.0 stores schema v16 and keeps events and errands in two tables beside `facts`. An older build refuses the database (`SCHEMA_TOO_NEW`) instead of touching it, and its importer accepts only `kind: "fact"` records, so a rollback is deliberately manual:
+
+1. Export while 0.11.0 is still installed, then stop the host.
+2. To keep the old data with the old build, restore the pre-upgrade snapshot: `<dataDir>/backups/memory.v15.*.sqlite3` is written automatically right before the v16 migration. Move `memory.db` (and its `-wal` / `-shm`) aside, then copy that snapshot to `memory.db`.
+3. If you re-import from JSONL instead, make the file readable by 0.10.2: set `schema_version` to `15` in the first (manifest) line and drop every record whose `kind` is not `"fact"`. Both steps are required — otherwise the old import skips the sinks or rejects the whole file.
+4. Install 0.10.2 and import. Facts keep their evidence columns; the old build ignores the names it does not know, and imported rows are downgraded to `observed` as always.
+
+The gate classifies on the fly rather than storing a category, so a later build re-derives which rows are events and which are errands from the same values. Nothing about the classification has to survive the round trip.
+
 ## Development
 
 ```bash
@@ -288,6 +301,7 @@ src/inject.js     directory and notice text
 src/jsonl.js      export/import with manifest, hashes and preview tokens
 src/routes.js     same-origin JSON route registration
 src/util.js       normalization, tokenization, identifier parsing, secret/privacy scans
+scripts/gate-replay.mjs  read-only gate replay over a real session file (frame walker + rule extraction + classification)
 tests/            store, time, extract, quality, dedup, retrieve, jsonl, proposals, graph, semantic, autoextract, consolidate, audit, apply, client, routes, docs
 ```
 

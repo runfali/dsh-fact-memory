@@ -923,6 +923,10 @@ function apply(ctx, config) {
       integrity,
       proposals: { pending: countOf("SELECT COUNT(*) AS count FROM proposals WHERE status = 'pending'") },
       conflicts: { open: countOf("SELECT COUNT(*) AS count FROM conflict_groups WHERE status = 'open'") },
+      sinks: {
+        events: countOf("SELECT COUNT(*) AS count FROM fact_events"),
+        openIntents: countOf("SELECT COUNT(*) AS count FROM fact_intents WHERE status = 'open'"),
+      },
       // Counts exactly what the graph tab draws: the tab includes personal data
       // (the user's own screen; the switch governs model context), so a header that
       // excluded it reported a smaller library than the map underneath it.
@@ -4529,6 +4533,48 @@ function apply(ctx, config) {
         })),
         generation: handle.store.meta.generation,
       };
+    },
+  });
+
+  // ── sinks: the timeline and to-do tabs read the two tables facts never holds ──
+  registerJsonRoute(ctx, {
+    path: "/api/fact-memory/timeline",
+    build: (body) => {
+      const handle = handleFor(live());
+      if (!handle.store) return { ok: false, error: handle.error };
+      const events = handle.store.listEvents({
+        entity: String(body?.entity ?? ""),
+        predicate: String(body?.predicate ?? ""),
+        query: String(body?.query ?? "").slice(0, 200),
+        scope: String(body?.scope ?? "global"),
+        since: body?.since ? String(body.since) : null,
+        until: body?.until ? String(body.until) : null,
+        limit: Number.isFinite(Number(body?.limit)) ? Number(body.limit) : 50,
+      });
+      return { ok: true, count: events.length, events };
+    },
+  });
+
+  registerJsonRoute(ctx, {
+    path: "/api/fact-memory/todos",
+    build: (body) => {
+      const handle = handleFor(live());
+      if (!handle.store) return { ok: false, error: handle.error };
+      const store = handle.store;
+      if (body?.action === "done" || body?.action === "drop") {
+        const id = String(body?.id ?? "").trim();
+        if (id === "") return { ok: false, error: "给出待办 id" };
+        const closed = store.closeIntent({ id, action: body.action });
+        if (closed.status !== "ok") return { ok: false, error: "没有这条未完成待办" };
+      }
+      const status = ["open", "done", "dropped", "all"].includes(body?.status) ? body.status : "open";
+      const todos = store.listIntents({
+        entity: String(body?.entity ?? ""),
+        status,
+        scope: String(body?.scope ?? "global"),
+        limit: Number.isFinite(Number(body?.limit)) ? Number(body.limit) : 50,
+      });
+      return { ok: true, status, count: todos.length, todos };
     },
   });
 

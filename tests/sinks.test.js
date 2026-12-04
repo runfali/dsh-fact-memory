@@ -24,8 +24,19 @@ after(() => {
   }
 });
 
-const EVENT = { entity: { name: "svc", type: "service" }, predicate: "改动内容", value: "已修复登录超时" };
-const INTENT = { entity: { name: "svc", type: "service" }, predicate: "待办", value: "迁移数据库到新机器" };
+const EVENT = {
+  entity: { name: "svc", type: "service" },
+  predicate: "改动内容",
+  value: "已修复登录超时",
+  occurredAt: "2026-03-01T08:00:00.000Z",
+  evidenceLevel: "explicit_user",
+};
+const INTENT = {
+  entity: { name: "svc", type: "service" },
+  predicate: "待办",
+  value: "迁移数据库到新机器",
+  dueAt: "2026-12-31",
+};
 
 test("an event is append-only and returns a write-shaped receipt", () => {
   const { store } = fresh();
@@ -158,8 +169,11 @@ test("export and import carry events and intents as their own kinds", () => {
   const committed = commitImport(target.store, { path: out.path, token: preview.token });
   assert.equal(committed.applied, 3);
   assert.equal(target.store.stats().facts, 1);
-  assert.equal(target.store.listEvents({ entity: "svc" }).length, 1);
-  assert.equal(target.store.listIntents({ entity: "svc" }).length, 1);
+  const importedEvent = target.store.listEvents({ entity: "svc" })[0];
+  assert.equal(importedEvent.occurredAt, EVENT.occurredAt, "the event keeps when it happened");
+  assert.equal(importedEvent.evidenceLevel, "explicit_user", "the event keeps its evidence level");
+  const importedIntent = target.store.listIntents({ entity: "svc" })[0];
+  assert.equal(importedIntent.dueAt, INTENT.dueAt, "the errand keeps its due date");
   // Re-import is idempotent for sinks too: the id already exists.
   const again = previewImport(target.store, out.path);
   commitImport(target.store, { path: out.path, token: again.token });

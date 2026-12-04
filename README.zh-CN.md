@@ -32,9 +32,11 @@
 | --- | --- |
 | 动态上下文 `dsh-fact-memory:directory` | 预算内的当前事实索引（主体 · 属性名与条数，**不含值**），每次请求重新计算，超出预算时截断并注明「另有 N 条，用 memory_search」；具体值、来源与时间由 `memory_search` 返回 |
 | `agent/pre-step` 提醒 | 每轮一条短提示（同一轮只一次，在该轮第一步之前），告知模型工具存在；梦层有已采纳记录时，这一行还会点名 `dream_read` 并说明它读的是叙述而不是事实 |
-| `memory_search` | 中文/英文 BM25 + 精确标识符通道 + 可选向量通道，RRF 融合、可选重排；返回带日期与来源的命中，并如实说明哪些通道真正跑过 |
-| `memory_write` | 写入一条持久事实；按内容哈希幂等；单值槽位按证据等级决定「替换」还是「冲突」；推断或低置信的值落成提案而不是事实行 |
-| `memory_forget` | 按事实 id 或主体遗忘；逻辑删除 + 墓碑 |
+| `memory_search` | 中文/英文 BM25 + 精确标识符通道 + 可选向量通道，RRF 融合、可选重排；返回带日期与来源的命中，并如实说明哪些通道真正跑过。0.11.0 之后写入的命中还带证据标签（用户明说 / 工具实测 / 模型推断），推断不会被当成实测读 |
+| `memory_write` | 写入一条持久事实；按内容哈希幂等；单值槽位按证据等级决定「替换」还是「冲突」；推断或低置信的值落成提案而不是事实行。「已修复 / 已部署 / 已迁移」这类工作汇报改走事件时间线，「待办」改走待办表，都不再进事实库 |
+| `memory_forget` | 按事实 id 或主体遗忘；逻辑删除 + 墓碑，同一主体的事件与待办一并清掉 |
+| `memory_timeline` | 只追加的工作时间线：某主体改了什么、修了什么、部署或删除了什么，按发生时间倒序，带证据等级。工作汇报留在这里而不进 `facts`，`memory_search` 继续只回答当前状态 |
+| `memory_todos` | 未完成待办：按主体列出，或把一条标为 `done` / `drop`。同一主体 + 同一属性只留一条 open 待办——再写同一槽位是更新文本，不会堆出多行 |
 | `dream_read` | 按主题读梦层的整理记录（当时怎么做的、试错过程、为什么这么定）；不给主题时列出目录；只返回已采纳的记录，每篇都标注「当时的叙述，不是现在成立的事实」，并给出原始会话与消息区间 |
 | 自动抽取（`turn/end` → 后台队列 → 模型 → 校验 → 事实/提案） | 每轮结束在后台跑一次，不阻塞对话；同会话严格 FIFO 串行，跨会话并行；这一轮的新对话文本（用户原话 + 助手回复）只发文本、不给工具、不给写库能力；JSON 在本地按严格 schema 校验，逐字引用对不上原文的候选直接丢弃；低于置信门槛的进提案。默认关闭。 |
 | `POST /api/fact-memory/{status,export,rebuild,import,conflicts,resolve,proposals,proposal-apply,proposal-reject,proposal-revise,proposal-prune,audit,review-seen,graph,index-vectors,calibrate,consolidate,extract,key,activity,sessions,queue,facts,fact,fact-update,fact-expire,fact-restore,extract-run,entity,wipe}` | JSONL 交换、索引重建、冲突列表与裁决、提案队列（聚合卡可用 `proposal-prune` 剔除单行）、体检器（`{force:true}` 立即跑，`{summary:true}` 读台账，`review-seen` 把队列标记为已读）、图谱投影、语义索引与校准、近重复检查的一轮（`{force:true}` 立即跑，`{summary:true}` 读台账）、手动抽取一段文本、把 API 密钥存进宿主凭据库、一键清空（需确认令牌，自动先备份） |
@@ -255,6 +257,17 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 
 全是普通 SQLite 与普通 JSONL：不装这个插件也能读、能改、能再导入。
 
+### 回滚到 0.10.2
+
+0.11.0 的库是 schema v16，事件与待办存在 `facts` 旁边的两张表里。旧版打开这个库会直接拒绝（`SCHEMA_TOO_NEW`），它的导入只认 `kind: "fact"` 记录，所以回滚是**手工**的：
+
+1. 趁 0.11.0 还在，先导出；然后停掉宿主。
+2. 要让旧版继续用旧数据，就恢复升级前快照：`<dataDir>/backups/memory.v15.*.sqlite3` 是 v16 迁移前自动写的那份。先把 `memory.db`（连同 `-wal` / `-shm`）挪走，再把快照复制成 `memory.db`。
+3. 如果改成从 JSONL 重导，就先让文件能被 0.10.2 读懂：把第一行（manifest）的 `schema_version` 改成 `15`，并删掉所有 `kind` 不是 `"fact"` 的记录。两步都不能省——否则旧导入不是跳过 sink，就是整份拒绝。
+4. 装回 0.10.2 再导入。事实行保留证据列；旧版不认识的新列名会被忽略，导入行照旧降级为 `observed`。
+
+分类不落库：新版本下次渲染会用同一批值重新算出哪些是事件、哪些是待办，分类本身不需要在往返中保留。
+
 ## 开发与测试
 
 ```bash
@@ -288,6 +301,7 @@ src/inject.js     目录与提醒文案
 src/jsonl.js      导出/导入：清单、哈希、预览 token
 src/routes.js     同源 JSON 路由注册
 src/util.js       规范化、分词、标识符解析、凭据与隐私扫描
+scripts/gate-replay.mjs  真实会话文件的只读门禁回放（帧解码 + 规则抽取 + 分类）
 tests/            store / time / extract / quality / dedup / retrieve / jsonl / proposals / graph / semantic / autoextract / consolidate / audit / apply / client / routes / docs
 ```
 

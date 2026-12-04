@@ -196,6 +196,8 @@ test("apply registers the five tools, the context and the routes", () => {
       "/api/fact-memory/review-seen",
       "/api/fact-memory/sessions",
       "/api/fact-memory/status",
+      "/api/fact-memory/timeline",
+      "/api/fact-memory/todos",
       "/api/fact-memory/wipe",
     ],
   );

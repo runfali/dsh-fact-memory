@@ -323,6 +323,7 @@ const queuePayload = {
 
 test("the card mounts, renders, and drives config writes and actions", async () => {
   const calls = [];
+  let todoClosed = false;
   globalThis.fetch = async (url, init) => {
     calls.push({ url, body: init.body });
     if (url.endsWith("/status")) return { status: 200, ok: true, json: async () => statusPayload };
@@ -362,6 +363,33 @@ test("the card mounts, renders, and drives config writes and actions", async () 
         },
       };
     if (url.endsWith("/queue")) return { status: 200, ok: true, json: async () => queuePayload };
+    if (url.endsWith("/timeline"))
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          ok: true,
+          count: 2,
+          events: [
+            { id: "e1", entity: "api", predicate: "改动内容", value: "已修复登录超时", occurredAt: "2026-03-01T08:00:00.000Z", evidenceLevel: "explicit_user" },
+            { id: "e2", entity: "api", predicate: "验证结果", value: "测试全绿", occurredAt: "2026-03-02T09:30:00.000Z", evidenceLevel: "observed" },
+          ],
+        }),
+      };
+    if (url.endsWith("/todos")) {
+      const body = init && init.body ? JSON.parse(init.body) : {};
+      const closed = body.action === "done" || body.action === "drop";
+      if (closed) todoClosed = true;
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          ok: true,
+          count: todoClosed ? 0 : 1,
+          todos: todoClosed ? [] : [{ id: "t1", entity: "api", predicate: "待办", text: "补一条回滚演练", status: "open", dueAt: "2026-12-31T00:00:00.000Z" }],
+        }),
+      };
+    }
     if (url.endsWith("/extract-retry")) return { status: 200, ok: true, json: async () => ({ ok: true, saved: 2, retried: true }) };
     if (url.endsWith("/extract-run"))
       return {
@@ -612,6 +640,37 @@ test("the card mounts, renders, and drives config writes and actions", async () 
   await new Promise((resolve) => setTimeout(resolve, 0));
   const runRetry = calls.filter((call) => call.url === "/api/fact-memory/extract-retry").at(-1);
   assert.deepEqual(JSON.parse(runRetry.body), { runId: "run-4" });
+
+  // ── sinks: timeline and to-dos ──────────────────────────────────────────
+  // The two new tables must be reachable from the page, not only from tools.
+  const sinkRender = () =>
+    pageSlot.component({ ...pageProps, t: pageT, useMemoryPage: (selector) => selector(pageProps.hooks.memoryPage.getSnapshot()) });
+  assert.equal(typeof pageProps.actions.loadTimeline, "function");
+  assert.equal(typeof pageProps.actions.closeTodo, "function");
+  pageProps.actions.setTab("timeline");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(calls.some((call) => call.url === "/api/fact-memory/timeline"), "opening the timeline reads it");
+  const timelineElement = findElement(sinkRender(), (element) => element?.type?.name === "TimelinePanel");
+  assert.ok(timelineElement, "the timeline tab mounts its panel");
+  const timelineText = JSON.stringify(timelineElement.type(timelineElement.props));
+  assert.match(timelineText, /已修复登录超时/);
+  assert.match(timelineText, /用户明说/, "each event carries its evidence level");
+  pageProps.actions.setTab("todos");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pageProps.hooks.memoryPage.getSnapshot().todos.items.length, 1);
+  const todosElement = findElement(sinkRender(), (element) => element?.type?.name === "TodosPanel");
+  assert.ok(todosElement, "the to-do tab mounts its panel");
+  const todosTree = todosElement.type(todosElement.props);
+  assert.match(JSON.stringify(todosTree), /补一条回滚演练/);
+  const doneButton = findElement(todosTree, (element) => element?.props?.children === "完成" && typeof element?.props?.onClick === "function");
+  assert.ok(doneButton, "an open errand offers 完成");
+  await doneButton.props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const closeCall = calls.filter((call) => call.url === "/api/fact-memory/todos" && JSON.parse(call.body).action === "done").at(-1);
+  assert.equal(closeCall.body && JSON.parse(closeCall.body).id, "t1");
+  assert.equal(pageProps.hooks.memoryPage.getSnapshot().todos.items.length, 0, "closing reloads the list");
+  pageProps.actions.setTab("queue");
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.ok(
     findElement(queuePanelTree, (element) => element?.props?.children === "15 秒"),

@@ -1988,6 +1988,12 @@ window.__ModuleLoader__.load({
       ".FM_pgPill_warn{color:var(--dsw-alias-state-warn-label,#b8860b);background:rgba(218,165,32,.14)}" +
       ".FM_pgPill_danger{color:var(--dsw-alias-label-error);background:rgba(220,80,80,.12)}" +
       ".FM_pgPill_muted{color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-module-platform)}" +
+      ".FM_pgSinkList{display:flex;flex-direction:column;gap:8px}" +
+      ".FM_pgSinkRow{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1)}" +
+      ".FM_pgSinkBody{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}" +
+      ".FM_pgSinkHead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-tertiary)}" +
+      ".FM_pgSinkValue{font-size:13px;line-height:1.55;color:var(--dsw-alias-label-primary);word-break:break-word}" +
+      ".FM_pgSinkActions{display:flex;gap:6px;flex-shrink:0}" +
       ".FM_pgEmpty{border:1px dashed var(--dsw-alias-border-l2);border-radius:14px;padding:38px 24px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--dsw-alias-bg-layer-1)}" +
       ".FM_pgEmptyIcon{width:44px;height:44px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-layer-2)}" +
       ".FM_pgEmptyTitle{margin:0;font-size:14px;font-weight:500}" +
@@ -2314,6 +2320,18 @@ window.__ModuleLoader__.load({
       "page.tab.proposals": "待审提案",
       "page.tab.conflicts": "待裁决",
       "page.tab.dream": "梦",
+      "page.tab.timeline": "时间线",
+      "page.tab.todos": "待办",
+      "page.timeline.hint": "工作汇报（改动、修复、部署）按发生时间只追加留在这里，不进事实库。",
+      "page.timeline.empty": "时间线还是空的",
+      "page.timeline.emptyHint": "等第一条工作汇报写入后，这里会按时间倒序列出，每条带发生时间与证据等级。",
+      "page.todos.hint": "同一主体 + 同一属性只留一条未完成待办。",
+      "page.todos.empty": "没有未完成待办",
+      "page.todos.emptyHint": "对话里说「记住这个待办」之后，这里会出现一条。",
+      "page.todos.done": "完成",
+      "page.todos.drop": "丢弃",
+      "page.todos.closed": "已关闭这条待办",
+      "page.todos.due": "截止 {date}",
       "page.dream.focusLabel": "这次关注",
       "page.dream.focusPlaceholder": "可留空；写一件想让它留意的事",
       "page.dream.run": "现在整理",
@@ -2628,6 +2646,18 @@ window.__ModuleLoader__.load({
       "page.tab.proposals": "Proposals",
       "page.tab.conflicts": "Conflicts",
       "page.tab.dream": "Dreams",
+      "page.tab.timeline": "Timeline",
+      "page.tab.todos": "To-dos",
+      "page.timeline.hint": "Work reports (changed, fixed, deployed) accumulate here, newest first; they never enter the fact library.",
+      "page.timeline.empty": "The timeline is empty",
+      "page.timeline.emptyHint": "The first work report lands here, newest first, with when it happened and its evidence level.",
+      "page.todos.hint": "One open errand per subject and property.",
+      "page.todos.empty": "No open errands",
+      "page.todos.emptyHint": "Say \"remember this to-do\" in a conversation and it shows up here.",
+      "page.todos.done": "Done",
+      "page.todos.drop": "Drop",
+      "page.todos.closed": "That errand is closed",
+      "page.todos.due": "Due {date}",
       "page.dream.focusLabel": "Focus",
       "page.dream.focusPlaceholder": "Optional: one thing to pay attention to",
       "page.dream.run": "Organize now",
@@ -2961,6 +2991,10 @@ window.__ModuleLoader__.load({
         conflicts: { loading: false, groups: [], error: null },
         graph: { entity: "", view: "current", loading: false, data: null, error: null },
         queue: { loading: false, data: null, error: null, auto: 0, retry: null, expanded: { id: "", loading: false, data: null, error: null, shown: RUN_TEXT_CHUNK } },
+        // Two sinks beside the fact library: the append-only work log and the
+        // open errands. Both are global-only on the page (no session context).
+        timeline: { loading: false, items: [], error: null, busy: "" },
+        todos: { loading: false, items: [], error: null, busy: "", status: "open" },
         // The dream tab is a review surface: loaded on entry, after every action,
         // and never polled — a classic pass is minutes apart.
         dream: { loading: false, data: null, error: null, focus: "", busy: "", open: "", openNote: "", notePage: 1, indexPage: 1, archivedPage: 1, draftTitle: "", draftBody: "", notice: null, confirmBackfill: false },
@@ -3173,6 +3207,8 @@ window.__ModuleLoader__.load({
         // nodes" happened once.
         if (tab === "graph") loadGraph(state.graph.entity || "", state.graph.view);
         if (tab === "dream") loadDreams({ force: true });
+        if (tab === "timeline") loadTimeline({ force: true });
+        if (tab === "todos") loadTodos({ force: true });
         if (tab === "queue") {
           // Entering the tab is a user request for live state: it must not be
           // swallowed by a loading flag left over from an earlier read.
@@ -3567,6 +3603,68 @@ window.__ModuleLoader__.load({
         no_model: "page.dream.noModel",
         paused: "page.dream.paused",
       };
+      const loadTimeline = ({ force = false } = {}) => {
+        const current = store.getSnapshot().timeline;
+        if (current.loading && !force) return Promise.resolve();
+        patch({ timeline: { ...current, loading: true, error: null } });
+        return postJson("timeline", { limit: 50 })
+          .then((payload) => {
+            patch({
+              timeline: {
+                ...store.getSnapshot().timeline,
+                loading: false,
+                error: payload.ok ? null : payload.error || "failed",
+                items: payload.ok ? payload.events ?? [] : [],
+              },
+            });
+            return payload;
+          })
+          .catch((error) => {
+            patch({ timeline: { ...store.getSnapshot().timeline, loading: false, error: String(error?.message ?? error ?? "failed") } });
+          });
+      };
+
+      const loadTodos = ({ force = false } = {}) => {
+        const current = store.getSnapshot().todos;
+        if (current.loading && !force) return Promise.resolve();
+        patch({ todos: { ...current, loading: true, error: null } });
+        return postJson("todos", { status: current.status })
+          .then((payload) => {
+            patch({
+              todos: {
+                ...store.getSnapshot().todos,
+                loading: false,
+                error: payload.ok ? null : payload.error || "failed",
+                items: payload.ok ? payload.todos ?? [] : [],
+              },
+            });
+            return payload;
+          })
+          .catch((error) => {
+            patch({ todos: { ...store.getSnapshot().todos, loading: false, error: String(error?.message ?? error ?? "failed") } });
+          });
+      };
+
+      const closeTodo = (id, action) => {
+        const current = store.getSnapshot().todos;
+        if (current.busy !== "") return Promise.resolve();
+        patch({ todos: { ...current, busy: String(id) } });
+        return postJson("todos", { action, id })
+          .then((payload) => {
+            patch({ todos: { ...store.getSnapshot().todos, busy: "" } });
+            if (!payload.ok) {
+              showToast({ tone: "error", message: String(payload.error ?? "") });
+              return payload;
+            }
+            showToast({ tone: "ok", key: "page.todos.closed" });
+            return loadTodos({ force: true }).then(() => payload);
+          })
+          .catch((error) => {
+            patch({ todos: { ...store.getSnapshot().todos, busy: "" } });
+            showToast({ tone: "error", message: String(error?.message ?? error ?? "") });
+          });
+      };
+
       const loadDreams = ({ force = false } = {}) => {
         const current = store.getSnapshot().dream;
         if (current.loading && !force) return Promise.resolve();
@@ -3739,6 +3837,8 @@ window.__ModuleLoader__.load({
             proposals: { loading: false, items: [], error: null },
             conflicts: { loading: false, groups: [], error: null },
             graph: { entity: "", view: store.getSnapshot().graph.view, loading: true, data: null, error: null },
+            timeline: { loading: true, items: [], error: null, busy: "" },
+            todos: { loading: true, items: [], error: null, busy: "", status: store.getSnapshot().todos.status },
             queue: { loading: true, data: null, error: null, auto: store.getSnapshot().queue.auto, retry: null, expanded: { id: "", loading: false, data: null, error: null, shown: RUN_TEXT_CHUNK } },
             dream: { loading: false, data: null, error: null, focus: "", busy: "", open: "", openNote: "", notePage: 1, indexPage: 1, archivedPage: 1, draftTitle: "", draftBody: "", notice: null, confirmBackfill: false },
           });
@@ -3782,6 +3882,9 @@ window.__ModuleLoader__.load({
           // The toolbar refresh and the tests both call this; a manual read is
           // always allowed to run.
           loadQueue: () => loadQueue({ force: true }),
+          loadTimeline: () => loadTimeline({ force: true }),
+          loadTodos: () => loadTodos({ force: true }),
+          closeTodo,
           setQueueAuto,
           toggleExtractRun,
           retryPending: (id) => retryExtract({ pendingId: id }),
@@ -6506,6 +6609,134 @@ window.__ModuleLoader__.load({
     // A dream is prose, so the panel shows prose and hides the rest: the review
     // question is "is this right?", not "which row is this?".
     const DREAM_BODY_PREVIEW = 320;
+    function TimelinePanel({ timeline, t, zone, actions }) {
+      return jsxs("div", {
+        className: "FM_pgFacts",
+        children: [
+          jsxs("div", {
+            className: "FM_pgChips",
+            children: [
+              jsx("span", { className: "FM_pgMuted", children: t("page.timeline.hint") }),
+              jsx("button", {
+                className: "FM_pgMiniBtn",
+                type: "button",
+                disabled: timeline.loading,
+                onClick: () => actions.loadTimeline(),
+                children: timeline.loading ? t("page.loading") : t("page.refresh"),
+              }),
+            ],
+          }),
+          timeline.error ? jsx("p", { className: "FM_pgOp FM_pgOpBad", children: timeline.error }) : null,
+          timeline.items.length === 0
+            ? jsx(EmptyState, { icon: "clock", title: t("page.timeline.empty"), hint: t("page.timeline.emptyHint") })
+            : jsx("div", {
+                className: "FM_pgSinkList",
+                children: timeline.items.map((event) =>
+                  jsxs(
+                    "div",
+                    {
+                      className: "FM_pgSinkRow",
+                      children: [
+                        jsxs("div", {
+                          className: "FM_pgSinkBody",
+                          children: [
+                            jsxs("div", {
+                              className: "FM_pgSinkHead",
+                              children: [
+                                jsx("span", { children: event.entity }),
+                                jsx("span", { children: "·" }),
+                                jsx("span", { children: event.predicate }),
+                                jsx("span", { children: shortTime(event.occurredAt, zone) }),
+                                event.evidenceLevel
+                                  ? jsx("span", { children: t(`page.evidence.${event.evidenceLevel}`) })
+                                  : null,
+                              ],
+                            }),
+                            jsx("div", { className: "FM_pgSinkValue", children: event.value }),
+                          ],
+                        }),
+                      ],
+                    },
+                    event.id,
+                  ),
+                ),
+              }),
+        ],
+      });
+    }
+
+    function TodosPanel({ todos, t, zone, actions }) {
+      return jsxs("div", {
+        className: "FM_pgFacts",
+        children: [
+          jsxs("div", {
+            className: "FM_pgChips",
+            children: [
+              jsx("span", { className: "FM_pgMuted", children: t("page.todos.hint") }),
+              jsx("button", {
+                className: "FM_pgMiniBtn",
+                type: "button",
+                disabled: todos.loading,
+                onClick: () => actions.loadTodos(),
+                children: todos.loading ? t("page.loading") : t("page.refresh"),
+              }),
+            ],
+          }),
+          todos.error ? jsx("p", { className: "FM_pgOp FM_pgOpBad", children: todos.error }) : null,
+          todos.items.length === 0
+            ? jsx(EmptyState, { icon: "check", title: t("page.todos.empty"), hint: t("page.todos.emptyHint") })
+            : jsx("div", {
+                className: "FM_pgSinkList",
+                children: todos.items.map((todo) =>
+                  jsxs(
+                    "div",
+                    {
+                      className: "FM_pgSinkRow",
+                      children: [
+                        jsxs("div", {
+                          className: "FM_pgSinkBody",
+                          children: [
+                            jsxs("div", {
+                              className: "FM_pgSinkHead",
+                              children: [
+                                jsx("span", { children: todo.entity }),
+                                jsx("span", { children: "·" }),
+                                jsx("span", { children: todo.predicate }),
+                                todo.dueAt ? jsx("span", { children: t("page.todos.due", { date: shortTime(todo.dueAt, zone) }) }) : null,
+                              ],
+                            }),
+                            jsx("div", { className: "FM_pgSinkValue", children: todo.text }),
+                          ],
+                        }),
+                        jsxs("div", {
+                          className: "FM_pgSinkActions",
+                          children: [
+                            jsx("button", {
+                              className: "FM_pgMiniBtn",
+                              type: "button",
+                              disabled: todos.busy !== "",
+                              onClick: () => actions.closeTodo(todo.id, "done"),
+                              children: t("page.todos.done"),
+                            }),
+                            jsx("button", {
+                              className: "FM_pgGhost",
+                              type: "button",
+                              disabled: todos.busy !== "",
+                              onClick: () => actions.closeTodo(todo.id, "drop"),
+                              children: t("page.todos.drop"),
+                            }),
+                          ],
+                        }),
+                      ],
+                    },
+                    todo.id,
+                  ),
+                ),
+              }),
+        ],
+      });
+    }
+
     function DreamPanel({ dream, t, zone, actions }) {
       const data = dream.data;
       const pending = Array.isArray(data?.pending) ? data.pending : [];
@@ -6908,6 +7139,10 @@ window.__ModuleLoader__.load({
       const stats = status?.stats || {};
       const tabs = [
         { id: "facts", label: t("page.tab.facts"), count: stats.facts ?? 0 },
+        // The two sinks are read-only lists here: work reports accumulate, errands
+        // are closed from the same row they were written for.
+        { id: "timeline", label: t("page.tab.timeline"), count: null },
+        { id: "todos", label: t("page.tab.todos"), count: status?.sinks?.openIntents ?? 0 },
         { id: "graph", label: t("page.tab.graph"), count: null },
         { id: "proposals", label: t("page.tab.proposals"), count: status?.proposals?.pending ?? 0 },
         { id: "conflicts", label: t("page.tab.conflicts"), count: status?.conflicts?.open ?? 0 },
@@ -7100,7 +7335,7 @@ window.__ModuleLoader__.load({
                   "aria-selected": state.tab === tab.id,
                   onClick: () => actions.setTab(tab.id),
                   children: [
-                    jsx(Glyph, { kind: tab.id === "facts" ? "layers" : tab.id === "graph" ? "graph" : tab.id === "proposals" ? "spark" : tab.id === "queue" ? "clock" : "alert", size: 15 }),
+                    jsx(Glyph, { kind: tab.id === "facts" ? "layers" : tab.id === "timeline" ? "clock" : tab.id === "todos" ? "check" : tab.id === "graph" ? "graph" : tab.id === "proposals" ? "spark" : tab.id === "queue" ? "clock" : "alert", size: 15 }),
                     tab.label,
                     tab.count === null ? null : jsx("span", { className: "FM_pgTabCount", children: tab.count }),
                   ],
@@ -7237,6 +7472,8 @@ window.__ModuleLoader__.load({
                         ],
                       })
                     : null,
+                  state.tab === "timeline" ? jsx(TimelinePanel, { timeline: state.timeline, t, zone, actions }) : null,
+                  state.tab === "todos" ? jsx(TodosPanel, { todos: state.todos, t, zone, actions }) : null,
                   state.tab === "graph"
                     ? jsxs("div", {
                         className: "FM_pgGraphTab",
