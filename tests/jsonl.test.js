@@ -137,7 +137,36 @@ test("a fresh store imports the new records, downgrades sensitive evidence", () 
   const phone = target.store.db.prepare("SELECT privacy_class, model_use_allowed, evidence_level FROM facts WHERE predicate = '手机号'").get();
   assert.equal(phone.privacy_class, "sensitive");
   assert.equal(phone.model_use_allowed, 0);
-  assert.equal(phone.evidence_level, "observed");
+  // The level travels with the record since v16; only the privacy flags are
+  // re-derived from the text (a file cannot claim a personal value is visible).
+  assert.equal(phone.evidence_level, "explicit_user");
+  target.store.close();
+});
+
+test("evidence kind and miss survive an export and import", () => {
+  const source = store();
+  source.store.writeFact({
+    entity: { name: "sd-server", type: "service" },
+    predicate: "显存占用",
+    value: "8.4GB",
+    evidenceLevel: "observed",
+    evidenceKind: "tool_observed",
+    evidenceMiss: "9.9GB",
+  });
+  const out = exportFile(source.store, { dir: source.dir });
+  const record = JSON.parse(readFileSync(out.path, "utf8").trimEnd().split("\n")[1]);
+  assert.equal(record.data.evidence_kind, "tool_observed");
+  assert.equal(record.data.evidence_miss, "9.9GB");
+  source.store.close();
+
+  const target = store();
+  const preview = previewImport(target.store, out.path);
+  const committed = commitImport(target.store, { path: out.path, token: preview.token });
+  assert.equal(committed.applied, 1);
+  const row = target.store.db.prepare("SELECT evidence_level, evidence_kind, evidence_miss FROM facts").get();
+  assert.equal(row.evidence_level, "observed");
+  assert.equal(row.evidence_kind, "tool_observed");
+  assert.equal(row.evidence_miss, "9.9GB");
   target.store.close();
 });
 

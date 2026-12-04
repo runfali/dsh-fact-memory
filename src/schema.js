@@ -516,6 +516,48 @@ const DDL_V9 = [
   `CREATE INDEX IF NOT EXISTS dedup_judgements_state ON dedup_judgements (status, updated_at DESC)`,
 ];
 
+// v16: the gate's two sinks (plan §11.2). The router in gate.js decides which
+// sink a candidate belongs to, and only `facts` is read by the search chain
+// (visibleSql, directoryLines, graph, inject, semantic). Keeping events and
+// intents in physically separate tables is what makes that isolation free: no
+// surface needs a category filter, so no surface can forget one. Events are
+// append-only (no status, no slot, no conflict groups - ten entries for one
+// predicate in a day is the point) and intents carry an open -> done lifecycle.
+const DDL_V16 = [
+  `CREATE TABLE IF NOT EXISTS fact_events (
+     id TEXT PRIMARY KEY,
+     entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE RESTRICT,
+     predicate TEXT NOT NULL,
+     value_text TEXT NOT NULL,
+     occurred_at TEXT NOT NULL,
+     scope TEXT NOT NULL DEFAULT 'global',
+     evidence_level TEXT NOT NULL CHECK (evidence_level IN ('explicit_user','confirmed_user','observed','unverified')),
+     source TEXT,
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS fact_events_time ON fact_events (occurred_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS fact_events_entity ON fact_events (entity_id, predicate, occurred_at DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS fact_intents (
+     id TEXT PRIMARY KEY,
+     entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE RESTRICT,
+     text TEXT NOT NULL,
+     predicate TEXT NOT NULL DEFAULT '待办',
+     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','dropped')),
+     scope TEXT NOT NULL DEFAULT 'global',
+     due_at TEXT,
+     source TEXT,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     closed_at TEXT
+   )`,
+  `CREATE INDEX IF NOT EXISTS fact_intents_state ON fact_intents (status, created_at DESC)`,
+  // One open to-do per entity and predicate. `predicate` must stay NOT NULL:
+  // SQLite treats NULLs as distinct, so a nullable column would let the same
+  // to-do be inserted every day.
+  `CREATE UNIQUE INDEX IF NOT EXISTS fact_intents_open ON fact_intents (entity_id, predicate) WHERE status = 'open'`,
+];
+
 const DROP = [
   "DROP TABLE IF EXISTS dedup_judgements",
   "DROP TABLE IF EXISTS dedup_runs",
@@ -872,6 +914,33 @@ const MIGRATIONS = {
       throw error;
     }
   },
+  // v16: evidence grading columns on facts, plus the gate's two tables. The
+  // columns are additive and nullable/defaulted, so a row written by 0.10.2
+  // reads back with `evidenceKind` null and no miss list. Everything here is
+  // structure only: the backfill that shuffles existing rows into the new tables
+  // runs as a background task, because a throw inside this transaction would
+  // make the plugin fail to start.
+  15: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      // CHECK is enforced for every future row; rows that already exist keep
+      // NULL, which the constraint explicitly allows.
+      addColumnIfMissing(db, "facts", "evidence_kind",
+        "TEXT CHECK (evidence_kind IS NULL OR evidence_kind IN ('user_stated','tool_observed','assistant_asserted'))");
+      addColumnIfMissing(db, "facts", "evidence_miss", "TEXT NOT NULL DEFAULT ''");
+      for (const statement of DDL_V16) db.exec(statement);
+      db.exec("PRAGMA user_version = 16");
+      db.prepare("UPDATE store_meta SET schema_version = 16, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
 };
 
 /**
@@ -949,7 +1018,7 @@ export function checkIntegrity(db) {
   const findings = rows.map((row) => String(row.integrity_check ?? "")).filter((text) => text !== "ok");
   const foreign = db.prepare("PRAGMA foreign_key_check").all();
   const missing = [];
-  for (const table of ["store_meta", "entities", "facts", "fact_sources", "tombstones", "operations", "proposals", "fact_secrets", "turn_summaries", "extract_runs"]) {
+  for (const table of ["store_meta", "entities", "facts", "fact_events", "fact_intents", "fact_sources", "tombstones", "operations", "proposals", "fact_secrets", "turn_summaries", "extract_runs"]) {
     const row = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
     if (!row) missing.push(table);
   }

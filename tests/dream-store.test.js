@@ -34,8 +34,8 @@ const fact = (overrides = {}) => ({
 
 test("the dream generation exists alongside the fact tables", () => {
   const { store } = freshStore();
-  assert.equal(SCHEMA_VERSION, 15);
-  assert.equal(store.meta.schemaVersion, 15);
+  assert.equal(SCHEMA_VERSION, 16);
+  assert.equal(store.meta.schemaVersion, 16);
   const names = store.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all()
@@ -264,7 +264,7 @@ test("a store that migrated with the draft v12 index loses it, then gains world 
     .all()
     .map((row) => String(row.name));
   assert.deepEqual(names, []);
-  assert.equal(reopened.meta.schemaVersion, 15);
+  assert.equal(reopened.meta.schemaVersion, 16);
   const columns = reopened.db.prepare("PRAGMA table_info(dreams)").all().map((row) => String(row.name));
   for (const name of ["valid_from", "valid_to", "hit_count", "last_hit_at"]) {
     assert.ok(columns.includes(name), "v14 adds " + name);

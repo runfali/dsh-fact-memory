@@ -9,7 +9,7 @@
  *   - the FTS row for a fact always matches its tokens (rebuildable, never
  *     authoritative).
  */
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { DEDUP_LIMITS, buildIdfFn, canonicalEntityKey, classifyPair, factTokens, logSlotKey, vetoThetaFor } from "./dedup.js";
@@ -183,6 +183,10 @@ export function rowToFact(row) {
     status: row.status,
     confidence: row.confidence,
     evidenceLevel: row.evidence_level,
+    // v16 grading: null on rows written before the columns existed, which is the
+    // honest answer - their provenance was never recorded.
+    evidenceKind: row.evidence_kind ?? null,
+    evidenceMiss: row.evidence_miss ?? "",
     privacyClass: row.privacy_class,
     modelUseAllowed: row.model_use_allowed === 1,
     observedAt: row.observed_at,
@@ -201,6 +205,48 @@ export function rowToFact(row) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** How many pre-upgrade snapshots are kept; older ones are dropped. */
+const KEEP_UPGRADE_BACKUPS = 5;
+
+/**
+ * Snapshot a pre-upgrade store before the migration ladder touches it.
+ *
+ * `VACUUM INTO` and not a byte copy: the store runs in WAL mode, so the newest
+ * committed writes still sit in `memory.db-wal` and copying the main file would
+ * restore a snapshot missing exactly the rows written last. It also cannot run
+ * inside a transaction, which is why it lives here and not inside the migration.
+ *
+ * A backup that fails refuses the upgrade: migrating without a restore point is
+ * the one failure this store cannot undo by itself.
+ */
+function backupBeforeMigration(db, dataDir) {
+  const version = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
+  if (version === 0 || version >= SCHEMA_VERSION) return null;
+  const dir = join(dataDir, "backups");
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "");
+  const target = join(dir, `memory.v${version}.${stamp}.sqlite3`);
+  try {
+    // VACUUM INTO refuses an existing target; a second process starting in the
+    // same millisecond would otherwise turn the backup into a startup error.
+    if (existsSync(target)) rmSync(target, { force: true });
+    db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  } catch (error) {
+    throw Object.assign(new Error(`pre-upgrade backup failed: ${oneLine(error)}`), { code: "BACKUP_FAILED" });
+  }
+  try {
+    const stale = readdirSync(dir)
+      .filter((name) => /^memory\.v\d+\..*\.sqlite3$/.test(name))
+      .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+      .sort((left, right) => right.at - left.at)
+      .slice(KEEP_UPGRADE_BACKUPS);
+    for (const entry of stale) rmSync(join(dir, entry.name), { force: true });
+  } catch {
+    /* rotation is housekeeping; the snapshot above is what matters */
+  }
+  return target;
 }
 
 const FACT_SELECT = `SELECT f.*, e.name AS entity_name, e.type AS entity_type
@@ -223,6 +269,9 @@ export class MemoryStore {
     db.exec("PRAGMA synchronous = FULL");
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA foreign_keys = ON");
+    // Before the ladder, never inside it: a failed migration must leave both the
+    // live database and a restorable snapshot behind.
+    backupBeforeMigration(db, dataDir);
     ensureSchema(db, { storeTimezone: timezone, parserVersion: PARSER_VERSION, freshStoreId });
     return new MemoryStore(db, { dataDir, timezone });
   }
@@ -455,6 +504,9 @@ export class MemoryStore {
       scope = "global",
       qualifiers = {},
       evidenceLevel = "explicit_user",
+      // Grading is supplied by the caller (D1/D2/D3); the store only persists it.
+      evidenceKind = null,
+      evidenceMiss = "",
       privacyClass: inputPrivacy = "standard",
       modelUseAllowed: inputVisible = true,
       observedAt = nowIso(),
@@ -530,7 +582,7 @@ export class MemoryStore {
             this.insertRow({
               id: plannedId,
               entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
-              qualifiersJson, qualifiersKey, status: "scheduled", evidenceLevel, privacyClass, modelUseAllowed,
+              qualifiersJson, qualifiersKey, status: "scheduled", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
               observedAt, validFrom, validTo, timePrecision, claimKey, at,
             });
             if (source) this.insertSource(plannedId, source);
@@ -551,7 +603,7 @@ export class MemoryStore {
           this.insertRow({
             id,
             entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
-            qualifiersJson, qualifiersKey, status: "active", evidenceLevel, privacyClass, modelUseAllowed,
+            qualifiersJson, qualifiersKey, status: "active", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
             observedAt, validFrom, validTo, timePrecision, claimKey, at,
           });
           if (source) this.insertSource(id, source);
@@ -568,7 +620,7 @@ export class MemoryStore {
           : this.createConflictGroup(`contradiction:${predicate}`, at);
         const id = this.insertRow({
           entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
-          qualifiersJson, qualifiersKey, status: "conflict", evidenceLevel, privacyClass, modelUseAllowed,
+          qualifiersJson, qualifiersKey, status: "conflict", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
           observedAt, validFrom, validTo, timePrecision, claimKey, at, conflictGroupId: groupId,
         });
         // C.5.8: a conflict leaves no side looking authoritative. Park the old
@@ -609,7 +661,7 @@ export class MemoryStore {
       const status = validFrom && validFrom > at ? "scheduled" : "active";
       const id = this.insertRow({
         entityId, predicate, value, normText, valueEntityId, cardinality, scope,
-        qualifiersJson, qualifiersKey, status, evidenceLevel, privacyClass, modelUseAllowed,
+        qualifiersJson, qualifiersKey, status, evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
         observedAt, validFrom, validTo, timePrecision: validFrom ? "day" : timePrecision, claimKey, at,
       });
       if (source) this.insertSource(id, source);
@@ -907,14 +959,16 @@ export class MemoryStore {
     this.db
       .prepare(
         `INSERT INTO facts (id, entity_id, predicate, value_text, norm_text, value_entity_id, cardinality, scope,
-           qualifiers, qualifiers_key, status, confidence, evidence_level, privacy_class, model_use_allowed,
+           qualifiers, qualifiers_key, status, confidence, evidence_level, evidence_kind, evidence_miss,
+           privacy_class, model_use_allowed,
            observed_at, valid_from, valid_to, time_precision, time_zone, conflict_group_id, claim_key,
            record_revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       )
       .run(
         id, row.entityId, row.predicate, String(row.value).trim(), row.normText, row.valueEntityId, row.cardinality,
-        row.scope, row.qualifiersJson, row.qualifiersKey, row.status, row.evidenceLevel, row.privacyClass,
+        row.scope, row.qualifiersJson, row.qualifiersKey, row.status, row.evidenceLevel,
+        row.evidenceKind ?? null, row.evidenceMiss ?? "", row.privacyClass,
         row.modelUseAllowed ? 1 : 0, row.observedAt, row.validFrom, row.validTo,
         row.timePrecision ?? "unknown", this.timezone, row.conflictGroupId ?? null, row.claimKey, row.at, row.at,
       );
@@ -1514,6 +1568,11 @@ export class MemoryStore {
       "fact_sources",
       "facts_fts",
       "facts",
+      // The gate's sinks reference entities with ON DELETE RESTRICT, so they must
+      // be emptied here or the final entity delete below refuses and the whole
+      // wipe rolls back.
+      "fact_events",
+      "fact_intents",
       "fact_vectors",
       "proposals",
       "pending_items",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -35,10 +35,51 @@ const fact = (overrides = {}) => ({
 test("creates schema generation 3 and reports its identity", () => {
   const { store } = freshStore();
   const meta = store.meta;
-  assert.equal(meta.schemaVersion, 15);
+  assert.equal(meta.schemaVersion, 16);
   assert.match(meta.storeId, /[0-9a-f-]{36}/);
   assert.equal(meta.generation, 0);
   assert.equal(store.integrity().ok, true);
+  store.close();
+});
+
+test("a v15 store upgrades to 16 with the grading columns, the gate tables and a snapshot", () => {
+  const { store, dir } = freshStore();
+  const written = store.writeFact({ ...fact(), evidenceLevel: "observed" });
+  // Recreate the shape 0.10.2 left behind: no grading columns, no gate tables.
+  store.db.exec("DROP TABLE fact_events");
+  store.db.exec("DROP TABLE fact_intents");
+  store.db.exec("ALTER TABLE facts DROP COLUMN evidence_kind");
+  store.db.exec("ALTER TABLE facts DROP COLUMN evidence_miss");
+  store.db.exec("PRAGMA user_version = 15");
+  store.db.prepare("UPDATE store_meta SET schema_version = 15").run();
+  store.close();
+
+  const reopened = MemoryStore.open({ dataDir: dir });
+  assert.equal(reopened.meta.schemaVersion, 16);
+  const tables = reopened.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name));
+  for (const table of ["fact_events", "fact_intents"]) assert.ok(tables.includes(table), table + " is missing");
+  // A row written before the upgrade keeps its value and reads as ungraded:
+  // null is the honest answer, a made-up kind would not be.
+  const migrated = reopened.getFact(written.fact.id);
+  assert.equal(migrated.evidenceLevel, "observed");
+  assert.equal(migrated.evidenceKind, null);
+  assert.equal(migrated.evidenceMiss, "");
+  // VACUUM INTO ran before the ladder, so a restore point exists.
+  assert.equal(readdirSync(join(dir, "backups")).filter((name) => name.endsWith(".sqlite3")).length, 1);
+  assert.equal(reopened.integrity().ok, true);
+  reopened.close();
+});
+
+test("evidence kind and miss survive a write and a read", () => {
+  const { store } = freshStore();
+  const written = store.writeFact({ ...fact(), evidenceLevel: "observed", evidenceKind: "tool_observed", evidenceMiss: "204.6s" });
+  const read = store.getFact(written.fact.id);
+  assert.equal(read.evidenceKind, "tool_observed");
+  assert.equal(read.evidenceMiss, "204.6s");
+  // Each write carries its own grade; the store never inherits the old row's.
+  const replaced = store.writeFact({ ...fact(), value: "9090", evidenceKind: "assistant_asserted" });
+  assert.equal(replaced.fact.evidenceKind, "assistant_asserted");
+  assert.equal(replaced.fact.evidenceMiss, "");
   store.close();
 });
 
@@ -171,7 +212,7 @@ test("a generation 1 store migrates to the current schema in place, keeping its 
   store.close();
 
   const migrated = MemoryStore.open({ dataDir: dir });
-  assert.equal(migrated.meta.schemaVersion, 15);
+  assert.equal(migrated.meta.schemaVersion, 16);
   assert.equal(migrated.stats().active, 1);
   const tables = migrated.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('proposals','fact_vectors','calibrations')")

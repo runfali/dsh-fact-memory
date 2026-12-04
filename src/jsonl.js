@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claimKeyOf, qualifierKey } from "./store.js";
-import { PARSER_VERSION, SCHEMA_VERSION, json, nowIso, privacyHits, sha256 } from "./util.js";
+import { PARSER_VERSION, SCHEMA_VERSION, json, nowIso, privacyHits, secretHits, sha256 } from "./util.js";
 
 export const FORMAT_VERSION = 1;
 export const EXPORT_MODE = "complete";
@@ -21,6 +21,19 @@ const MAX_RECORDS = 100000;
 const MAX_LINE = 2 * 1024 * 1024;
 
 const normEntity = (value) => String(value ?? "").trim().toLowerCase();
+
+// The file is human-editable, so these are checked, not trusted: an unknown value
+// is dropped rather than written into a CHECK constraint.
+const EVIDENCE_LEVELS = new Set(["explicit_user", "confirmed_user", "observed", "unverified"]);
+const EVIDENCE_KINDS = new Set(["user_stated", "tool_observed", "assistant_asserted"]);
+
+/** evidence_miss is quoted back to the model; a file must not smuggle a credential in through it. */
+function cleanMiss(text) {
+  const source = typeof text === "string" ? text.trim().slice(0, 200) : "";
+  if (source === "") return "";
+  if (secretHits(source).length > 0 || privacyHits(source).length > 0) return "";
+  return source;
+}
 
 function factRecord(fact) {
   return {
@@ -36,6 +49,8 @@ function factRecord(fact) {
       scope: fact.scope,
       qualifiers: fact.qualifiers ?? {},
       evidence_level: fact.evidenceLevel,
+      evidence_kind: fact.evidenceKind ?? null,
+      evidence_miss: fact.evidenceMiss ?? "",
       privacy_class: fact.privacyClass,
       model_use_allowed: fact.modelUseAllowed,
       observed_at: fact.observedAt,
@@ -231,7 +246,17 @@ export function commitImport(store, { path, token, applyConflicts = true }) {
         cardinality: record.data.cardinality ?? "multi",
         scope: record.data.scope ?? "global",
         qualifiers: record.data.qualifiers ?? {},
-        evidenceLevel: "observed",
+        // The level travels with the record: a backup of the user's own statement
+        // must not come back demoted to a model observation. Missing or unknown
+        // values fall back to `observed`, which is what every import used before v16.
+        // An import is additive: a live record never silently replaces a local
+        // value, whatever its grade (a restored backup must not overwrite the
+        // library it is merged into - the rival belongs in the conflict queue).
+        // History rows keep the supersede path so the chain rebuilds in order.
+        supersede: wanted === "expired" || wanted === "superseded",
+        evidenceLevel: EVIDENCE_LEVELS.has(record.data.evidence_level) ? record.data.evidence_level : "observed",
+        evidenceKind: EVIDENCE_KINDS.has(record.data.evidence_kind) ? record.data.evidence_kind : null,
+        evidenceMiss: cleanMiss(record.data.evidence_miss),
         privacyClass: sensitive ? "sensitive" : "standard",
         modelUseAllowed: !sensitive && record.data.model_use_allowed !== false,
         observedAt: record.data.observed_at ?? nowIso(),
