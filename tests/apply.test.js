@@ -492,6 +492,36 @@ test("memory_write sends an errand to memory_todos and can close it", async () =
   ctx.__dispose();
 });
 
+test("the timeline and to-do tools return only their declared fields", async () => {
+  const { ctx, dataDir } = boot();
+  // A real backfilled event carries scope/source/createdAt; the host rejects an
+  // undeclared key or a null optional string, so the tool must shape the row.
+  const extra = MemoryStore.open({ dataDir });
+  extra.insertEvent({
+    entity: { name: "api" },
+    predicate: "改动内容",
+    value: "已修复登录超时",
+    occurredAt: "2026-03-01T08:00:00.000Z",
+    evidenceLevel: "explicit_user",
+    source: { kind: "test" },
+  });
+  extra.close();
+  const timeline = await ctx.__tools.get("memory_timeline").execute({ entity: "api" });
+  assert.equal(timeline.outcome, "ok");
+  assert.deepEqual(Object.keys(timeline.events[0]).sort(), [
+    "createdAt", "entity", "evidenceLevel", "id", "occurredAt", "predicate", "scope", "source", "value",
+  ]);
+  assert.equal(timeline.events[0].source.kind, "test");
+  await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "待办", value: "迁移数据库" });
+  const todos = await ctx.__tools.get("memory_todos").execute({ action: "list", entity: "api" });
+  assert.equal(todos.outcome, "ok");
+  assert.deepEqual(Object.keys(todos.todos[0]).sort(), [
+    "createdAt", "entity", "id", "predicate", "scope", "source", "status", "text", "updatedAt",
+  ]);
+  assert.equal("dueAt" in todos.todos[0], false, "a null due date is omitted, not sent as null");
+  ctx.__dispose();
+});
+
 /** Call one registered route the way the host bridge does. */
 async function callRoute(ctx, path, body = {}) {
   const route = ctx.__routes.find((item) => item.path === path);

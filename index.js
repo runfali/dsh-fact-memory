@@ -2008,6 +2008,9 @@ function apply(ctx, config) {
                   value: { type: "string" },
                   occurredAt: { type: "string" },
                   evidenceLevel: { type: "string" },
+                  scope: { type: "string" },
+                  source: { type: "object" },
+                  createdAt: { type: "string" },
                 },
               },
             },
@@ -2023,7 +2026,7 @@ function apply(ctx, config) {
         if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
         const session = sessionOf(exec);
         const scopes = args?.scope ? null : ["global", ...(session?.id ? [`session:${session.id}`] : [])];
-        const events = handle.store.listEvents({
+        const rows = handle.store.listEvents({
           entity: args?.entity ? String(args.entity) : null,
           predicate: args?.predicate ? String(args.predicate) : null,
           query: args?.query ? String(args.query) : null,
@@ -2032,6 +2035,17 @@ function apply(ctx, config) {
           since: args?.since ? String(args.since) : null,
           until: args?.until ? String(args.until) : null,
           limit: args?.limit,
+        });
+        // Only declared fields leave the tool: the host rejects an undeclared key
+        // on a strict schema, and a null optional string must be omitted.
+        const events = rows.map((row) => {
+          const out = {
+            id: row.id, entity: row.entity, predicate: row.predicate, value: row.value,
+            occurredAt: row.occurredAt, scope: row.scope, createdAt: row.createdAt,
+          };
+          if (row.evidenceLevel) out.evidenceLevel = row.evidenceLevel;
+          if (row.source && typeof row.source === "object") out.source = row.source;
+          return out;
         });
         if (events.length === 0) return { outcome: "not_found", message: "事件时间线里没有匹配的记录。", events: [] };
         return { outcome: "ok", message: `${events.length} 条事件（只追加，不进事实库）`, events };
@@ -2079,6 +2093,10 @@ function apply(ctx, config) {
                   status: { type: "string" },
                   dueAt: { type: "string" },
                   createdAt: { type: "string" },
+                  scope: { type: "string" },
+                  source: { type: "object" },
+                  updatedAt: { type: "string" },
+                  closedAt: { type: "string" },
                 },
               },
             },
@@ -2095,6 +2113,18 @@ function apply(ctx, config) {
         const store = handle.store;
         const session = sessionOf(exec);
         const scopes = args?.scope ? null : ["global", ...(session?.id ? [`session:${session.id}`] : [])];
+        // The host validates the declared schema strictly: drop undeclared keys and
+        // omit null optional dates instead of letting them fail validation.
+        const shapeTodo = (row) => {
+          const out = {
+            id: row.id, entity: row.entity, predicate: row.predicate, text: row.text,
+            status: row.status, scope: row.scope, createdAt: row.createdAt, updatedAt: row.updatedAt,
+          };
+          if (row.dueAt) out.dueAt = row.dueAt;
+          if (row.closedAt) out.closedAt = row.closedAt;
+          if (row.source && typeof row.source === "object") out.source = row.source;
+          return out;
+        };
         const action = String(args?.action ?? "list");
         if (action !== "list") {
           const id = String(args?.id ?? "").trim();
@@ -2102,7 +2132,7 @@ function apply(ctx, config) {
           const closed = store.closeIntent({ id, action });
           if (closed.status !== "ok") return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
           const todo = store.listIntents({ status: "all", scope: args?.scope ? String(args.scope) : null, scopes, limit: 200 }).find((row) => row.id === id);
-          return { outcome: "ok", message: closed.intentStatus === "done" ? "待办已完成。" : "待办已放弃。", todos: todo ? [todo] : [] };
+          return { outcome: "ok", message: closed.intentStatus === "done" ? "待办已完成。" : "待办已放弃。", todos: todo ? [shapeTodo(todo)] : [] };
         }
         const todos = store.listIntents({
           entity: args?.entity ? String(args.entity) : null,
@@ -2112,7 +2142,7 @@ function apply(ctx, config) {
           limit: args?.limit,
         });
         if (todos.length === 0) return { outcome: "not_found", message: "没有匹配的待办。", todos: [] };
-        return { outcome: "ok", message: `${todos.length} 条待办`, todos };
+        return { outcome: "ok", message: `${todos.length} 条待办`, todos: todos.map(shapeTodo) };
       },
     });
     return dispose;
