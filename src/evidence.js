@@ -223,11 +223,17 @@ export function gradeCandidates({
   const distinct = new Set();
   for (const entry of perCandidate) for (const token of entry.strong) distinct.add(token);
 
+  // Collapse each pool once. A pass can carry 20 MB of tool output and dozens of
+  // tokens; the whitespace-collapse regex was the expensive half of `contains`,
+  // so collapsing per token made one pass cost tokens x pool size.
+  const pooledTool = collapse(toolText);
+  const pooledUser = collapse(userText);
   const toolHitSet = new Set();
   const userHitSet = new Set();
   for (const token of distinct) {
-    if (contains(toolText, token)) toolHitSet.add(token);
-    if (contains(userText, token)) userHitSet.add(token);
+    const needle = collapse(token);
+    if (needle !== "" && pooledTool.includes(needle)) toolHitSet.add(token);
+    if (needle !== "" && pooledUser.includes(needle)) userHitSet.add(token);
   }
 
   const results = perCandidate.map((entry, index) => {

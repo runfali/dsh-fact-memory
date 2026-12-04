@@ -200,6 +200,21 @@ function fakeSession(events, header = {}) {
 const userEvent = (id, text) => ({ type: "user/message", data: { id, role: "user", content: [{ type: "text", text }], source: { kind: "user" } } });
 const assistantEvent = (text) => ({ type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "text", text }] } }, surfaceOp: "append" });
 const turnEnd = (turn = 1, seq = 0) => ({ type: "turn/end", seq, data: { turn, reason: { kind: "stop" } } });
+const toolCallEvent = (callId, name, args = {}) => ({ type: "tool/call", data: { turn: 1, step: 1, callId, name, arguments: args } });
+const toolResultEvent = (callId, text, { isError = false } = {}) => ({
+  type: "tool/result",
+  data: { turn: 1, step: 2, toolCallId: callId, message: { content: [{ type: "text", text }], isError } },
+});
+
+/** Facts written for one value, with the evidence columns the token check sets. */
+function evidenceRows(dataDir, value) {
+  const store = MemoryStore.open({ dataDir });
+  const rows = store.db
+    .prepare("SELECT evidence_kind AS kind, evidence_miss AS miss FROM facts WHERE value_text = ?")
+    .all(value);
+  store.close();
+  return rows;
+}
 
 function slowLlm(answers, delayMs) {
   const calls = [];
@@ -440,6 +455,99 @@ test("the model pass never reads a transcript prompt, but does read the reply", 
   const run = store.extractRuns({ limit: 1 })[0];
   if (run) assert.doesNotMatch(String(store.extractRun({ id: run.id })?.inputText ?? ""), /USER:/);
   store.close();
+  ctx.__dispose();
+});
+
+test("a whitelisted tool's output certifies the value it printed", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      { entity: "gpu", entityType: "host", predicate: "温度", value: "67°C", cardinality: "single", confidence: 0.9, quote: "查下来 GPU 温度是 67°C" },
+    ],
+  });
+  const llm = scriptedLlm([answer]);
+  const { ctx, dataDir } = boot({ llm });
+  const events = [
+    userEvent("m1", "记住：以后随时告诉我 GPU 现在的温度"),
+    toolCallEvent("c1", "ops_bash", { command: "nvidia-smi --query-gpu=temperature.gpu" }),
+    toolResultEvent("c1", "GPU 温度 67°C\n显存 8192MiB"),
+    assistantEvent("查下来 GPU 温度是 67°C"),
+  ];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+  const prompt = llm.calls[0].messages[0].content[0].text;
+  assert.doesNotMatch(prompt, /8192MiB/, "tool output never enters the prompt");
+  assert.doesNotMatch(prompt, /nvidia-smi/, "tool arguments never enter the prompt");
+  const rows = evidenceRows(dataDir, "67°C");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, "tool_observed", "the printed temperature is the evidence");
+  assert.equal(rows[0].miss, "");
+  ctx.__dispose();
+});
+
+test("code execution output cannot certify a value only the assistant asserted", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      { entity: "gpu2", entityType: "host", predicate: "温度", value: "67°C", cardinality: "single", confidence: 0.9, quote: "查下来 GPU 温度是 67°C" },
+    ],
+  });
+  const llm = scriptedLlm([answer]);
+  const { ctx, dataDir } = boot({ llm });
+  const events = [
+    userEvent("m1", "记住：以后随时告诉我 GPU 现在的温度"),
+    // run_code is not an evidence tool: its stdout is code the assistant wrote.
+    toolCallEvent("c1", "run_code", { code: "console.log('GPU 温度 67°C')" }),
+    toolResultEvent("c1", "GPU 温度 67°C"),
+    assistantEvent("查下来 GPU 温度是 67°C"),
+  ];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+  const rows = evidenceRows(dataDir, "67°C");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, "assistant_asserted");
+  assert.match(String(rows[0].miss), /67°C/, "the token nobody else printed is named");
+  ctx.__dispose();
+});
+
+test("a tool result is clipped before it can certify a value past the budget", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      { entity: "gpu3", entityType: "host", predicate: "温度", value: "42°C", cardinality: "single", confidence: 0.9, quote: "查下来 GPU 温度是 42°C" },
+    ],
+  });
+  const llm = scriptedLlm([answer]);
+  const { ctx, dataDir } = boot({ llm });
+  // One result above the 1 MB clip: the printed value sits after the cut, so it
+  // must not be readable as evidence.
+  const events = [
+    userEvent("m1", "记住：以后随时告诉我 GPU 现在的温度"),
+    toolCallEvent("c1", "ops_bash", { command: "cat big.log" }),
+    toolResultEvent("c1", `${"x".repeat(1_000_100)}\nGPU 温度 42°C`),
+    assistantEvent("查下来 GPU 温度是 42°C"),
+  ];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok", { timeoutMs: 8000 });
+  const rows = evidenceRows(dataDir, "42°C");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, "assistant_asserted", "a value past the clip was never read");
+  assert.match(String(rows[0].miss), /42°C/);
   ctx.__dispose();
 });
 

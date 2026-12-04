@@ -82,6 +82,7 @@ import {
   shouldExtract,
   splitText,
 } from "./src/autoextract.js";
+import { gradeCandidates, isEvidenceTool } from "./src/evidence.js";
 import { callCustomText, hostModelOf, streamHostText } from "./src/llm.js";
 import { AUDIT_LIMITS, auditSummary, runAudit } from "./src/audit.js";
 import { JUDGE_SCHEMA, JUDGE_SYSTEM, dedupSummary, judgePrompt, parseJudgeAnswer, runConsolidation } from "./src/consolidate.js";
@@ -1088,6 +1089,47 @@ function apply(ctx, config) {
   };
 
   /**
+   * The full session object behind a tool call. `sessionAnchorOf` only needs the
+   * id and the cursor; evidence grading needs `eventAt` to read back what the
+   * tools printed, so the two are separate: a host without eventAt still gets a
+   * usable anchor.
+   */
+  const sessionOf = (exec) => {
+    const session = exec?.agent?.session;
+    return session && typeof session.eventAt === "function" ? session : null;
+  };
+
+  /**
+   * Grade one pass of candidates against the evidence pool (plan §4.4).
+   *
+   * The pool is tool output the model never saw, and the scan happens once per
+   * pass: normalizeCandidates runs per chunk and the repair path runs it again,
+   * so grading each candidate on its own would rescan the same megabytes.
+   */
+  const gradePass = (candidates, { evidence = null, userText = "", assistantText = "" } = {}) => {
+    const list = Array.isArray(candidates) ? candidates : [];
+    if (list.length === 0) return { candidates: list, stats: null };
+    const { results, stats } = gradeCandidates({
+      candidates: list,
+      toolText: String(evidence?.text ?? ""),
+      userText,
+      assistantText,
+    });
+    return {
+      candidates: list.map((candidate, index) => {
+        const graded = results[index];
+        return graded ? { ...candidate, evidenceKind: graded.kind, evidenceMiss: graded.miss } : candidate;
+      }),
+      stats: {
+        tokens: stats.tokens,
+        toolChars: Number(evidence?.chars ?? 0),
+        toolResults: Number(evidence?.results ?? 0),
+        truncated: Number(evidence?.truncated ?? 0),
+      },
+    };
+  };
+
+  /**
    * A fact the assistant stored with its own tool call is a decision already made
    * about this turn: asking a second model about the same text can only produce a
    * second spelling of that statement — the near-identical pair the user then sees
@@ -1154,6 +1196,8 @@ function apply(ctx, config) {
         scope,
         qualifiers,
         evidenceLevel: input.evidenceLevel ?? "explicit_user",
+        evidenceKind: input.evidenceKind ?? null,
+        evidenceMiss: input.evidenceMiss ?? "",
         privacyClass: input.privacyClass ?? "standard",
         modelUseAllowed: input.modelUseAllowed !== false,
         observedAt: input.observedAt,
@@ -2006,10 +2050,18 @@ function apply(ctx, config) {
       // silent background writes.
       if (verdict.isPrivate) continue;
       try {
+        // The rule path reads the user's own sentence, so the value is also the
+        // quote to verify: a value that really occurs in that message is
+        // user-stated; anything else must not be labelled as such.
+        const graded = gradePass([{ ...candidate, quote: candidate.value }], { userText: text }).candidates[0];
         const receipt = writeFactRecord({
           store,
           actor: "auto",
-          input: candidate,
+          input: {
+            ...candidate,
+            evidenceKind: graded?.evidenceKind ?? null,
+            evidenceMiss: graded?.evidenceMiss ?? "",
+          },
           source: {
             sourceType: "session",
             namespace: "session",
@@ -2169,6 +2221,8 @@ function apply(ctx, config) {
             value: candidate.value,
             cardinality: candidate.cardinality,
             evidenceLevel: candidate.evidenceLevel,
+            evidenceKind: candidate.evidenceKind ?? null,
+            evidenceMiss: candidate.evidenceMiss ?? "",
             privacyClass: verdict.privacyClass,
             modelUseAllowed: verdict.modelUseAllowed,
           },
@@ -2194,6 +2248,32 @@ function apply(ctx, config) {
    * while the fact surfaces in the assistant's report ("it runs on 8123").
    * Notices, transcripts and tool-only turns are still skipped.
    */
+  // Plan §4.3 budgets: one tool result is clipped at 1 MB, one pass scans at
+  // most 20 MB. The pool lives in memory for the length of the pass only.
+  const EVIDENCE_PER_RESULT_MAX = 1_000_000;
+  const EVIDENCE_PASS_MAX = 20_000_000;
+
+  const toolResultText = (message) => {
+    const content = message?.content;
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    let text = "";
+    for (const part of content) if (typeof part?.text === "string") text += part.text;
+    return text;
+  };
+
+  /**
+   * New conversation text in `[fromSeq, endSeq)` as whole messages. Both sides
+   * are read: the user's turn is usually an instruction ("look up the port"),
+   * while the fact surfaces in the assistant's report ("it runs on 8123").
+   * Notices, transcripts and tool-only turns are still skipped.
+   *
+   * Whitelisted `tool/result` text is collected too, but into `evidence` only:
+   * it never joins `items`, so it never reaches the extraction prompt. The pool
+   * exists to check a candidate's hard tokens afterwards. `tool/call.arguments`
+   * is deliberately not collected — the arguments are what the assistant wrote,
+   * so a grep pattern would end up certifying its own search term.
+   */
   const newPassMessages = (session, fromSeq, endSeq, { includeAssistant = true } = {}) => {
     // The host exposes messages through eventAt; without it every later step
     // would see zero messages and still advance the cursor, losing the range.
@@ -2203,6 +2283,13 @@ function apply(ctx, config) {
     // accumulated since" — a later turn belongs to the next pass.
     const end = Math.max(fromSeq, Math.min(Number.isFinite(endSeq) ? endSeq : live, live));
     const items = [];
+    const evidenceCalls = new Map(); // callId -> whitelisted tool name
+    const evidenceParts = [];
+    const evidenceTools = new Set();
+    let evidenceChars = 0;
+    let evidenceResults = 0;
+    let evidenceErrors = 0;
+    let evidenceTruncated = 0;
     for (let seq = fromSeq; seq < end; seq += 1) {
       let event;
       try {
@@ -2211,6 +2298,41 @@ function apply(ctx, config) {
         event = null;
       }
       if (!event) continue;
+      if (event.type === "tool/call") {
+        // Only the name is kept, and only for whitelisted tools: a result from
+        // anything else (run_code included) leaves no trace in the pool.
+        if (isEvidenceTool(event.data?.name)) {
+          evidenceCalls.set(String(event.data?.callId ?? ""), String(event.data.name));
+        }
+        continue;
+      }
+      if (event.type === "tool/result") {
+        const toolName = evidenceCalls.get(String(event.data?.toolCallId ?? ""));
+        if (toolName === undefined) continue;
+        evidenceResults += 1;
+        const raw = toolResultText(event.data?.message);
+        if (raw === "") continue;
+        let clipped = raw;
+        if (clipped.length > EVIDENCE_PER_RESULT_MAX) {
+          clipped = clipped.slice(0, EVIDENCE_PER_RESULT_MAX);
+          evidenceTruncated += 1;
+        }
+        if (evidenceChars + clipped.length > EVIDENCE_PASS_MAX) {
+          const room = EVIDENCE_PASS_MAX - evidenceChars;
+          if (room <= 0) {
+            evidenceTruncated += 1;
+            continue;
+          }
+          clipped = clipped.slice(0, room);
+          evidenceTruncated += 1;
+        }
+        evidenceChars += clipped.length;
+        evidenceTools.add(toolName);
+        evidenceParts.push(clipped);
+        // An error message is still an observation ("Xid 79", "段错误").
+        if (event.data?.message?.isError === true) evidenceErrors += 1;
+        continue;
+      }
       let role = "";
       let message = null;
       if (event.type === "user/message") {
@@ -2248,7 +2370,18 @@ function apply(ctx, config) {
         raw: text,
       });
     }
-    return { items, end };
+    const evidence = evidenceResults === 0
+      ? null
+      : {
+          // Joined once: the grader scans this pool once per pass.
+          text: evidenceParts.join("\n\n"),
+          chars: evidenceChars,
+          results: evidenceResults,
+          tools: [...evidenceTools],
+          errors: evidenceErrors,
+          truncated: evidenceTruncated,
+        };
+    return { items, end, evidence };
   };
 
   /**
@@ -2475,9 +2608,12 @@ function apply(ctx, config) {
     // it so a spelling that was marked in one chunk cannot be written from an
     // unmarked base.
     const anchored = markUnanchoredEntities(merged.candidates, { text, knownEntities, knownAliases, sessionSubject });
+    // Pasted text has no tool stream: the text itself is the pool, so grading
+    // falls back to who the quote belongs to.
+    const graded = gradePass(anchored, { userText: text });
     // writeFact keeps the FTS row in step inside the same transaction, so no
     // whole-store reindex is needed here.
-    const applied = applyCandidates({ store, candidates: anchored, sessionId, refs, cfg });
+    const applied = applyCandidates({ store, candidates: graded.candidates, sessionId, refs, cfg });
     return {
       ...result,
       candidates: merged.candidates.length,
@@ -2516,7 +2652,7 @@ function apply(ctx, config) {
     const store = handle.store;
     const cursor = store.cursor(EXTRACT_NAMESPACE, sessionId);
     const fromSeq = Number(cursor?.next_seq ?? 0);
-    const { items, end, unavailable } = newPassMessages(session, fromSeq, toSeq, {
+    const { items, end, unavailable, evidence } = newPassMessages(session, fromSeq, toSeq, {
       includeAssistant: cfg.extractIncludeAssistant !== false,
     });
     if (unavailable) {
@@ -2663,9 +2799,23 @@ function apply(ctx, config) {
         knownAliases,
         sessionSubject,
       });
+      // The text pools are what the model read; the tool pool is what it never
+      // saw. One scan per pass, not one per candidate.
+      const pool = { user: [], assistant: [] };
+      for (const chunk of batch) {
+        for (const item of chunk.items) {
+          if (item.role === "user") pool.user.push(item.raw);
+          else if (item.role === "assistant") pool.assistant.push(item.raw);
+        }
+      }
+      const graded = gradePass(anchored, {
+        evidence,
+        userText: pool.user.join("\n"),
+        assistantText: pool.assistant.join("\n"),
+      });
       const applied = applyCandidates({
         store,
-        candidates: anchored,
+        candidates: graded.candidates,
         sessionId,
         refs,
         chunkItems: batch.map((chunk) => chunk.items),
