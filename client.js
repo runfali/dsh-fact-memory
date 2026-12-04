@@ -2172,24 +2172,25 @@ window.__ModuleLoader__.load({
       ".FM_pgPill_muted{color:var(--dsw-alias-label-secondary);background:rgba(128,128,128,.10)}" +
       "@media (max-width:1180px){.FM_pgBodySplit{grid-template-columns:minmax(0,1fr)}.FM_pgStats{grid-template-columns:repeat(2,minmax(0,1fr))}.FM_pgQueueRow,.FM_pgQueueRowPending{grid-template-columns:96px minmax(0,1fr)}.FM_pgQueueRowRecent{grid-template-columns:76px minmax(0,1fr) auto 10px}.FM_pgQueueRowRecent .FM_pgQueueMeta:nth-child(3){display:none}}" +
       "@media (prefers-reduced-motion:reduce){.FM_pgFact,.FM_pgIconBtn,.FM_pgTab,.FM_pgChip{transition:none}}" +
-      ".FM_pgNebula{display:flex;flex-direction:column;gap:8px}" +
-      ".FM_pgNebulaBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}" +
-      ".FM_pgNebulaBtn{appearance:none;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;height:26px;border-radius:999px;padding:0 11px;cursor:pointer;transition:color .16s,border-color .16s,background .16s}" +
-      ".FM_pgNebulaBtn:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-dimmed)}" +
-      ".FM_pgNebulaBtnOn{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-brand-primary);background:rgba(94,124,255,.14)}" +
-      ".FM_pgNebulaHint{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}" +
-      ".FM_pgNebulaStage{position:relative;height:clamp(360px,52vh,560px);border:1px solid var(--dsw-alias-border-l2);border-radius:14px;overflow:hidden;background:radial-gradient(120% 90% at 50% 8%,#0b132a 0%,#05070f 55%,#020306 100%)}" +
+      ".FM_pgNebula{position:relative;display:flex;flex-direction:column;gap:10px}" +
+      ".FM_pgNebulaBar{position:absolute;top:12px;right:12px;z-index:6;display:flex;align-items:center;gap:2px;padding:4px;border:1px solid rgba(158,184,232,.14);border-radius:999px;background:rgba(5,9,18,.58);box-shadow:0 10px 30px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.04);backdrop-filter:blur(12px) saturate(1.1);-webkit-backdrop-filter:blur(12px)}" +
+      ".FM_pgNebulaBtn{appearance:none;border:0;background:transparent;color:rgba(214,226,248,.68);font:inherit;font-size:11px;letter-spacing:.02em;height:25px;border-radius:999px;padding:0 10px;cursor:pointer;transition:color .16s,background .16s}" +
+      ".FM_pgNebulaBtn:hover{color:#fff;background:rgba(255,255,255,.07)}" +
+      ".FM_pgNebulaBtnOn{color:#f2f7ff;background:rgba(154,190,255,.14);box-shadow:inset 0 0 0 1px rgba(174,204,255,.16)}" +
+      ".FM_pgNebulaHint{position:absolute;right:14px;bottom:12px;z-index:4;margin:0;font-size:10.5px;letter-spacing:.02em;color:rgba(186,204,236,.46);pointer-events:none}" +
+      ".FM_pgNebulaStage{position:relative;height:clamp(420px,58vh,660px);border:1px solid rgba(128,156,214,.16);border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 50% 8%,#0a1224 0%,#050912 52%,#020307 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 24px 70px rgba(0,0,0,.34)}" +
       ".FM_pgNebulaStage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}" +
       ".FM_pgNebulaBg{z-index:0;pointer-events:none}" +
       ".FM_pgNebulaGl{z-index:1;cursor:grab;touch-action:none}" +
       ".FM_pgNebulaLabel{z-index:2;pointer-events:none}" +
-      ".FM_pgNebulaFoot{margin:0;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}" +
-      ".FM_pgNebulaVignette{position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(120% 100% at 50% 45%,transparent 55%,rgba(2,3,6,.55) 100%);opacity:.55}" +
-      ".FM_pgNebulaStage[data-tone=light]{box-shadow:inset 0 0 0 1px rgba(20,28,60,.10),0 10px 28px rgba(20,28,60,.10)}" +
-      ".FM_pgNebulaStage[data-tone=light] .FM_pgNebulaVignette{background:radial-gradient(120% 100% at 50% 45%,transparent 58%,rgba(255,255,255,.16) 100%);opacity:.9}" +
-      ".FM_pgNebulaTip{position:absolute;z-index:4;pointer-events:none;transform:translate(-50%,calc(-100% - 10px));background:rgba(10,14,28,.94);color:#e8ecff;border:1px solid rgba(150,170,255,.28);border-radius:8px;padding:5px 9px;font-size:11.5px;line-height:1.45;white-space:nowrap;box-shadow:0 8px 20px rgba(0,0,0,.35)}" +
+      ".FM_pgNebulaFoot{position:absolute;left:14px;bottom:12px;z-index:4;margin:0;font-size:10.5px;letter-spacing:.03em;color:rgba(196,212,242,.52);font-variant-numeric:tabular-nums;pointer-events:none}" +
+      ".FM_pgNebulaVignette{position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(125% 105% at 50% 46%,transparent 48%,rgba(0,0,0,.42) 82%,rgba(0,0,0,.7) 100%);opacity:.7}" +
+      ".FM_pgNebulaStage[data-tone=light]{box-shadow:inset 0 0 0 1px rgba(20,28,60,.10),0 18px 48px rgba(20,28,60,.14)}" +
+      ".FM_pgNebulaStage[data-tone=light] .FM_pgNebulaVignette{background:radial-gradient(125% 105% at 50% 46%,transparent 50%,rgba(2,4,10,.34) 84%,rgba(2,4,10,.58) 100%);opacity:.78}" +
+      ".FM_pgNebulaTip{position:absolute;z-index:7;pointer-events:none;transform:translate(-50%,calc(-100% - 10px));background:rgba(6,10,20,.9);color:#e8ecff;border:1px solid rgba(158,184,232,.18);border-radius:10px;padding:6px 10px;font-size:11px;line-height:1.45;white-space:nowrap;box-shadow:0 12px 32px rgba(0,0,0,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}" +
       ".FM_pgNebulaTip b{font-weight:600;color:#fff}" +
-      ".FM_pgNebulaTip span{color:#9aa6cc;margin-left:6px}" +
+      ".FM_pgNebulaTip span{color:rgba(170,190,224,.72);margin-left:6px}" +
+      "@media (max-width:720px){.FM_pgNebulaStage{height:clamp(360px,52vh,480px)}.FM_pgNebulaHint{display:none}.FM_pgNebulaBar{top:8px;right:8px}.FM_pgNebulaFoot{left:10px;bottom:9px}}" +
       ".FM_pgPillGlyph{display:inline-block;margin-right:4px;font-size:9px;line-height:1;vertical-align:1px;opacity:.9}" +
       ".FM_pgTimeAgo{font-variant-numeric:tabular-nums}" +
       ".FM_pgFactListWrap{display:flex;flex-direction:column;gap:10px}" +
@@ -4321,7 +4322,7 @@ window.__ModuleLoader__.load({
      * segments for edges → 2D canvas labels → 2D canvas star field behind it all.
      */
 
-    const NEBULA_LAYOUT_VERSION = 3;
+    const NEBULA_LAYOUT_VERSION = 4;
     const NEBULA_LAYOUT_CACHE = new Map();
     const NEBULA_FOV = (55 * Math.PI) / 180;
 
@@ -4426,18 +4427,18 @@ window.__ModuleLoader__.load({
 
     /** Palette: entity types own the galaxy's hue, conflict is always warm red. */
     const NEBULA_TYPE_COLOR = {
-      person: [0.5, 0.94, 0.78],
-      project: [0.42, 0.78, 1.0],
-      host: [1.0, 0.85, 0.54],
-      service: [0.55, 0.88, 1.0],
-      convention: [0.76, 0.61, 1.0],
+      person: [0.53, 0.95, 0.79],
+      project: [0.44, 0.74, 1.0],
+      host: [1.0, 0.79, 0.47],
+      service: [0.47, 0.9, 1.0],
+      convention: [0.78, 0.62, 1.0],
     };
-    const NEBULA_VALUE_COLOR = [0.5, 0.62, 0.8];
+    const NEBULA_VALUE_COLOR = [0.55, 0.67, 0.86];
 
     function nebulaColorOf(node) {
-      if (node.status === "conflict") return [1.0, 0.4, 0.3];
-      if (node.status === "scheduled") return [1.0, 0.76, 0.36];
-      if (node.kind === "entity") return NEBULA_TYPE_COLOR[node.entityType] || [0.62, 0.78, 0.98];
+      if (node.status === "conflict") return [1.0, 0.47, 0.38];
+      if (node.status === "scheduled") return [1.0, 0.78, 0.42];
+      if (node.kind === "entity") return NEBULA_TYPE_COLOR[node.entityType] || [0.6, 0.78, 1.0];
       return NEBULA_VALUE_COLOR;
     }
 
@@ -4451,7 +4452,9 @@ window.__ModuleLoader__.load({
       const maxEdges = Math.max(1, Number(settings.maxEdges) || 1200);
       if (!glCanvas) throw new Error("nebula: no canvas");
 
-      const gl = glCanvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: false, depth: true });
+      // Additive glow and normal-alpha gas both write premultiplied colour. The
+      // browser must not multiply it by alpha a second time.
+      const gl = glCanvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: true, depth: true });
       if (!gl) throw new Error("nebula: WebGL unavailable");
       const lctx = labelCanvas ? labelCanvas.getContext("2d") : null;
       const bctx = bgCanvas ? bgCanvas.getContext("2d") : null;
@@ -4462,8 +4465,8 @@ window.__ModuleLoader__.load({
         byId: new Map(),
         hover: null,
         spin: settings.spin !== false,
-        labels: settings.labels !== false,
-        cam: { yaw: 0.62, pitch: 0.24, dist: 1900, tx: 0, ty: 0, tz: 0 },
+        labels: settings.labels === true,
+        cam: { yaw: 0.55, pitch: 0.27, dist: 1900, tx: 0, ty: 0, tz: 0 },
         size: { w: 1, h: 1, dpr: 1 },
         drag: null,
         lastPointer: null,
@@ -4475,6 +4478,8 @@ window.__ModuleLoader__.load({
         layout: { running: false, alpha: 0.95, iter: 0, ticks: 160, cacheKey: "", signature: "" },
         stars: [],
         starSignature: "",
+        clouds: [],
+        cloudCount: 0,
         backdrop: null,
         backdropSignature: "",
         raf: 0,
@@ -4523,7 +4528,7 @@ window.__ModuleLoader__.load({
           "  vec4 mv = uView * vec4(aCenter, 1.0);",
           "  gl_Position = uProj * mv;",
           "  float dist = max(1.0, -mv.z);",
-          "  gl_PointSize = clamp((aSize * uPxScale) / dist, 2.0, 140.0);",
+          "  gl_PointSize = clamp((aSize * uPxScale) / dist, 1.5, 170.0);",
           "  vColor = aColor;",
           "  vAlpha = aAlpha;",
           "  vFog = clamp((dist - uFog.x) / uFog.y, 0.0, 0.82);",
@@ -4536,12 +4541,15 @@ window.__ModuleLoader__.load({
           "varying float vFog;",
           "void main() {",
           "  vec2 p = gl_PointCoord * 2.0 - 1.0;",
-          "  float r = length(p);",
-          "  if (r > 1.0) discard;",
-          "  float core = exp(-r * r * 4.6);",
-          "  float halo = pow(max(0.0, 1.0 - r), 2.2) * 0.72;",
-          "  vec3 color = vColor * (1.0 + 0.55 * core);",
-          "  float alpha = (core * 1.0 + halo * 0.85) * vAlpha * (1.0 - vFog * 0.62);",
+          "  float r2 = dot(p, p);",
+          "  if (r2 > 1.0) discard;",
+          "  float r = sqrt(r2);",
+          "  float core = exp(-r2 * 8.0);",
+          "  float inner = exp(-r2 * 3.2);",
+          "  float halo = pow(max(0.0, 1.0 - r), 2.1);",
+          "  vec3 hot = mix(vColor, vec3(1.0), 0.3);",
+          "  vec3 color = hot * core * 1.25 + vColor * inner * 0.55 + vColor * halo * 0.2;",
+          "  float alpha = (core * 0.86 + inner * 0.38 + halo * 0.12) * vAlpha * (1.0 - vFog * 0.58);",
           "  gl_FragColor = vec4(color, alpha);",
           "}",
         ].join("\n"),
@@ -4585,6 +4593,60 @@ window.__ModuleLoader__.load({
         fog: gl.getUniformLocation(edgeProgram, "uFog"),
       };
 
+      // A second point program draws the gas: broad, soft falloff with no sharp
+      // core. Mottling inside the sprite is what separates a nebula from a
+      // smoke-gradient; it is two sine octaves, not a noise texture.
+      const cloudProgram = program(
+        [
+          "attribute vec3 aCenter;",
+          "attribute vec3 aColor;",
+          "attribute float aSize;",
+          "attribute float aAlpha;",
+          "uniform mat4 uProj;",
+          "uniform mat4 uView;",
+          "uniform float uPxScale;",
+          "uniform vec2 uFog;",
+          "varying vec3 vColor;",
+          "varying float vAlpha;",
+          "varying float vSeed;",
+          "void main() {",
+          "  vec4 mv = uView * vec4(aCenter, 1.0);",
+          "  gl_Position = uProj * mv;",
+          "  float dist = max(1.0, -mv.z);",
+          "  gl_PointSize = clamp((aSize * uPxScale) / dist, 2.0, 900.0);",
+          "  vColor = aColor;",
+          "  vSeed = aCenter.x * 0.017 + aCenter.y * 0.023 + aCenter.z * 0.013;",
+          "  vAlpha = aAlpha * (1.0 - clamp((dist - uFog.x) / uFog.y, 0.0, 0.9) * 0.55);",
+          "}",
+        ].join("\n"),
+        [
+          "precision mediump float;",
+          "varying vec3 vColor;",
+          "varying float vAlpha;",
+          "varying float vSeed;",
+          "void main() {",
+          "  vec2 p = gl_PointCoord * 2.0 - 1.0;",
+          "  float r2 = dot(p, p);",
+          "  if (r2 > 1.0) discard;",
+          "  float cloud = 0.5 + 0.5 * sin(p.x * 7.0 + vSeed) * sin(p.y * 6.0 - vSeed * 1.7);",
+          "  float grain = 0.5 + 0.5 * sin(p.x * 13.0 - vSeed * 2.1) * sin(p.y * 11.0 + vSeed);",
+          "  float mottle = cloud * 0.66 + grain * 0.34;",
+          "  float falloff = exp(-r2 * 2.4) * (1.0 - r2) * (0.45 + mottle * 0.55);",
+          "  gl_FragColor = vec4(vColor, falloff * vAlpha);",
+          "}",
+        ].join("\n"),
+      );
+      const cloudLoc = {
+        center: gl.getAttribLocation(cloudProgram, "aCenter"),
+        color: gl.getAttribLocation(cloudProgram, "aColor"),
+        size: gl.getAttribLocation(cloudProgram, "aSize"),
+        alpha: gl.getAttribLocation(cloudProgram, "aAlpha"),
+        proj: gl.getUniformLocation(cloudProgram, "uProj"),
+        view: gl.getUniformLocation(cloudProgram, "uView"),
+        pxScale: gl.getUniformLocation(cloudProgram, "uPxScale"),
+        fog: gl.getUniformLocation(cloudProgram, "uFog"),
+      };
+
       const buffers = {
         nodeCenter: gl.createBuffer(),
         nodeColor: gl.createBuffer(),
@@ -4592,6 +4654,10 @@ window.__ModuleLoader__.load({
         nodeAlpha: gl.createBuffer(),
         edgePos: gl.createBuffer(),
         edgeColor: gl.createBuffer(),
+        cloudCenter: gl.createBuffer(),
+        cloudColor: gl.createBuffer(),
+        cloudSize: gl.createBuffer(),
+        cloudAlpha: gl.createBuffer(),
       };
 
       // ---------- colours / sizes ----------
@@ -4600,10 +4666,10 @@ window.__ModuleLoader__.load({
           const rgb = nebulaColorOf(node);
           node._rgb = rgb;
           const weight = Math.log2(2 + Math.max(0, Number(node.factCount) || 0) + Math.max(0, Number(node.degree) || 0) * 1.1);
-          // Large stars, not dots: additive glow is most of what makes this a
-          // nebula instead of a scatter plot, so size scales with evidence weight.
-          node._worldR = node.kind === "entity" ? 26 + weight * 13 : 17 + weight * 9;
-          node._alpha = node.kind === "entity" ? 1.0 : 0.9;
+          // Anchors are the bright stars; values are the dust around them. Keeping
+          // the value radius low is what stops a 600-node map becoming a light fog.
+          node._worldR = node.kind === "entity" ? 23 + weight * 9.5 : 8 + weight * 4.6;
+          node._alpha = node.kind === "entity" ? 1.0 : 0.76;
         }
       }
 
@@ -4661,6 +4727,25 @@ window.__ModuleLoader__.load({
           NEBULA_LAYOUT_CACHE.set(state.layout.cacheKey, flat);
         } catch (_error) {
           /* the cache is an optimisation, never a requirement */
+        }
+      }
+
+      /**
+       * A force layout settles into a ball. A shallow flatten plus a radius-based
+       * shear turns that ball into a disc with faint spiral arms, without changing
+       * which stars are neighbours — the graph stays a projection, not a drawing.
+       */
+      function galacticWarp() {
+        if (state.nodes.length < 3) return;
+        for (const node of state.nodes) {
+          const oldX = node.x;
+          const oldZ = node.z;
+          const angle = Math.hypot(oldX, oldZ) * 0.00032;
+          const cos = Math.cos(angle);
+          const sin = Math.sin(angle);
+          node.x = oldX * cos - oldZ * sin;
+          node.z = oldX * sin + oldZ * cos;
+          node.y *= 0.6;
         }
       }
 
@@ -4744,17 +4829,31 @@ window.__ModuleLoader__.load({
       }
 
       function fitCamera(instant) {
-        let radius = 1;
-        for (const node of state.nodes) radius = Math.max(radius, Math.hypot(node.x, node.y, node.z));
-        const distance = nebulaClamp((radius / Math.tan(NEBULA_FOV / 2)) * 1.28, 420, 14000);
-        if (instant) {
-          state.cam.dist = distance;
-          state.cam.tx = 0;
-          state.cam.ty = 0;
-          state.cam.tz = 0;
-        } else {
-          state.cam.dist = distance;
+        // Fit the 90th percentile, not the single furthest straggler: one outlier
+        // should bleed off-frame, not shrink the whole constellation to a marble.
+        // The layout's centroid is the visual centre; looking at world origin
+        // would park a lopsided cluster in a corner.
+        let cx = 0;
+        let cy = 0;
+        let cz = 0;
+        for (const node of state.nodes) {
+          cx += node.x;
+          cy += node.y;
+          cz += node.z;
         }
+        const count = Math.max(1, state.nodes.length);
+        cx /= count;
+        cy /= count;
+        cz /= count;
+        const radii = state.nodes
+          .map((node) => Math.hypot(node.x - cx, node.y - cy, node.z - cz))
+          .sort((left, right) => left - right);
+        const radius = Math.max(1, radii[Math.floor(radii.length * 0.9)] || 1);
+        const distance = nebulaClamp((radius / Math.tan(NEBULA_FOV / 2)) * 0.84, 400, 14000);
+        state.cam.dist = distance;
+        state.cam.tx = cx;
+        state.cam.ty = cy;
+        state.cam.tz = cz;
         state.needDraw = true;
       }
 
@@ -4790,6 +4889,8 @@ window.__ModuleLoader__.load({
         state.layout.cacheKey = (data && data.cacheKey) || layoutSignature(data || {});
         state.layout.signature = layoutSignature(data || {});
         state.layoutDone = false;
+        state.clouds = [];
+        state.cloudCount = 0;
         state.bufferDirty = true;
         if (nodes.length === 0) {
           state.layout.running = false;
@@ -4810,6 +4911,7 @@ window.__ModuleLoader__.load({
         if (restoreLayout()) {
           state.layout.running = false;
           state.layoutDone = true;
+          buildClouds();
           fitCamera(true);
         } else {
           seedPositions();
@@ -4884,30 +4986,59 @@ window.__ModuleLoader__.load({
 
       function rebuildEdgeBuffers() {
         const edges = state.edges;
-        const positions = new Float32Array(edges.length * 6);
-        const colors = new Float32Array(edges.length * 8);
+        // Four segments per edge along a quadratic curve. A single midpoint
+        // bend reads as a kink; four segments read as a filament.
+        const positions = new Float32Array(edges.length * 24);
+        const colors = new Float32Array(edges.length * 32);
         const hover = state.hover;
         for (let index = 0; index < edges.length; index++) {
           const edge = edges[index];
           const a = edge._a;
           const b = edge._b;
-          positions[index * 6] = a.x;
-          positions[index * 6 + 1] = a.y;
-          positions[index * 6 + 2] = a.z;
-          positions[index * 6 + 3] = b.x;
-          positions[index * 6 + 4] = b.y;
-          positions[index * 6 + 5] = b.z;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const length = Math.hypot(dx, dy, dz) + 0.001;
+          const seed = ((index * 2654435761) >>> 0) / 4294967296;
+          // A consistent bend direction makes the web swirl instead of firing
+          // straight spokes out of every hub.
+          const bend = Math.min(86, length * 0.3);
+          const qx = (a.x + b.x) / 2 - (dz / length) * bend;
+          const qy = (a.y + b.y) / 2 + (seed - 0.5) * 14;
+          const qz = (a.z + b.z) / 2 + (dx / length) * bend;
           const conflict = edge.status === "conflict";
           const scheduled = edge.status === "scheduled";
-          const base = conflict ? [1.0, 0.48, 0.38] : scheduled ? [1.0, 0.84, 0.46] : [0.6, 0.8, 1.0];
-          const onPath = !hover || edge.source === hover || edge.target === hover;
-          const strength = Math.min(1, 0.3 + (Number(edge.factCount) || 1) * 0.16);
-          const alpha = (hover ? (onPath ? 0.8 : 0.05) : 0.34 + strength * 0.36) * (conflict ? 1.2 : 1);
-          for (let corner = 0; corner < 2; corner++) {
-            colors[index * 8 + corner * 4] = base[0];
-            colors[index * 8 + corner * 4 + 1] = base[1];
-            colors[index * 8 + corner * 4 + 2] = base[2];
-            colors[index * 8 + corner * 4 + 3] = alpha;
+          // The filament takes a little of its anchor's hue, so clusters read as
+          // coloured neighbourhoods instead of one blue wireframe.
+          const sourceRgb = a._rgb || [0.55, 0.67, 0.86];
+          const base = conflict
+            ? [1.0, 0.53, 0.42]
+            : scheduled
+              ? [1.0, 0.84, 0.5]
+              : [0.32 + sourceRgb[0] * 0.46, 0.42 + sourceRgb[1] * 0.4, 0.56 + sourceRgb[2] * 0.34];
+          const weight = Math.min(1, 0.18 + (Number(edge.factCount) || 1) * 0.08);
+          const steady = conflict ? 0.68 : scheduled ? 0.5 : 0.46 + weight * 0.24;
+          const nearSource = !hover || edge.source === hover;
+          const nearTarget = !hover || edge.target === hover;
+          // Additive lines look like spikes when both ends are equally bright.
+          // Fading the value end makes the anchor the source of light.
+          const alphaA = hover ? (nearSource ? steady * 1.7 : 0.02) : steady;
+          const alphaB = hover ? (nearTarget ? steady * 1.7 : 0.02) : steady * 0.16;
+          for (let segment = 0; segment < 4; segment++) {
+            for (let end = 0; end < 2; end++) {
+              const t = (segment + end) / 4;
+              const inverse = 1 - t;
+              const point = segment * 2 + end;
+              const offset = index * 24 + point * 3;
+              positions[offset] = inverse * inverse * a.x + 2 * inverse * t * qx + t * t * b.x;
+              positions[offset + 1] = inverse * inverse * a.y + 2 * inverse * t * qy + t * t * b.y;
+              positions[offset + 2] = inverse * inverse * a.z + 2 * inverse * t * qz + t * t * b.z;
+              const colorOffset = index * 32 + point * 4;
+              colors[colorOffset] = base[0];
+              colors[colorOffset + 1] = base[1];
+              colors[colorOffset + 2] = base[2];
+              colors[colorOffset + 3] = alphaA + (alphaB - alphaA) * t;
+            }
           }
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, buffers.edgePos);
@@ -4917,11 +5048,127 @@ window.__ModuleLoader__.load({
         state.edgeCount = edges.length;
       }
 
+      /**
+       * Gas, not geometry. Clouds sit in the same 3D space as the graph so they
+       * parallax when the camera turns; each one takes a muted tint from the
+       * nearest entity, which keeps colour clustered instead of random.
+       * ponytail: O(clouds * nodes) once per settled layout, not per frame.
+       */
+      function buildClouds() {
+        const nodes = state.nodes;
+        if (nodes.length < 2) return;
+        const radii = nodes.map((node) => Math.hypot(node.x, node.y, node.z)).sort((left, right) => left - right);
+        const radius = Math.max(220, radii[Math.floor(radii.length * 0.9)] || 1);
+        let seed = 2166136261;
+        const key = state.layout.cacheKey || "nebula";
+        for (let index = 0; index < key.length; index++) seed = Math.imul(seed ^ key.charCodeAt(index), 16777619) >>> 0;
+        const random = () => {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+        const palette = [
+          [0.16, 0.4, 0.6],
+          [0.24, 0.28, 0.52],
+          [0.44, 0.27, 0.34],
+          [0.11, 0.33, 0.45],
+        ];
+        const clouds = [];
+        const count = 24;
+        for (let index = 0; index < count; index++) {
+          const arm = index % 3;
+          const progress = (index + 0.5) / count;
+          const angle = arm * ((Math.PI * 2) / 3) + progress * 3.8 + (random() - 0.5) * 0.7;
+          const distance = radius * (0.14 + 0.84 * Math.sqrt((index + random()) / count));
+          const x = Math.cos(angle) * distance;
+          const z = Math.sin(angle) * distance;
+          const y = (random() - 0.5) * radius * 0.22;
+          let nearest = null;
+          let best = Infinity;
+          for (const node of nodes) {
+            const dx = node.x - x;
+            const dy = node.y - y;
+            const dz = node.z - z;
+            const square = dx * dx + dy * dy + dz * dz;
+            if (square < best) {
+              best = square;
+              nearest = node;
+            }
+          }
+          const tint = (nearest && nearest._rgb) || palette[index % palette.length];
+          const base = palette[index % palette.length];
+          const color = [
+            Math.min(0.9, base[0] * 0.45 + tint[0] * 0.55),
+            Math.min(0.9, base[1] * 0.45 + tint[1] * 0.55),
+            Math.min(0.95, base[2] * 0.45 + tint[2] * 0.55),
+          ];
+          const center = 1 - Math.min(1, distance / radius);
+          clouds.push({
+            x,
+            y,
+            z,
+            size: radius * (1.05 + random() * 0.85),
+            color,
+            alpha: (0.16 + random() * 0.12) * (0.8 + center * 0.9),
+          });
+        }
+        // A soft galactic core: not a node, not a ring, just the brightest patch
+        // of gas the eye should land on first.
+        clouds.push({
+          x: 0,
+          y: 0,
+          z: 0,
+          size: radius * 2.4,
+          color: [0.52, 0.52, 0.66],
+          alpha: 0.2,
+        });
+        clouds.push({
+          x: radius * 0.12,
+          y: 0,
+          z: -radius * 0.06,
+          size: radius * 1.5,
+          color: [0.55, 0.42, 0.44],
+          alpha: 0.14,
+        });
+        state.clouds = clouds;
+        state.cloudCount = clouds.length;
+        state.bufferDirty = true;
+      }
+
+      function rebuildCloudBuffers() {
+        const clouds = state.clouds;
+        const count = clouds.length;
+        const centers = new Float32Array(count * 3);
+        const colors = new Float32Array(count * 3);
+        const sizes = new Float32Array(count);
+        const alphas = new Float32Array(count);
+        for (let index = 0; index < count; index++) {
+          const cloud = clouds[index];
+          centers[index * 3] = cloud.x;
+          centers[index * 3 + 1] = cloud.y;
+          centers[index * 3 + 2] = cloud.z;
+          colors[index * 3] = cloud.color[0];
+          colors[index * 3 + 1] = cloud.color[1];
+          colors[index * 3 + 2] = cloud.color[2];
+          sizes[index] = cloud.size;
+          alphas[index] = cloud.alpha;
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudCenter);
+        gl.bufferData(gl.ARRAY_BUFFER, centers, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudColor);
+        gl.bufferData(gl.ARRAY_BUFFER, colors, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudSize);
+        gl.bufferData(gl.ARRAY_BUFFER, sizes, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudAlpha);
+        gl.bufferData(gl.ARRAY_BUFFER, alphas, gl.STATIC_DRAW);
+        state.cloudCount = count;
+      }
+
       function drawScene() {
         updateMatrices();
         if (state.bufferDirty) {
           rebuildNodeBuffers();
           rebuildEdgeBuffers();
+          rebuildCloudBuffers();
           state.bufferDirty = false;
         }
         const width = glCanvas.width;
@@ -4931,10 +5178,42 @@ window.__ModuleLoader__.load({
         gl.clearColor(0, 0, 0, 0);
         gl.clearDepth(1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.BLEND);
+        // Gas is mist: normal alpha layering keeps overlapping puffs from
+        // summing to white. Stars and filaments switch back to additive below.
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+        // Gas first, with depth off: it is atmosphere, not an object. It still
+        // parallaxes with the camera because its centres are real 3D points.
+        if (state.cloudCount) {
+          gl.useProgram(cloudProgram);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudCenter);
+          gl.enableVertexAttribArray(cloudLoc.center);
+          gl.vertexAttribPointer(cloudLoc.center, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudColor);
+          gl.enableVertexAttribArray(cloudLoc.color);
+          gl.vertexAttribPointer(cloudLoc.color, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudSize);
+          gl.enableVertexAttribArray(cloudLoc.size);
+          gl.vertexAttribPointer(cloudLoc.size, 1, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cloudAlpha);
+          gl.enableVertexAttribArray(cloudLoc.alpha);
+          gl.vertexAttribPointer(cloudLoc.alpha, 1, gl.FLOAT, false, 0, 0);
+          gl.uniformMatrix4fv(cloudLoc.proj, false, state.proj);
+          gl.uniformMatrix4fv(cloudLoc.view, false, state.view);
+          gl.uniform1f(cloudLoc.pxScale, state.proj[5] * state.size.h * state.size.dpr * 0.5);
+          gl.uniform2f(cloudLoc.fog, 950, 6200);
+          gl.disable(gl.DEPTH_TEST);
+          gl.depthMask(false);
+          gl.drawArrays(gl.POINTS, 0, state.cloudCount);
+          gl.depthMask(true);
+        }
+
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
 
-        // Nodes first so their depth masks the edges behind them.
+        // Nodes next so their depth masks the edges behind them.
         gl.useProgram(nodeProgram);
         gl.bindBuffer(gl.ARRAY_BUFFER, buffers.nodeCenter);
         gl.enableVertexAttribArray(nodeLoc.center);
@@ -4954,8 +5233,6 @@ window.__ModuleLoader__.load({
         // multiplied back by the device pixel ratio.
         gl.uniform1f(nodeLoc.pxScale, state.proj[5] * state.size.h * state.size.dpr * 0.5);
         gl.uniform2f(nodeLoc.fog, 950, 6200);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.depthMask(true);
         gl.drawArrays(gl.POINTS, 0, state.nodeCount || 0);
 
@@ -4970,7 +5247,7 @@ window.__ModuleLoader__.load({
         gl.uniformMatrix4fv(edgeLoc.view, false, state.view);
         gl.uniform2f(edgeLoc.fog, 950, 6200);
         gl.depthMask(false);
-        gl.drawArrays(gl.LINES, 0, (state.edgeCount || 0) * 2);
+        gl.drawArrays(gl.LINES, 0, (state.edgeCount || 0) * 8);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
       }
@@ -4982,18 +5259,23 @@ window.__ModuleLoader__.load({
         const signature = width + "x" + height;
         if (state.starSignature === signature && state.stars.length > 0) return;
         state.starSignature = signature;
-        const count = nebulaClamp(Math.round((width * height) / 3000), 220, 1000);
+        const count = nebulaClamp(Math.round((width * height) / 1800), 360, 1600);
         const stars = [];
         for (let index = 0; index < count; index++) {
           const roll = Math.random();
+          const warm = Math.random() < 0.08;
+          const tint = warm ? [1.0, 0.88, 0.72] : [0.78 + Math.random() * 0.1, 0.86 + Math.random() * 0.08, 1.0];
           stars.push({
             x: Math.random(),
             y: Math.random(),
-            radius: roll < 0.86 ? 0.6 : roll < 0.97 ? 1.15 : 1.8,
-            alpha: 0.25 + Math.random() * 0.62,
+            radius: roll < 0.9 ? 0.45 + Math.random() * 0.5 : roll < 0.985 ? 1.25 : 1.9,
+            alpha: 0.18 + Math.random() * 0.72,
             phase: Math.random() * Math.PI * 2,
             speed: 0.5 + Math.random() * 1.6,
-            tint: Math.random() < 0.16 ? [0.78, 0.84, 1.0] : Math.random() < 0.1 ? [1.0, 0.9, 0.76] : [0.82, 0.9, 1.0],
+            tint,
+            // A handful of sharp stars give the field a focal depth the average
+            // dot cannot: the eye reads them as lenses, not pixels.
+            flare: roll > 0.995,
           });
         }
         state.stars = stars;
@@ -5018,25 +5300,92 @@ window.__ModuleLoader__.load({
           return { canvas, context };
         };
         const clouds = layer();
-        const cloudSprites = [
-          { x: w * 0.28, y: h * 0.3, r: Math.max(w, h) * 0.6, color: "rgba(64,92,180,0.4)" },
-          { x: w * 0.76, y: h * 0.72, r: Math.max(w, h) * 0.54, color: "rgba(128,68,180,0.34)" },
-          { x: w * 0.52, y: h * 0.46, r: Math.max(w, h) * 0.36, color: "rgba(40,74,150,0.3)" },
-          { x: w * 0.42, y: h * 0.86, r: Math.max(w, h) * 0.3, color: "rgba(58,120,190,0.2)" },
+        const context = clouds.context;
+        // A diagonal dust band, not four circular glows: the band gives the eye
+        // an axis, which is what makes the space read as a place rather than a
+        // dark box. It is intentionally a whisper — the stars remain the subject.
+        context.save();
+        context.translate(w * 0.5, h * 0.52);
+        context.rotate(-0.34);
+        const band = context.createLinearGradient(0, -h * 0.52, 0, h * 0.52);
+        band.addColorStop(0, "rgba(3,7,16,0)");
+        band.addColorStop(0.3, "rgba(28,56,100,0.08)");
+        band.addColorStop(0.46, "rgba(58,92,154,0.15)");
+        band.addColorStop(0.54, "rgba(116,86,132,0.13)");
+        band.addColorStop(0.68, "rgba(112,60,72,0.09)");
+        band.addColorStop(1, "rgba(3,7,16,0)");
+        context.fillStyle = band;
+        context.fillRect(-w * 0.72, -h * 0.56, w * 1.44, h * 1.12);
+        const pools = [
+          { x: -w * 0.18, y: -h * 0.08, r: Math.max(w, h) * 0.3, color: "rgba(44,96,180,0.16)" },
+          { x: w * 0.24, y: h * 0.12, r: Math.max(w, h) * 0.24, color: "rgba(132,72,150,0.12)" },
+          { x: w * 0.02, y: h * 0.2, r: Math.max(w, h) * 0.18, color: "rgba(180,88,84,0.08)" },
         ];
-        for (const cloud of cloudSprites) {
-          const gradient = clouds.context.createRadialGradient(cloud.x, cloud.y, 0, cloud.x, cloud.y, cloud.r);
-          gradient.addColorStop(0, cloud.color);
+        for (const pool of pools) {
+          context.save();
+          context.translate(pool.x, pool.y);
+          context.scale(1, 0.42);
+          const gradient = context.createRadialGradient(0, 0, 0, 0, 0, pool.r);
+          gradient.addColorStop(0, pool.color);
           gradient.addColorStop(1, "rgba(0,0,0,0)");
-          clouds.context.fillStyle = gradient;
-          clouds.context.fillRect(0, 0, w, h);
+          context.fillStyle = gradient;
+          context.fillRect(-pool.r, -pool.r, pool.r * 2, pool.r * 2);
+          context.restore();
         }
+        // Dark dust lanes are carved out of the band, not painted on top: the
+        // page's own gradient then shows through as the vacuum between clouds.
+        context.globalCompositeOperation = "destination-out";
+        const lanes = [
+          { x: -w * 0.14, y: h * 0.02, r: Math.max(w, h) * 0.14 },
+          { x: w * 0.12, y: h * 0.08, r: Math.max(w, h) * 0.1 },
+        ];
+        for (const lane of lanes) {
+          context.save();
+          context.translate(lane.x, lane.y);
+          context.scale(1, 0.26);
+          const gradient = context.createRadialGradient(0, 0, 0, 0, 0, lane.r);
+          gradient.addColorStop(0, "rgba(0,0,0,0.58)");
+          gradient.addColorStop(0.55, "rgba(0,0,0,0.22)");
+          gradient.addColorStop(1, "rgba(0,0,0,0)");
+          context.fillStyle = gradient;
+          context.fillRect(-lane.r, -lane.r, lane.r * 2, lane.r * 2);
+          context.restore();
+        }
+        context.globalCompositeOperation = "source-over";
+        context.restore();
+        const core = context.createRadialGradient(w * 0.5, h * 0.48, 0, w * 0.5, h * 0.48, Math.max(w, h) * 0.44);
+        core.addColorStop(0, "rgba(150,184,255,0.08)");
+        core.addColorStop(0.45, "rgba(108,132,196,0.035)");
+        core.addColorStop(1, "rgba(0,0,0,0)");
+        context.fillStyle = core;
+        context.fillRect(0, 0, w, h);
+
         const stars = layer();
         for (const star of state.stars) {
-          stars.context.fillStyle = "rgba(" + Math.round(star.tint[0] * 255) + "," + Math.round(star.tint[1] * 255) + "," + Math.round(star.tint[2] * 255) + "," + star.alpha.toFixed(3) + ")";
+          const x = star.x * w;
+          const y = star.y * h;
+          const rgb = Math.round(star.tint[0] * 255) + "," + Math.round(star.tint[1] * 255) + "," + Math.round(star.tint[2] * 255);
+          stars.context.fillStyle = "rgba(" + rgb + "," + star.alpha.toFixed(3) + ")";
           stars.context.beginPath();
-          stars.context.arc(star.x * w, star.y * h, star.radius, 0, Math.PI * 2);
+          stars.context.arc(x, y, star.radius, 0, Math.PI * 2);
           stars.context.fill();
+          if (!star.flare) continue;
+          const reach = 6 + star.radius * 5;
+          const glow = stars.context.createRadialGradient(x, y, 0, x, y, reach * 1.8);
+          glow.addColorStop(0, "rgba(" + rgb + ",0.2)");
+          glow.addColorStop(1, "rgba(" + rgb + ",0)");
+          stars.context.fillStyle = glow;
+          stars.context.beginPath();
+          stars.context.arc(x, y, reach * 1.8, 0, Math.PI * 2);
+          stars.context.fill();
+          stars.context.strokeStyle = "rgba(" + rgb + "," + (star.alpha * 0.48).toFixed(3) + ")";
+          stars.context.lineWidth = 0.7;
+          stars.context.beginPath();
+          stars.context.moveTo(x - reach, y);
+          stars.context.lineTo(x + reach, y);
+          stars.context.moveTo(x, y - reach);
+          stars.context.lineTo(x, y + reach);
+          stars.context.stroke();
         }
         state.backdrop = { clouds: clouds.canvas, stars: stars.canvas };
         state.backdropSignature = signature;
@@ -5049,10 +5398,14 @@ window.__ModuleLoader__.load({
         bctx.clearRect(0, 0, w, h);
         if (!state.backdrop) buildBackdrop();
         if (!state.backdrop) return;
-        bctx.drawImage(state.backdrop.clouds, 0, 0, w, h);
+        // The dust moves a few pixels against the camera, the stars a little more:
+        // enough parallax to feel deep, not enough to read as a moving wallpaper.
+        const driftX = Math.sin(state.cam.yaw) * 9;
+        const driftY = Math.sin(state.cam.pitch) * 7;
+        bctx.drawImage(state.backdrop.clouds, driftX - 12, driftY - 12, w + 24, h + 24);
         // One global pulse keeps the field alive without touching every star.
-        bctx.globalAlpha = 0.78 + 0.22 * (0.5 + 0.5 * Math.sin(now / 1600));
-        bctx.drawImage(state.backdrop.stars, 0, 0, w, h);
+        bctx.globalAlpha = 0.84 + 0.16 * (0.5 + 0.5 * Math.sin(now / 1800));
+        bctx.drawImage(state.backdrop.stars, driftX * 0.55 - 5, driftY * 0.55 - 5, w + 10, h + 10);
         bctx.globalAlpha = 1;
       }
 
@@ -5086,14 +5439,37 @@ window.__ModuleLoader__.load({
           candidates.push({ node, x: tmp[0], y: tmp[1], radius: screenRadius, rank });
         }
         candidates.sort((left, right) => right.rank - left.rank);
+
+        // Anchor rings give the map hierarchy without a single label: the eye
+        // reads the ringed stars as systems and the unringed dust as evidence.
+        const anchors = candidates
+          .filter((candidate) => candidate.node.kind === "entity" && candidate.radius > 2.5)
+          .sort((left, right) => (Number(right.node.factCount) || 0) - (Number(left.node.factCount) || 0))
+          .slice(0, 6);
+        lctx.save();
+        lctx.globalCompositeOperation = "lighter";
+        for (const candidate of anchors) {
+          const ring = Math.max(4, candidate.radius * 1.35);
+          const rgb = candidate.node._rgb;
+          const red = Math.round(rgb[0] * 255);
+          const green = Math.round(rgb[1] * 255);
+          const blue = Math.round(rgb[2] * 255);
+          lctx.strokeStyle = "rgba(" + red + "," + green + "," + blue + ",0.08)";
+          lctx.lineWidth = 0.8;
+          lctx.beginPath();
+          lctx.arc(candidate.x, candidate.y, ring, 0, Math.PI * 2);
+          lctx.stroke();
+        }
+        lctx.restore();
+
         const boxed = [];
         let drawn = 0;
-        const limit = state.labels ? 26 : 3;
+        const limit = state.labels ? 18 : 1;
         for (const candidate of candidates) {
           const isHover = candidate.node.id === state.hover;
-          if (!state.labels && !isHover && candidate.node.id !== state.hover) continue;
+          if (!state.labels && !isHover) continue;
           if (drawn >= limit) break;
-          const text = String(candidate.node.label ?? "").slice(0, 34);
+          const text = String(candidate.node.label ?? "").slice(0, 30);
           if (text.trim() === "") continue;
           const textWidth = lctx.measureText(text).width;
           const x = nebulaClamp(candidate.x, textWidth / 2 + 14, w - textWidth / 2 - 14);
@@ -5103,15 +5479,24 @@ window.__ModuleLoader__.load({
           if (collides && !isHover) continue;
           boxed.push(box);
           drawn += 1;
-          lctx.fillStyle = isHover ? "rgba(8,12,24,0.86)" : "rgba(5,8,16,0.6)";
+          const rgb = candidate.node._rgb;
+          if (!isHover) {
+            // Labels are read, not boxed: a text shadow is enough to hold them
+            // over the dust, and it keeps the canvas from looking like a UI.
+            lctx.save();
+            lctx.shadowColor = "rgba(0,0,0,0.82)";
+            lctx.shadowBlur = 4;
+            lctx.fillStyle = "rgba(" + Math.round(218 + rgb[0] * 32) + "," + Math.round(226 + rgb[1] * 26) + "," + Math.round(240 + rgb[2] * 15) + ",0.82)";
+            lctx.fillText(text, x, y);
+            lctx.restore();
+            continue;
+          }
+          lctx.fillStyle = "rgba(6,10,20,0.86)";
           roundRect(lctx, x - textWidth / 2 - 7, y - 10, textWidth + 14, 20, 9);
           lctx.fill();
-          if (isHover) {
-            lctx.strokeStyle = "rgba(190,220,255,0.45)";
-            lctx.lineWidth = 1;
-            lctx.stroke();
-          }
-          const rgb = candidate.node._rgb;
+          lctx.strokeStyle = "rgba(190,220,255,0.45)";
+          lctx.lineWidth = 1;
+          lctx.stroke();
           lctx.fillStyle = "rgb(" + Math.round(210 + rgb[0] * 45) + "," + Math.round(210 + rgb[1] * 45) + "," + Math.round(210 + rgb[2] * 45) + ")";
           lctx.fillText(text, x, y);
         }
@@ -5166,6 +5551,8 @@ window.__ModuleLoader__.load({
             if (state.layout.iter >= state.layout.ticks || state.layout.alpha < 0.04) {
               state.layout.running = false;
               state.layoutDone = true;
+              galacticWarp();
+              buildClouds();
               saveLayout();
               fitCamera(true);
               state.bufferDirty = true;
@@ -5176,7 +5563,7 @@ window.__ModuleLoader__.load({
           return;
         }
         const idleFor = now - state.lastInteraction;
-        if (state.spin && !state.drag && idleFor > 3000) state.cam.yaw += 0.00034 * (delta / 16.67);
+        if (state.spin && !state.drag && idleFor > 3000) state.cam.yaw += 0.00022 * (delta / 16.67);
         if (state.drag) state.bufferDirty = false;
         const moving = state.spin && !state.drag && idleFor > 3000;
         if (moving || state.needDraw) {
@@ -5358,8 +5745,8 @@ window.__ModuleLoader__.load({
           state.raf = 0;
         },
         reset() {
-          state.cam.yaw = 0.62;
-          state.cam.pitch = 0.24;
+          state.cam.yaw = 0.55;
+          state.cam.pitch = 0.27;
           state.cam.tx = 0;
           state.cam.ty = 0;
           state.cam.tz = 0;
@@ -5475,7 +5862,9 @@ window.__ModuleLoader__.load({
           ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
           : false;
       const [spin, setSpin] = react.useState(!reducedMotion);
-      const [labels, setLabels] = react.useState(true);
+      // The nebula is a visual surface first: labels are an opt-in reading aid,
+      // not the default texture. Hover still names the star under the pointer.
+      const [labels, setLabels] = react.useState(false);
       const [failed, setFailed] = react.useState(false);
       const [hover, setHover] = react.useState(null);
       // The nebula keeps its deep-space palette, but the frame around it follows
@@ -5638,7 +6027,6 @@ window.__ModuleLoader__.load({
                 onClick: () => setLabels((value) => !value),
                 children: labels ? t("page.graph.labelsHide") : t("page.graph.labelsShow"),
               }),
-              jsx("span", { className: "FM_pgNebulaHint", children: t("page.graph.nebulaHint") }),
             ],
           }),
           jsxs("div", {
@@ -5664,6 +6052,14 @@ window.__ModuleLoader__.load({
                 },
               }),
               jsx("div", { className: "FM_pgNebulaVignette" }),
+              jsx("p", {
+                className: "FM_pgNebulaFoot",
+                children: t("page.graph.nebulaCounts", { nodes: nodes.length, edges: edges.length }),
+              }),
+              jsx("p", {
+                className: "FM_pgNebulaHint",
+                children: t("page.graph.nebulaHint"),
+              }),
               hover
                 ? jsxs("div", {
                     className: "FM_pgNebulaTip",
@@ -5687,10 +6083,6 @@ window.__ModuleLoader__.load({
                 children: t("page.graph.nebulaTruncated", { nodes: Number(truncated.nodes || 0), edges: Number(truncated.edges || 0) }),
               })
             : null,
-          jsx("p", {
-            className: "FM_pgNebulaFoot",
-            children: t("page.graph.nebulaCounts", { nodes: nodes.length, edges: edges.length }),
-          }),
         ],
       });
     }
