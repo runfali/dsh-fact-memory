@@ -4614,7 +4614,11 @@ function apply(ctx, config) {
       const todos = store.listIntents({
         entity: String(body?.entity ?? ""),
         status,
-        scope: String(body?.scope ?? "global"),
+        // The tab badge counts every open errand, so the list under it must not
+        // be narrower: an errand said in a conversation lands in session:<id>,
+        // and a global-only list hid exactly those while the count kept seeing
+        // them. An explicit scope still filters.
+        scope: body?.scope ? String(body.scope) : null,
         limit: Number.isFinite(Number(body?.limit)) ? Number(body.limit) : 50,
       });
       return { ok: true, status, count: todos.length, todos };

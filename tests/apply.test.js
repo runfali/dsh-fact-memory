@@ -555,6 +555,32 @@ test("the timeline and to-do tools return only their declared fields", async () 
   ctx.__dispose();
 });
 
+test("the to-do list matches its tab badge: an errand opened in a conversation is listed", async () => {
+  const { ctx, dataDir } = boot();
+  const side = MemoryStore.open({ dataDir });
+  try {
+    side.insertIntent({
+      entity: { name: "sd-server", type: "service" },
+      predicate: "重编译",
+      value: "备份二进制后重编",
+      scope: "session:session-abc",
+    });
+  } finally {
+    side.close();
+  }
+  const status = await callRoute(ctx, "/api/fact-memory/status", {});
+  const list = await callRoute(ctx, "/api/fact-memory/todos", {});
+  assert.equal(list.body.ok, true);
+  // The panel draws the count and the list side by side; a session-scoped errand
+  // must not appear in one and vanish from the other.
+  assert.equal(status.body.sinks.openIntents, 1);
+  assert.equal(list.body.count, status.body.sinks.openIntents);
+  assert.equal(list.body.todos[0].scope, "session:session-abc");
+  // An explicit scope still narrows the list.
+  assert.equal((await callRoute(ctx, "/api/fact-memory/todos", { scope: "global" })).body.count, 0);
+  ctx.__dispose();
+});
+
 /** Call one registered route the way the host bridge does. */
 async function callRoute(ctx, path, body = {}) {
   const route = ctx.__routes.find((item) => item.path === path);
