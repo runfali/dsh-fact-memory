@@ -211,6 +211,9 @@ export function rowToFact(row) {
 /** How many pre-upgrade snapshots are kept; older ones are dropped. */
 const KEEP_UPGRADE_BACKUPS = 5;
 
+/** The only evidence levels `fact_events.evidence_level` accepts (schema v16). */
+const EVENT_LEVELS = new Set(["explicit_user", "confirmed_user", "observed", "unverified"]);
+
 /**
  * Snapshot a pre-upgrade store before the migration ladder touches it.
  *
@@ -983,6 +986,29 @@ export class MemoryStore {
           .prepare("UPDATE entities SET aliases = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
           .run(json(nextAliases), at, String(intoId));
       }
+      // The sink tables reference entities too. Moving only the facts would
+      // leave the fragment's event history and open to-dos on a dead subject,
+      // and the partial unique index means an open to-do can be merged into the
+      // survivor's row instead of forced across.
+      const fragmentIntents = this.db
+        .prepare("SELECT id, predicate, text FROM fact_intents WHERE entity_id = ? AND status = 'open'")
+        .all(String(fromId));
+      for (const intent of fragmentIntents) {
+        const twin = this.db
+          .prepare("SELECT id, text FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
+          .get(String(intoId), intent.predicate);
+        if (twin) {
+          this.db
+            .prepare("UPDATE fact_intents SET text = ?, updated_at = ? WHERE id = ?")
+            .run(`${twin.text}\n${intent.text}`.slice(0, 4000), at, twin.id);
+          this.db
+            .prepare("UPDATE fact_intents SET status = 'dropped', closed_at = ?, updated_at = ? WHERE id = ?")
+            .run(at, at, intent.id);
+        } else {
+          this.db.prepare("UPDATE fact_intents SET entity_id = ?, updated_at = ? WHERE id = ?").run(String(intoId), at, intent.id);
+        }
+      }
+      this.db.prepare("UPDATE fact_events SET entity_id = ? WHERE entity_id = ?").run(String(intoId), String(fromId));
       this.db
         .prepare("UPDATE entities SET status = 'merged', merged_into = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
         .run(String(intoId), at, String(fromId));
@@ -1016,6 +1042,155 @@ export class MemoryStore {
     return id;
   }
 
+  // ── gate sinks (M-21) ──────────────────────────────────────────────────
+  //
+  // Events and intents live in their own tables so no retrieval surface has to
+  // filter a category: facts_fts, directoryLines, graph and inject only ever read
+  // `facts`, and a row that is not there cannot leak into the library view.
+
+  /**
+   * Append one event. Events are history: two identical lines are two
+   * observations, so there is no slot, no supersede and no dedup here - the
+   * caller's operation key is what stops a retried tool write from doubling.
+   */
+  insertEvent({ id: explicitId = null, entity, predicate, value, occurredAt = null, evidenceLevel = "observed", scope = "global", source = null }) {
+    const text = String(value ?? "").trim();
+    if (text === "") throw new Error("event value is empty");
+    const { id: entityId } = this.ensureEntity(entity);
+    const level = EVENT_LEVELS.has(String(evidenceLevel)) ? String(evidenceLevel) : "observed";
+    const occurred = String(occurredAt || nowIso());
+    const id = explicitId ? String(explicitId) : uuid();
+    const at = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO fact_events (id, entity_id, predicate, value_text, occurred_at, scope, evidence_level, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, entityId, String(predicate), text, occurred, String(scope || "global"), level, source ? json(source) : null, at);
+    const name = this.getEntity(entityId)?.name ?? String(entity?.name ?? entity ?? "");
+    return {
+      status: "event",
+      fact: { id, entity: name, predicate: String(predicate), value: text, status: "active", category: "event", occurredAt: occurred, evidenceLevel: level, scope: String(scope || "global") },
+      previous: null,
+    };
+  }
+
+  /**
+   * Upsert one open to-do. `fact_intents_open` allows a single open row per
+   * (entity, predicate), so a repeat replaces the text instead of stacking a
+   * second copy of the same errand; the ON CONFLICT clause must repeat the
+   * partial index's WHERE or SQLite refuses to match it.
+   */
+  insertIntent({ id: explicitId = null, entity, predicate = "待办", value, dueAt = null, scope = "global", source = null }) {
+    const text = String(value ?? "").trim();
+    if (text === "") throw new Error("intent text is empty");
+    const { id: entityId } = this.ensureEntity(entity);
+    const pred = String(predicate || "").trim() || "待办";
+    const at = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO fact_intents (id, entity_id, text, predicate, status, scope, due_at, source, created_at, updated_at, closed_at)
+         VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(entity_id, predicate) WHERE status = 'open'
+         DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at, scope = excluded.scope,
+                       due_at = COALESCE(excluded.due_at, fact_intents.due_at), source = excluded.source`,
+      )
+      .run(explicitId ? String(explicitId) : uuid(), entityId, text, pred, String(scope || "global"), dueAt ?? null, source ? json(source) : null, at, at);
+    const row = this.db
+      .prepare("SELECT * FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
+      .get(entityId, pred);
+    const name = this.getEntity(entityId)?.name ?? String(entity?.name ?? entity ?? "");
+    return {
+      status: "intent",
+      fact: { id: row?.id, entity: name, predicate: pred, value: row?.text ?? text, status: "active", category: "intent", dueAt: row?.due_at ?? null, scope: String(scope || "global") },
+      previous: null,
+    };
+  }
+
+  /** Events newest first; the timeline tool is a thin wrapper over this. */
+  listEvents({ entity = null, predicate = null, since = null, until = null, limit = 50 } = {}) {
+    const where = [];
+    const args = [];
+    if (entity) {
+      const entityId = this.entityIdOf(entity);
+      if (!entityId) return [];
+      where.push("v.entity_id = ?");
+      args.push(entityId);
+    }
+    if (predicate) { where.push("v.predicate = ?"); args.push(String(predicate)); }
+    if (since) { where.push("datetime(v.occurred_at) >= datetime(?)"); args.push(String(since)); }
+    if (until) { where.push("datetime(v.occurred_at) <= datetime(?)"); args.push(String(until)); }
+    const sql = `SELECT v.*, e.name AS entity_name FROM fact_events v JOIN entities e ON e.id = v.entity_id`
+      + (where.length ? ` WHERE ${where.join(" AND ")}` : "")
+      + " ORDER BY v.occurred_at DESC LIMIT ?";
+    return this.db
+      .prepare(sql)
+      .all(...args, Math.max(1, Math.min(200, Number(limit) || 50)))
+      .map((row) => ({
+        id: row.id, entity: row.entity_name, predicate: row.predicate, value: row.value_text,
+        occurredAt: row.occurred_at, scope: row.scope, evidenceLevel: row.evidence_level,
+        source: safeJson(row.source || "null", null), createdAt: row.created_at,
+      }));
+  }
+
+  /** To-dos, open by default, newest first. */
+  listIntents({ entity = null, status = "open", limit = 50 } = {}) {
+    const where = [];
+    const args = [];
+    if (entity) {
+      const entityId = this.entityIdOf(entity);
+      if (!entityId) return [];
+      where.push("t.entity_id = ?");
+      args.push(entityId);
+    }
+    const state = String(status ?? "").trim();
+    if (state && state !== "all") { where.push("t.status = ?"); args.push(state); }
+    const sql = `SELECT t.*, e.name AS entity_name FROM fact_intents t JOIN entities e ON e.id = t.entity_id`
+      + (where.length ? ` WHERE ${where.join(" AND ")}` : "")
+      + " ORDER BY t.created_at DESC LIMIT ?";
+    return this.db
+      .prepare(sql)
+      .all(...args, Math.max(1, Math.min(200, Number(limit) || 50)))
+      .map((row) => ({
+        id: row.id, entity: row.entity_name, predicate: row.predicate, text: row.text,
+        status: row.status, scope: row.scope, dueAt: row.due_at,
+        source: safeJson(row.source || "null", null), createdAt: row.created_at,
+        updatedAt: row.updated_at, closedAt: row.closed_at,
+      }));
+  }
+
+  /** Close one to-do: done or dropped; anything else is refused. */
+  closeIntent({ id, action = "done", at = nowIso() }) {
+    const status = action === "drop" || action === "dropped" ? "dropped" : action === "done" ? "done" : null;
+    if (!status) throw new Error(`unknown intent action: ${action}`);
+    const changed = this.db
+      .prepare("UPDATE fact_intents SET status = ?, closed_at = ?, updated_at = ? WHERE id = ? AND status = 'open'")
+      .run(status, at, at, String(id)).changes;
+    return { status: changed > 0 ? "ok" : "not_found", intentStatus: status };
+  }
+
+  /**
+   * M-21c: move one legacy live fact into a sink and retire it in one
+   * transaction. An already-retired row returns `skipped`, which is what makes
+   * a crashed backfill safe to re-run.
+   */
+  moveFactToSink({ factId, sink }) {
+    return this.tx(() => {
+      const row = this.db.prepare(`${FACT_SELECT} WHERE f.id = ?`).get(String(factId));
+      if (!row) return { status: "missing" };
+      if (!["active", "scheduled", "conflict"].includes(String(row.status))) return { status: "skipped" };
+      const entity = { name: row.entity_name, type: row.entity_type ?? "project" };
+      const source = { kind: "backfill", factId: row.id, gate: "m21c" };
+      if (sink === "event") {
+        this.insertEvent({ entity, predicate: row.predicate, value: row.value_text, occurredAt: row.observed_at, evidenceLevel: row.evidence_level, scope: row.scope, source });
+      } else {
+        this.insertIntent({ entity, predicate: row.predicate, value: row.value_text, scope: row.scope, source });
+      }
+      this.db.prepare("UPDATE facts SET status = 'expired', updated_at = ?, record_revision = record_revision + 1 WHERE id = ?").run(nowIso(), row.id);
+      this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(row.id);
+      return { status: "moved", sink, id: row.id };
+    });
+  }
   insertSource(factId, source) {
     const evidenceKey = sha256(
       [source.sourceType, source.namespace, source.sessionId ?? "", source.seq ?? "", source.messageId ?? "",
@@ -1390,11 +1565,24 @@ export class MemoryStore {
    */
   forget({ factId = null, entityId = null, scope = "global", reasonCode = "user_request", originStoreId, namespace = "manual" }) {
     return this.tx(() => {
+      const at = nowIso();
+      // Forgetting a subject must cover its history and its open errands too.
+      // This runs before the fact lookup: after M-21 a subject can have only
+      // timeline rows left in the sinks, and "forget this project" must still work.
+      let sinksCleared = 0;
+      if (entityId) {
+        sinksCleared += this.db.prepare("DELETE FROM fact_events WHERE entity_id = ?").run(entityId).changes;
+        sinksCleared += this.db
+          .prepare("UPDATE fact_intents SET status = 'dropped', closed_at = ?, updated_at = ? WHERE entity_id = ? AND status = 'open'")
+          .run(at, at, entityId).changes;
+      }
       const rows = factId
         ? this.db.prepare(`${FACT_SELECT} WHERE f.id = ?`).all(factId)
         : this.db.prepare(`${FACT_SELECT} WHERE f.entity_id = ? AND f.status IN ('active','scheduled','conflict')`).all(entityId);
-      if (rows.length === 0) return { status: "not_found", factIds: [] };
-      const at = nowIso();
+      if (rows.length === 0) {
+        if (sinksCleared > 0) this.bumpGeneration();
+        return { status: sinksCleared > 0 ? "ok" : "not_found", factIds: [], sinksCleared };
+      }
       const tombstoneId = uuid();
       this.db
         .prepare("INSERT INTO tombstones (id, origin_store_id, scope, reason_code, created_at) VALUES (?, ?, ?, ?, ?)")
@@ -1417,7 +1605,7 @@ export class MemoryStore {
         this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(row.id);
       }
       this.bumpGeneration();
-      return { status: "ok", tombstoneId, factIds: rows.map((row) => row.id) };
+      return { status: "ok", tombstoneId, factIds: rows.map((row) => row.id), sinksCleared };
     });
   }
 

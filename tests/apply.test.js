@@ -137,9 +137,16 @@ function boot(overrides = {}) {
   return { ctx, dataDir };
 }
 
-test("apply registers the three tools, the context and the routes", () => {
+test("apply registers the five tools, the context and the routes", () => {
   const { ctx } = boot();
-  assert.deepEqual([...ctx.__tools.keys()].sort(), ["dream_read", "memory_forget", "memory_search", "memory_write"]);
+  assert.deepEqual([...ctx.__tools.keys()].sort(), [
+    "dream_read",
+    "memory_forget",
+    "memory_search",
+    "memory_timeline",
+    "memory_todos",
+    "memory_write",
+  ]);
   assert.match(
     ctx.__tools.get("memory_search").description,
     /resident directory is an index without values/,
@@ -429,6 +436,36 @@ test("search finds a written fact and forget removes it for good", async () => {
   // The tombstone refuses a replay of the same claim.
   const revived = await write.execute({ entity: "api", predicate: "端口", value: "8080", cardinality: "single" });
   assert.equal(revived.outcome, "refused");
+  ctx.__dispose();
+});
+
+test("an explicit memory_write stays a fact even when the value reads like a report", async () => {
+  const { ctx } = boot();
+  const write = ctx.__tools.get("memory_write");
+  // The user said 记住: a heuristic must not overrule that into the timeline.
+  const saved = await write.execute({ entity: "api", predicate: "改动内容", value: "已修复登录超时" });
+  assert.equal(saved.outcome, "saved");
+  assert.match(saved.message, /已记住/);
+  const found = await ctx.__tools.get("memory_search").execute({ query: "已修复登录超时" });
+  assert.equal(found.outcome, "ok");
+  assert.equal(found.items[0].value, "已修复登录超时");
+  assert.equal((await ctx.__tools.get("memory_timeline").execute({ entity: "api" })).outcome, "not_found");
+  ctx.__dispose();
+});
+
+test("memory_write sends an errand to memory_todos and can close it", async () => {
+  const { ctx } = boot();
+  const write = ctx.__tools.get("memory_write");
+  const todos = ctx.__tools.get("memory_todos");
+  const saved = await write.execute({ entity: "api", predicate: "待办", value: "迁移数据库到新机器" });
+  assert.equal(saved.outcome, "saved");
+  assert.match(saved.message, /待办/);
+  const open = await todos.execute({ action: "list", entity: "api" });
+  assert.equal(open.outcome, "ok");
+  assert.equal(open.todos[0].text, "迁移数据库到新机器");
+  const done = await todos.execute({ action: "done", id: open.todos[0].id });
+  assert.equal(done.outcome, "ok");
+  assert.equal((await todos.execute({ action: "list", entity: "api" })).outcome, "not_found");
   ctx.__dispose();
 });
 

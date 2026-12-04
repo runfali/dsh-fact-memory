@@ -48,6 +48,7 @@ import { judgePredicate } from "./src/quality.js";
 import { NOTE_PREDICATE, extractFacts, isMemoryRequest } from "./src/extract.js";
 import { renderHits, search } from "./src/retrieve.js";
 import { buildDirectory, dreamCueHits, dreamCueText, messageText, reminderText } from "./src/inject.js";
+import { classifyFact } from "./src/gate.js";
 import { commitImport, exportFile, previewImport } from "./src/jsonl.js";
 import { registerJsonRoute } from "./src/routes.js";
 import {
@@ -719,6 +720,7 @@ function apply(ctx, config) {
 
   ctx.effect(() => () => closeAll(), "dsh-fact-memory: store lifecycle");
 
+
   // Scheduled facts must become active (or expire) even while nobody writes.
   // One shared timer for the active handle, unref'd so a CLI run can exit.
   let advanceTimer = null;
@@ -746,6 +748,7 @@ function apply(ctx, config) {
       } catch (error) {
         warn(ctx, `dsh-fact-memory: advanceTime failed: ${oneLine(error)}`);
       }
+      runGateBackfill(handle.store, { logger: (message) => warn(ctx, message) });
     }
     advanceTimer = setTimeout(tickAdvance, Math.max(1000, every));
     advanceTimer.unref?.();
@@ -1152,6 +1155,17 @@ function apply(ctx, config) {
     });
   };
 
+  /**
+   * An explicit tool write stays a fact - the user asked for it - with one
+   * exception: an errand goes to the to-do table, because "记住这个待办" asks
+   * for a to-do, not for a fact that would later read as done. The classifier's
+   * own intent rule is not enough here: memory_write forces route:"fact".
+   */
+  const explicitRoute = (predicate, text) =>
+    /待办|待确认项|TODO/i.test(String(predicate ?? "")) || /待办|TODO/i.test(String(text ?? ""))
+      ? "intent"
+      : "fact";
+
   const writeFactRecord = ({ store, actor, input, source }) => {
     const entityName = String(input.entity?.name ?? input.entity ?? "").trim();
     const predicate = String(input.predicate ?? "").trim();
@@ -1159,6 +1173,20 @@ function apply(ctx, config) {
     const scope = String(input.scope ?? "global");
     const qualifiers = input.qualifiers && typeof input.qualifiers === "object" ? input.qualifiers : {};
     const cardinality = ["single", "multi", "unknown"].includes(input.cardinality) ? input.cardinality : "unknown";
+
+    // M-21: the gate sends report-like values to fact_events and errands to
+    // fact_intents. An explicit tool write passes route:"fact" - the user asked
+    // for a fact, and a heuristic must not overrule that - except when the
+    // sentence itself is an errand (see explicitRoute).
+    const decision = input.route && input.route !== "auto"
+      ? { category: input.route, reason: "explicit" }
+      : classifyFact(entityName, predicate, value);
+    // A credential never leaves `facts`: writeFact owns the secret marking that
+    // keeps it out of every model surface, and the sink tables have no such
+    // column. Same for a value that reads like a password and was marked above.
+    const sink = secretHits(value).length > 0
+      ? "fact"
+      : decision.category === "event" ? "event" : decision.category === "intent" ? "intent" : "fact";
 
     const claimKey = claimKeyOf({ entityName, predicate, qualifiers, value });
     if (store.isTombstoned({ namespace: actor, claimKey })) {
@@ -1188,25 +1216,38 @@ function apply(ctx, config) {
       if (begun.status !== "started") return { outcome: "pending", message: "上一次相同写入的回执已丢失，且无法重新开始。" };
     }
     try {
-      const result = store.writeFact({
-        entity: { name: entityName, type: input.entity?.type ?? (entityName === "user" ? "person" : "project") },
-        predicate,
-        value,
-        cardinality,
-        scope,
-        qualifiers,
-        evidenceLevel: input.evidenceLevel ?? "explicit_user",
-        evidenceKind: input.evidenceKind ?? null,
-        evidenceMiss: input.evidenceMiss ?? "",
-        privacyClass: input.privacyClass ?? "standard",
-        modelUseAllowed: input.modelUseAllowed !== false,
-        observedAt: input.observedAt,
-        validFrom: input.validFrom ?? null,
-        validTo: input.validTo ?? null,
-        source,
-      });
+      const entityInput = { name: entityName, type: input.entity?.type ?? (entityName === "user" ? "person" : "project") };
+      const result = sink === "event"
+        ? store.insertEvent({
+            entity: entityInput,
+            predicate,
+            value,
+            occurredAt: input.observedAt ?? null,
+            evidenceLevel: input.evidenceLevel ?? "observed",
+            scope,
+            source,
+          })
+        : sink === "intent"
+          ? store.insertIntent({ entity: entityInput, predicate, value, dueAt: input.dueAt ?? null, scope, source })
+          : store.writeFact({
+              entity: entityInput,
+              predicate,
+              value,
+              cardinality,
+              scope,
+              qualifiers,
+              evidenceLevel: input.evidenceLevel ?? "explicit_user",
+              evidenceKind: input.evidenceKind ?? null,
+              evidenceMiss: input.evidenceMiss ?? "",
+              privacyClass: input.privacyClass ?? "standard",
+              modelUseAllowed: input.modelUseAllowed !== false,
+              observedAt: input.observedAt,
+              validFrom: input.validFrom ?? null,
+              validTo: input.validTo ?? null,
+              source,
+            });
       const fact = result.fact;
-      const receipt = buildWriteReceipt(result);
+      const receipt = buildWriteReceipt({ ...result, category: sink });
       store.commitOperation({
         operationId: begun.operationId,
         operationKey,
@@ -1227,6 +1268,14 @@ function apply(ctx, config) {
   function buildWriteReceipt(result) {
     const fact = result.fact;
     const base = { factId: fact.id, entity: fact.entity, predicate: fact.predicate, value: fact.value };
+    // The sinks answer with their own nouns; "已记住" on an event would read as
+    // a library entry the user can search for, which is exactly what it is not.
+    if (result.category === "event") {
+      return { outcome: "saved", ...base, message: `已记入事件记录（只追加，不进事实库）：${fact.entity} · ${fact.predicate} = ${fact.value}` };
+    }
+    if (result.category === "intent") {
+      return { outcome: "saved", ...base, message: `已记入待办：${fact.entity} · ${fact.predicate} = ${fact.value}` };
+    }
     if (result.status === "duplicate") {
       return { outcome: "saved", ...base, message: `这条事实已在记忆中（未重复写入）：${fact.entity} · ${fact.predicate} = ${fact.value}` };
     }
@@ -1601,6 +1650,7 @@ function apply(ctx, config) {
               actor: "tool",
               input: {
                 ...candidate,
+                route: explicitRoute(candidate.predicate, text),
                 privacyClass: verdict.privacyClass,
                 modelUseAllowed: verdict.modelUseAllowed,
               },
@@ -1700,6 +1750,7 @@ function apply(ctx, config) {
             entity: { name: entity, type: entity === "user" ? "person" : "project" },
             predicate,
             value,
+            route: explicitRoute(predicate, value),
             cardinality: args?.cardinality,
             scope: args?.scope,
             qualifiers: args?.qualifiers,
@@ -1853,6 +1904,143 @@ function apply(ctx, config) {
     });
     return dispose;
   }, "dsh-fact-memory: memory_forget");
+
+  ctx.effect(() => {
+    const dispose = ctx.tools.register({
+      name: "memory_timeline",
+      description:
+        "Read the fact-memory event timeline. Work logs and change reports (what was fixed, deployed, moved or deleted) are kept here as append-only history instead of current facts, so memory_search will not return them. Use it when the user asks what happened, when something was done, or for the history of one subject or property. Newest first.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          entity: { type: "string", description: "Subject name to narrow the timeline to, e.g. a project, host or service." },
+          predicate: { type: "string", description: "Property word to narrow to, e.g. 改动内容 or 部署." },
+          since: { type: "string", description: "ISO date/time lower bound on when it happened (inclusive)." },
+          until: { type: "string", description: "ISO date/time upper bound on when it happened (inclusive)." },
+          limit: { type: "number", description: "Rows to return, 1-200 (default 20)." },
+        },
+      },
+      output: {
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["outcome", "message"],
+          properties: {
+            outcome: { type: "string", enum: ["ok", "not_found", "unavailable"] },
+            message: { type: "string" },
+            events: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["id", "entity", "predicate", "value", "occurredAt"],
+                properties: {
+                  id: { type: "string" },
+                  entity: { type: "string" },
+                  predicate: { type: "string" },
+                  value: { type: "string" },
+                  occurredAt: { type: "string" },
+                  evidenceLevel: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+        render: (_args, value) => textResult(value),
+      },
+      isConcurrencySafe: true,
+      execute: (args) => {
+        const cfg = live();
+        if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
+        const handle = handleFor(cfg);
+        if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        const events = handle.store.listEvents({
+          entity: args?.entity ? String(args.entity) : null,
+          predicate: args?.predicate ? String(args.predicate) : null,
+          since: args?.since ? String(args.since) : null,
+          until: args?.until ? String(args.until) : null,
+          limit: args?.limit,
+        });
+        if (events.length === 0) return { outcome: "not_found", message: "事件时间线里没有匹配的记录。", events: [] };
+        return { outcome: "ok", message: `${events.length} 条事件（只追加，不进事实库）`, events };
+      },
+    });
+    return dispose;
+  }, "dsh-fact-memory: memory_timeline");
+
+  ctx.effect(() => {
+    const dispose = ctx.tools.register({
+      name: "memory_todos",
+      description:
+        "List and close the fact-memory to-dos (open / done / dropped). Errands and pending items are kept here instead of in the fact library, so memory_search never answers a question with an errand. Use action='list' to read them and action='done' or 'drop' with an id to close one.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          action: { type: "string", enum: ["list", "done", "drop"], description: "list (default) reads; done/drop close one to-do by id." },
+          id: { type: "string", description: "To-do id from action='list'." },
+          entity: { type: "string", description: "Narrow the list to one subject." },
+          status: { type: "string", enum: ["open", "done", "dropped", "all"], description: "Which to-dos to list (default open)." },
+          limit: { type: "number", description: "Rows to return, 1-200 (default 20)." },
+        },
+      },
+      output: {
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["outcome", "message"],
+          properties: {
+            outcome: { type: "string", enum: ["ok", "not_found", "refused", "unavailable"] },
+            message: { type: "string" },
+            todos: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["id", "entity", "predicate", "text", "status"],
+                properties: {
+                  id: { type: "string" },
+                  entity: { type: "string" },
+                  predicate: { type: "string" },
+                  text: { type: "string" },
+                  status: { type: "string" },
+                  dueAt: { type: "string" },
+                  createdAt: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+        render: (_args, value) => textResult(value),
+      },
+      isConcurrencySafe: false,
+      execute: (args) => {
+        const cfg = live();
+        if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
+        const handle = handleFor(cfg);
+        if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        const store = handle.store;
+        const action = String(args?.action ?? "list");
+        if (action !== "list") {
+          const id = String(args?.id ?? "").trim();
+          if (id === "") return { outcome: "refused", message: `action='${action}' 需要 id（先用 action='list' 取）。` };
+          const closed = store.closeIntent({ id, action });
+          if (closed.status !== "ok") return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
+          const todo = store.listIntents({ status: "all", limit: 200 }).find((row) => row.id === id);
+          return { outcome: "ok", message: closed.intentStatus === "done" ? "待办已完成。" : "待办已放弃。", todos: todo ? [todo] : [] };
+        }
+        const todos = store.listIntents({
+          entity: args?.entity ? String(args.entity) : null,
+          status: String(args?.status ?? "open"),
+          limit: args?.limit,
+        });
+        if (todos.length === 0) return { outcome: "not_found", message: "没有匹配的待办。", todos: [] };
+        return { outcome: "ok", message: `${todos.length} 条待办`, todos };
+      },
+    });
+    return dispose;
+  }, "dsh-fact-memory: memory_todos");
 
   ctx.effect(() => {
     const dispose = ctx.tools.register({
@@ -5092,5 +5280,60 @@ function apply(ctx, config) {
   });
 }
 
+
+// M-21c: rows written before the gate existed must move into the sink tables
+// once. Idempotent by construction (a moved row is `expired`, so a second run
+// finds nothing) and per-process guarded so the 60s timer does not rescan the
+// library every minute. The plan asked for a store_meta marker; store_meta has
+// no free column and adding one would need a second schema version, so the
+// status filter is the durable marker and the WeakSet is the cheap one.
+// Exported so the sink tests can run it twice without booting the plugin.
+const gateBackfilled = new WeakSet();
+export function runGateBackfill(store, { logger = null } = {}) {
+  if (!store || gateBackfilled.has(store)) return null;
+  gateBackfilled.add(store);
+  try {
+    const rows = store.db
+      .prepare(
+        `SELECT f.id, f.predicate, f.value_text, e.name AS entity_name
+           FROM facts f JOIN entities e ON e.id = f.entity_id
+          WHERE f.status IN ('active','scheduled','conflict')`,
+      )
+      .all();
+    let expectedEvent = 0;
+    let expectedIntent = 0;
+    for (const row of rows) {
+      if (secretHits(String(row.value_text ?? "")).length > 0) continue;
+      const decision = classifyFact(row.entity_name, row.predicate, row.value_text);
+      if (decision.category === "event") expectedEvent += 1;
+      else if (decision.category === "intent") expectedIntent += 1;
+    }
+    logger?.(`dsh-fact-memory: gate backfill dry-run expected event ${expectedEvent} / intent ${expectedIntent} of ${rows.length} live facts`);
+    let movedEvent = 0;
+    let movedIntent = 0;
+    let skipped = 0;
+    for (const row of rows) {
+      try {
+        if (secretHits(String(row.value_text ?? "")).length > 0) continue;
+        const decision = classifyFact(row.entity_name, row.predicate, row.value_text);
+        const sink = decision.category === "event" ? "event" : decision.category === "intent" ? "intent" : null;
+        if (!sink) continue;
+        const moved = store.moveFactToSink({ factId: row.id, sink });
+        if (moved.status !== "moved") { skipped += 1; continue; }
+        if (sink === "event") movedEvent += 1; else movedIntent += 1;
+      } catch (error) {
+        skipped += 1;
+        logger?.(`dsh-fact-memory: gate backfill row ${row.id} failed: ${oneLine(error)}`);
+      }
+    }
+    if (movedEvent + movedIntent + skipped > 0) {
+      logger?.(`dsh-fact-memory: gate backfill moved event ${movedEvent} / intent ${movedIntent} (skipped ${skipped})`);
+    }
+    return { expectedEvent, expectedIntent, movedEvent, movedIntent, skipped };
+  } catch (error) {
+    logger?.(`dsh-fact-memory: gate backfill failed: ${oneLine(error)}`);
+    return null;
+  }
+}
 export { name, NS, Config, inject, apply };
 export default { name, Config, apply, inject };

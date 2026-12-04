@@ -11,6 +11,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { classifyFact } from "./gate.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
 import { PARSER_VERSION, SCHEMA_VERSION, json, nowIso, privacyHits, secretHits, sha256 } from "./util.js";
 
@@ -61,6 +62,50 @@ function factRecord(fact) {
   };
 }
 
+function safeSource(value) {
+  if (!value) return null;
+  try { return JSON.parse(value); } catch { return null; }
+}
+
+function eventRecord(row) {
+  return {
+    kind: "event",
+    id: row.id,
+    base: { store_id: null, generation: null, record_revision: null },
+    data: {
+      entity: row.entity_name,
+      entity_type: row.entity_type ?? "project",
+      predicate: row.predicate,
+      value: row.value_text,
+      occurred_at: row.occurred_at,
+      scope: row.scope,
+      evidence_level: row.evidence_level,
+      source: safeSource(row.source),
+    },
+  };
+}
+
+function intentRecord(row) {
+  return {
+    kind: "intent",
+    id: row.id,
+    base: { store_id: null, generation: null, record_revision: null },
+    data: {
+      entity: row.entity_name,
+      entity_type: row.entity_type ?? "project",
+      predicate: row.predicate,
+      text: row.text,
+      status: row.status,
+      scope: row.scope,
+      due_at: row.due_at,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      closed_at: row.closed_at,
+      source: safeSource(row.source),
+    },
+  };
+}
+
 /** Export the visible store to one JSONL file; returns its path and counts. */
 export function exportFile(store, { dir, now = nowIso() } = {}) {
   const meta = store.meta;
@@ -70,8 +115,21 @@ export function exportFile(store, { dir, now = nowIso() } = {}) {
     .prepare("SELECT f.id FROM facts f WHERE f.status != 'forgotten' ORDER BY f.created_at, f.id")
     .all()
     .map((row) => store.getFact(row.id))
-    .filter(Boolean);
-  const records = facts.map((fact) => ({ ...factRecord(fact), base: { store_id: meta.storeId, generation: meta.generation, record_revision: fact.recordRevision } }));
+    .filter(Boolean)
+    // A row the gate already moved out of `facts` is history, not a fact:
+    // carrying it as one would write it back into the library on import.
+    .filter((fact) => !(fact.status === "expired" && ["event", "intent"].includes(classifyFact(fact.entity, fact.predicate, fact.value).category)));
+  const events = store.db
+    .prepare(`SELECT v.*, e.name AS entity_name, e.type AS entity_type FROM fact_events v JOIN entities e ON e.id = v.entity_id ORDER BY v.occurred_at, v.id`)
+    .all();
+  const intents = store.db
+    .prepare(`SELECT t.*, e.name AS entity_name, e.type AS entity_type FROM fact_intents t JOIN entities e ON e.id = t.entity_id ORDER BY t.created_at, t.id`)
+    .all();
+  const records = [
+    ...facts.map((fact) => ({ ...factRecord(fact), base: { store_id: meta.storeId, generation: meta.generation, record_revision: fact.recordRevision } })),
+    ...events.map(eventRecord),
+    ...intents.map(intentRecord),
+  ];
   const lines = records.map((record) => JSON.stringify(record));
   const recordsHash = sha256(lines.map((line) => `${line}\n`).join(""));
   const manifest = {
@@ -154,6 +212,28 @@ function validateFactRecord(record, index) {
   return { ok: true, cardinality, status };
 }
 
+/**
+ * Validate one record. `<=15` manifests only understand facts: event/intent rows
+ * are skipped, not rejected - a 0.10.2 reader must still import the facts out of
+ * a newer backup instead of failing the whole file.
+ */
+function validateRecord(record, index, { allowSinks = true } = {}) {
+  const kind = record?.kind;
+  if (kind === "event" || kind === "intent") {
+    if (!allowSinks) return { ok: false, skipped: true };
+    const data = record?.data;
+    if (!data || typeof data !== "object") return { error: `record ${index + 1}: missing data` };
+    if (typeof data.entity !== "string" || data.entity.trim() === "") return { error: `record ${index + 1}: data.entity required` };
+    const value = kind === "event" ? data.value : data.text;
+    if (typeof value !== "string" || value.trim() === "") return { error: `record ${index + 1}: data.${kind === "event" ? "value" : "text"} required` };
+    if (kind === "event" && (typeof data.predicate !== "string" || data.predicate.trim() === "")) {
+      return { error: `record ${index + 1}: data.predicate required` };
+    }
+    return { ok: true, kind };
+  }
+  const fact = validateFactRecord(record, index);
+  return fact.ok ? { ...fact, kind: "fact" } : fact;
+}
 function classify(store, data) {
   const entityRow = store.db.prepare("SELECT id FROM entities WHERE norm_name = ? AND scope = ?").get(normEntity(data.entity), data.scope ?? "global");
   if (!entityRow) return { kind: "new" };
@@ -175,14 +255,26 @@ function classify(store, data) {
 export function previewImport(store, path, { buffer = null } = {}) {
   if (!existsSync(path)) return { ok: false, error: "file not found" };
   const parsed = readLines(path, buffer);
-  const counts = { total: parsed.records.length, new: 0, duplicate: 0, conflict: 0, tombstoned: 0, invalid: 0 };
+  const allowSinks = Number(parsed.manifest.schema_version ?? 0) >= 16;
+  const counts = { total: parsed.records.length, new: 0, duplicate: 0, conflict: 0, tombstoned: 0, invalid: 0, skipped: 0 };
   const examples = [];
   const accepted = [];
   parsed.records.forEach((record, index) => {
-    const valid = validateFactRecord(record, index);
+    const valid = validateRecord(record, index, { allowSinks });
+    if (valid.skipped) {
+      counts.skipped += 1;
+      return;
+    }
     if (!valid.ok) {
       counts.invalid += 1;
       if (examples.length < 5) examples.push(valid.error);
+      return;
+    }
+    // Sinks are append-only with a primary key: the only duplicate question is
+    // whether this exact record is already stored, which commit answers by id.
+    if (valid.kind !== "fact") {
+      counts.new += 1;
+      accepted.push(record);
       return;
     }
     const kind = classify(store, record.data);
@@ -220,15 +312,52 @@ export function commitImport(store, { path, token, applyConflicts = true }) {
   // hold the slot first, otherwise the live value would be written, the old one
   // would look like a contradiction, and the backup would come back as a
   // conflict instead of its original state.
+  const allowSinks = Number(parsed.manifest.schema_version ?? 0) >= 16;
   const records = [];
   parsed.records.forEach((record, index) => {
-    const valid = validateFactRecord(record, 0);
-    if (valid.ok) records.push({ record, index, status: valid.status });
+    const valid = validateRecord(record, 0, { allowSinks });
+    if (valid.ok) records.push({ record, index, status: valid.status, kind: valid.kind });
   });
   const phase = (status) => (status === "expired" || status === "superseded" ? 0 : status === "conflict" ? 2 : 1);
   records.sort((a, b) => phase(a.status) - phase(b.status) || a.index - b.index);
   store.tx(() => {
-    for (const { record, status: wanted } of records) {
+    for (const { record, status: wanted, kind: recordKind } of records) {
+      if (recordKind === "event") {
+        if (store.db.prepare("SELECT 1 FROM fact_events WHERE id = ?").get(record.id)) continue;
+        const level = EVIDENCE_LEVELS.has(record.data.evidence_level) ? record.data.evidence_level : "observed";
+        const moved = store.insertEvent({
+          id: record.id,
+          entity: { name: record.data.entity, type: record.data.entity_type ?? "project" },
+          predicate: record.data.predicate,
+          value: record.data.value,
+          occurredAt: record.data.occurred_at ?? nowIso(),
+          evidenceLevel: level,
+          scope: record.data.scope ?? "global",
+          source: { sourceType: "import", namespace: "import", factId: record.id },
+        });
+        applied.push(moved.fact.id);
+        continue;
+      }
+      if (recordKind === "intent") {
+        if (store.db.prepare("SELECT 1 FROM fact_intents WHERE id = ?").get(record.id)) continue;
+        const moved = store.insertIntent({
+          id: record.id,
+          entity: { name: record.data.entity, type: record.data.entity_type ?? "project" },
+          predicate: record.data.predicate ?? "待办",
+          value: record.data.text,
+          dueAt: record.data.due_at ?? null,
+          scope: record.data.scope ?? "global",
+          source: { sourceType: "import", namespace: "import", factId: record.id },
+        });
+        const wantedStatus = ["open", "done", "dropped"].includes(record.data.status) ? record.data.status : "open";
+        if (wantedStatus !== "open" && moved.fact.id) {
+          store.db
+            .prepare("UPDATE fact_intents SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?")
+            .run(wantedStatus, record.data.closed_at ?? record.data.updated_at ?? nowIso(), nowIso(), moved.fact.id);
+        }
+        applied.push(moved.fact.id);
+        continue;
+      }
       const kind = classify(store, record.data).kind;
       // A conflicting record is applied as an observed fact instead of being
       // dropped: the two values then sit in one conflict group and show up in the
