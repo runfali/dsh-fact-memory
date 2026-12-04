@@ -102,6 +102,45 @@ function valueEventShape(value) {
 }
 
 /**
+ * M-27: a value that reads like a work report ("该页面已修复", "报告位于 docs 目录").
+ *
+ * `valueEventShape` needs a date AND an action; most reports have neither, and
+ * the predicate was generated freely by the model ("审计报告路径" reads like a
+ * property, only the value tells the story). Three shapes, all deliberately
+ * narrow: a bare path, version or number must never qualify.
+ */
+const VALUE_REFERENT_RE = /^(?:该|此|它|其|本次|最终|目前)/;
+// 安装/启用 are deliberately absent: "已安装 0.11.0" is a state, not a report.
+const VALUE_COMPLETION_RE = /(?:已|已经)(?:修复|合并|完成|接入|部署|删除|替换|升级)/;
+// Bare 位于 was measured to catch path descriptions ("文档位于 D:/DSH/docs"),
+// which are attributes. Requiring the place word keeps the report shape
+// ("报告位于 wiki_doc/_work 目录") and drops the doc path.
+// 尚未 / 未进行 / 改为 were dropped on 2026-12-04 after sampling the first run:
+// they caught 39 live rows of pending states and suggestions ("尚未修改项目代码",
+// "门槛改为可选", "ExecStart 改为 …") for 3 real reports. The one target sample
+// that used 未进行 ("该页面与另一条未进行合并") still matches through the referent
+// rule on 该, so the narrowing costs no acceptance case.
+const VALUE_PROCESS_RE = /位于[^。；，]{0,24}(?:目录|路径|文件夹)|接入|新增了|跑完/;
+
+/**
+ * A "time|action"-style marker when the value reads like a report, else null.
+ */
+function valueNarrativeShape(value) {
+  const text = String(value ?? "").trim();
+  if (text === "") return null;
+  const referent = text.match(VALUE_REFERENT_RE);
+  if (referent) {
+    const action = text.match(VALUE_ACTION_RE);
+    if (action) return `${referent[0]}|${action[0]}`;
+  }
+  const completion = text.match(VALUE_COMPLETION_RE);
+  if (completion) return completion[0];
+  const process = text.match(VALUE_PROCESS_RE);
+  if (process) return process[0];
+  return null;
+}
+
+/**
  * Classify one candidate fact.
  *
  * @param {string} entity   accepted for call-site symmetry; never used
@@ -131,6 +170,12 @@ export function classifyFact(entity, predicate, value) {
 
   const shaped = valueEventShape(value);
   if (shaped) return { category: CATEGORY.EVENT, reason: "value_event", matched: shaped };
+
+  // After valueEventShape on purpose: "date + action" is the stronger signal and
+  // must keep its own `reason`, or the rehearsal report and the panel grouping
+  // drift between two counts (plan §12.2).
+  const narrative = valueNarrativeShape(value);
+  if (narrative) return { category: CATEGORY.EVENT, reason: "value_narrative", matched: narrative };
 
   return { category: CATEGORY.ATTRIBUTE, reason: "fallback", matched: null };
 }

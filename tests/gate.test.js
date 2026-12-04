@@ -98,6 +98,55 @@ test("the value only matters when every rule missed", () => {
   assert.equal(classifyFact("e", "里程碑", "2026-11-26 完成硬件更换").matched, "2026-11-26|完成");
 });
 
+test("a report-shaped value is archived even when the predicate reads like a property", () => {
+  // The four live samples from the 2026-11-26 rehearsal (plan §12.1).
+  const knowledgeId = classifyFact("e", "知识库 ID", "文章对应的 WeKnora knowledge ID。");
+  assert.equal(knowledgeId.category, CATEGORY.ATTRIBUTE, "a plain explanation has no shape to catch: the known 1/4 miss");
+  assert.equal(knowledgeId.reason, "fallback");
+
+  const reportPath = classifyFact("e", "审计报告路径", "最终两轮审计报告位于 wiki_doc/_work 目录。");
+  assert.equal(reportPath.category, CATEGORY.EVENT);
+  assert.equal(reportPath.reason, "value_narrative");
+  assert.match(reportPath.matched, /位于/);
+
+  // Already an event through the predicate keyword: the value rule must not steal its reason.
+  assert.equal(classifyFact("e", "孤儿页修复", "该页面与导航链接已修复").reason, "event_keyword");
+
+  const merged = classifyFact("e", "相似内容处理结果", "该页面与另一条未进行合并。");
+  assert.equal(merged.category, CATEGORY.EVENT);
+  assert.equal(merged.reason, "value_narrative");
+  assert.match(merged.matched, /该/);
+});
+
+test("a version, path or number is never a report", () => {
+  for (const value of ["v0.2.2-rc.5", "/var/log/x.log", "0.11.0", "7801"]) {
+    const got = classifyFact("e", "里程碑", value);
+    assert.equal(got.category, CATEGORY.ATTRIBUTE, value + " must stay an attribute (" + got.reason + ")");
+    assert.equal(got.reason, "fallback");
+  }
+  // 已安装 / 已启用 are states, deliberately outside the completion verb list.
+  assert.equal(classifyFact("e", "里程碑", "已安装").category, CATEGORY.ATTRIBUTE);
+  assert.equal(classifyFact("e", "里程碑", "已启用").category, CATEGORY.ATTRIBUTE);
+  // Known false positive, narrowed: a bare doc path stays an attribute, the report wording is caught.
+  assert.equal(classifyFact("e", "文档备注", "文档位于 D:/DSH/docs").category, CATEGORY.ATTRIBUTE);
+  assert.equal(classifyFact("e", "文档备注", "文档位于 D:/DSH/docs 目录").category, CATEGORY.EVENT);
+});
+
+test("a pending status or a suggestion is not a report", () => {
+  assert.equal(classifyFact("e", "里程碑", "尚未修改项目代码").category, CATEGORY.ATTRIBUTE);
+  assert.equal(classifyFact("e", "里程碑", "ExecStart 改为 /data/asset/bin/gunicorn").category, CATEGORY.ATTRIBUTE);
+  // The 2026-12-04 target sample still matches, through the referent rule.
+  const merged = classifyFact("e", "里程碑", "该页面与另一条未进行合并。");
+  assert.equal(merged.category, CATEGORY.EVENT);
+  assert.match(merged.matched, /该/);
+});
+
+test("date plus action keeps its own reason, ahead of the narrative rule", () => {
+  const got = classifyFact("e", "里程碑", "2026-11-26 完成硬件更换");
+  assert.equal(got.category, CATEGORY.EVENT);
+  assert.equal(got.reason, "value_event");
+});
+
 test("empty and non-string predicates are attribute, never a crash", () => {
   for (const predicate of ["", "   ", null, undefined]) {
     const got = classifyFact("e", predicate, "x");
