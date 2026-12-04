@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { DEDUP_LIMITS, buildIdfFn, canonicalEntityKey, classifyPair, factTokens, logSlotKey, vetoThetaFor } from "./dedup.js";
+import { EVIDENCE_RANK, rankOf } from "./evidence.js";
 import { ensureSchema, checkIntegrity } from "./schema.js";
 import {
   PARSER_VERSION,
@@ -522,6 +523,9 @@ export class MemoryStore {
     const secretValue = secretHits(String(value ?? "")).length > 0;
     const privacyClass = secretValue ? "sensitive" : inputPrivacy;
     const modelUseAllowed = secretValue ? false : inputVisible;
+    // Provenance strength (plan §4.6): a guess may never silently replace a
+    // measured value or a user statement, but a measurement may replace a guess.
+    const newRank = rankOf(evidenceKind, evidenceLevel);
 
     const written = this.tx(() => {
       // Keep the credential mark inside the same transaction as the row it
@@ -540,13 +544,21 @@ export class MemoryStore {
       // burying the library under one row per night.
       if (current && current.status === "active" && normValue(current.value) !== normText) {
         const folded = this.foldLogSlot({ current, value, normText, observedAt, source, at });
-        if (folded) return folded;
+        if (folded) {
+          // A fold is an observation too: a stronger channel must leave its mark
+          // on the row the line was folded into (plan §4.6, bypass one).
+          this.upgradeEvidenceKind(current.id, evidenceKind);
+          return { ...folded, fact: this.getFact(current.id) };
+        }
       } else if (!current) {
         // No single-valued row holds this slot, but a multi-valued one may still be
         // the same recurring line. Cardinality says how many values a slot allows,
         // not whether two statements are the same statement.
         const folded = this.foldLogSlotInSlot({ entityId, predicate, scope, qualifiersKey, value, normText, observedAt, source, at });
-        if (folded) return folded;
+        if (folded) {
+          this.upgradeEvidenceKind(folded.fact.id, evidenceKind);
+          return { ...folded, fact: this.getFact(folded.fact.id) };
+        }
       }
       if (current && current.status === "active") {
         if (normValue(current.value) === normText) {
@@ -554,15 +566,20 @@ export class MemoryStore {
             .prepare("UPDATE facts SET observed_at = ?, record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
             .run(observedAt, at, current.id);
           if (source) this.insertSource(current.id, source);
-          this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: current.id, at, observedAt });
+          // Same value, possibly from a stronger channel: only raise the grade
+          // (plan §4.6, bypass two), never lower it.
+          this.upgradeEvidenceKind(current.id, evidenceKind);
+          this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: current.id, at, observedAt, newRank });
           return { status: "duplicate", fact: this.getFact(current.id), previous: null };
         }
-        const trusted = evidenceLevel === "explicit_user" || evidenceLevel === "confirmed_user";
+        // Strength, not a boolean (plan §4.6): equal rank still replaces - two
+        // statements of the same strength are a correction, not a dispute.
+        const outranks = newRank >= rankOf(current.evidenceKind, current.evidenceLevel);
         const future = Boolean(validFrom) && Date.parse(validFrom) > Date.parse(at);
         // A future-dated statement is a planned change: end the open-ended value
         // at the planned start and keep the new row `scheduled`. Only an already
         // scheduled rival or an explicitly overlapping end makes it a conflict.
-        if (supersede && trusted && future) {
+        if (supersede && outranks && future) {
           const scheduledRival = this.db
             .prepare(
               `SELECT id FROM facts WHERE entity_id = ? AND predicate = ? AND scope = ? AND qualifiers_key = ?
@@ -592,7 +609,7 @@ export class MemoryStore {
         }
         // An update only replaces silently when the two windows cannot both be
         // true. Overlapping (or incomparable) windows are adjudicated instead.
-        const canReplace = trusted && !overlapsInTime(current, { validFrom, validTo }, at);
+        const canReplace = outranks && !overlapsInTime(current, { validFrom, validTo }, at);
         if (supersede && canReplace) {
           // Close the old row BEFORE inserting: facts_single_slot only tolerates
           // one active row per slot.
@@ -610,7 +627,7 @@ export class MemoryStore {
           this.rebuildFts(id);
           // A user statement settles the slot: any rival row parked as a conflict
           // by an earlier guess now has an authoritative answer.
-          this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: id, at, observedAt });
+          this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: id, at, observedAt, newRank });
           return { status: "superseded", fact: this.getFact(id), previous: this.getFact(current.id) };
         }
         // Untrusted evidence contradicting a trusted slot: keep both, open a
@@ -642,7 +659,8 @@ export class MemoryStore {
           .prepare("UPDATE facts SET observed_at = ?, record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
           .run(observedAt, at, duplicate.id);
         if (source) this.insertSource(duplicate.id, source);
-        this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: duplicate.id, at, observedAt });
+        this.upgradeEvidenceKind(duplicate.id, evidenceKind);
+        this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: duplicate.id, at, observedAt, newRank });
         return { status: "duplicate", fact: this.getFact(duplicate.id), previous: null };
       }
 
@@ -666,7 +684,7 @@ export class MemoryStore {
       });
       if (source) this.insertSource(id, source);
       this.rebuildFts(id);
-      this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: id, at, observedAt });
+      this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: id, at, observedAt, newRank });
       return { status: "inserted", fact: this.getFact(id), previous: null };
       };
       const result = writeOnce();
@@ -693,15 +711,22 @@ export class MemoryStore {
    * forever shadowed by an older guess, and `memory_search` would keep reporting
    * `needs_selection` for a question the user already settled.
    */
-  settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId, at, observedAt }) {
+  settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId, at, observedAt, newRank = null }) {
     const rivals = this.db
       .prepare(
-        `SELECT id, conflict_group_id FROM facts
+        `SELECT id, conflict_group_id, evidence_kind, evidence_level FROM facts
           WHERE entity_id = ? AND predicate = ? AND scope = ? AND qualifiers_key = ?
             AND status = 'conflict' AND id != ?`,
       )
       .all(entityId, predicate, scope, qualifiersKey, winnerId);
     if (rivals.length === 0) return 0;
+    // Only settle what this write can out-argue (plan §4.8): a group holding
+    // stronger evidence waits for the user instead of being closed by a guess.
+    if (newRank !== null) {
+      let strongest = 0;
+      for (const rival of rivals) strongest = Math.max(strongest, rankOf(rival.evidence_kind, rival.evidence_level));
+      if (newRank < strongest) return 0;
+    }
     const retire = this.db.prepare(
       `UPDATE facts SET status = 'superseded', superseded_by = ?, valid_to = COALESCE(valid_to, ?), updated_at = ?,
          record_revision = record_revision + 1 WHERE id = ?`,
@@ -714,6 +739,22 @@ export class MemoryStore {
       if (rival.conflict_group_id) closeGroup.run(at, at, rival.conflict_group_id);
     }
     return rivals.length;
+  }
+
+  /**
+   * Raise a row's recorded provenance, never lower it (plan §4.6): a weak
+   * restatement of a fact a tool once printed must not erase the measurement it
+   * was graded from. Older rows carry only `evidence_level`, which `rankOf`
+   * maps to the same scale, so a legacy user statement stays at rank 3.
+   */
+  upgradeEvidenceKind(factId, kind) {
+    if (!kind || !EVIDENCE_RANK[kind]) return false;
+    const row = this.db.prepare("SELECT evidence_kind, evidence_level FROM facts WHERE id = ?").get(String(factId));
+    if (!row) return false;
+    // The level matters for a row written before the kind column existed.
+    if (EVIDENCE_RANK[kind] <= rankOf(row.evidence_kind, row.evidence_level)) return false;
+    this.db.prepare("UPDATE facts SET evidence_kind = ? WHERE id = ?").run(String(kind), String(factId));
+    return true;
   }
 
   /**

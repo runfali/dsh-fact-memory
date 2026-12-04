@@ -42,6 +42,77 @@ test("creates schema generation 3 and reports its identity", () => {
   store.close();
 });
 
+test("a guess never silently replaces a measured value: it opens a conflict", () => {
+  const { store } = freshStore();
+  const measured = store.writeFact(fact({ value: "8080", evidenceLevel: "observed", evidenceKind: "tool_observed" }));
+  assert.equal(measured.status, "inserted");
+  const guessed = store.writeFact(fact({ value: "9090", evidenceLevel: "observed", evidenceKind: "assistant_asserted" }));
+  assert.equal(guessed.status, "conflict");
+  assert.ok(guessed.conflictGroupId);
+  store.close();
+});
+
+test("a guess replaces a legacy observed row silently, without a conflict storm", () => {
+  const { store } = freshStore();
+  // A row written before the kind column existed: level observed, no kind = rank 1.
+  store.writeFact(fact({ value: "8080", evidenceLevel: "observed" }));
+  const guessed = store.writeFact(fact({ value: "9090", evidenceLevel: "observed", evidenceKind: "assistant_asserted" }));
+  assert.equal(guessed.status, "superseded", "same rank is a correction, not a dispute");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM conflict_groups").get().n, 0);
+  store.close();
+});
+
+test("a duplicate raises the recorded provenance but never lowers it", () => {
+  const { store } = freshStore();
+  const first = store.writeFact(fact({ value: "8080", evidenceLevel: "observed", evidenceKind: "assistant_asserted" }));
+  const upgraded = store.writeFact(fact({ value: "8080", evidenceLevel: "observed", evidenceKind: "tool_observed" }));
+  assert.equal(upgraded.status, "duplicate");
+  assert.equal(upgraded.fact.evidenceKind, "tool_observed", "a measurement outranks a guess");
+  const weaker = store.writeFact(fact({ value: "8080", evidenceLevel: "observed", evidenceKind: "assistant_asserted" }));
+  assert.equal(weaker.status, "duplicate");
+  assert.equal(weaker.fact.evidenceKind, "tool_observed", "a later guess cannot erase the measurement");
+  assert.equal(first.fact.id, weaker.fact.id);
+  store.close();
+});
+
+test("a folded log line keeps the stronger provenance of the fold", () => {
+  const { store } = freshStore();
+  store.writeFact({
+    entity: { name: "pipeline" },
+    predicate: "回归测试通过",
+    value: "回归测试通过 2026-01-01",
+    cardinality: "single",
+    evidenceLevel: "observed",
+    evidenceKind: "assistant_asserted",
+  });
+  const folded = store.writeFact({
+    entity: { name: "pipeline" },
+    predicate: "回归测试通过",
+    value: "回归测试通过 2026-01-02",
+    cardinality: "single",
+    evidenceLevel: "observed",
+    evidenceKind: "tool_observed",
+  });
+  assert.equal(folded.status, "folded");
+  assert.equal(folded.fact.evidenceKind, "tool_observed");
+  store.close();
+});
+
+test("a duplicate does not close a conflict group that holds stronger evidence", () => {
+  const { store } = freshStore();
+  store.writeFact(fact({ value: "8080", evidenceLevel: "explicit_user" }));
+  const dispute = store.writeFact(fact({ value: "9090", evidenceLevel: "observed", evidenceKind: "tool_observed" }));
+  assert.equal(dispute.status, "conflict");
+  // Same value as the user's row, from a tool: the user's own statement is still
+  // the strongest thing in the group, so the group must stay open for the user.
+  store.writeFact(fact({ value: "8080", evidenceLevel: "observed", evidenceKind: "tool_observed" }));
+  const group = store.db.prepare("SELECT status FROM conflict_groups WHERE id = ?").get(dispute.conflictGroupId);
+  assert.equal(group?.status, "open");
+  const parked = store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE status = 'conflict'").get().n;
+  assert.equal(parked, 2, "both sides of the dispute are still parked");
+  store.close();
+});
+
 test("a v15 store upgrades to 16 with the grading columns, the gate tables and a snapshot", () => {
   const { store, dir } = freshStore();
   const written = store.writeFact({ ...fact(), evidenceLevel: "observed" });

@@ -551,6 +551,30 @@ test("a tool result is clipped before it can certify a value past the budget", a
   ctx.__dispose();
 });
 
+test("a negative claim only the assistant asserted waits as a proposal", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      { entity: "assistant", entityType: "service", predicate: "定位", value: "不是 AI", cardinality: "single", confidence: 0.9, quote: "它不是 AI" },
+    ],
+  });
+  const llm = scriptedLlm([answer]);
+  const { ctx, dataDir } = boot({ llm });
+  const events = [userEvent("m1", "记住：记录一下它的定位"), assistantEvent("它不是 AI")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+  const store = MemoryStore.open({ dataDir });
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE value_text = ?").get("不是 AI").n, 0, "an absence nobody measured is not a fact");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'").get().n, 1);
+  store.close();
+  ctx.__dispose();
+});
+
 test("a session without eventAt is reported, not skipped past", async () => {
   const { ctx, dataDir } = boot({ llm: scriptedLlm([JSON.stringify({ facts: [] })]) });
   const session = { id: "sess-no-event", get seq() { return 1; } };

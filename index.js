@@ -82,7 +82,7 @@ import {
   shouldExtract,
   splitText,
 } from "./src/autoextract.js";
-import { gradeCandidates, isEvidenceTool } from "./src/evidence.js";
+import { gradeCandidates, isEvidenceTool, needsConfirmation } from "./src/evidence.js";
 import { callCustomText, hostModelOf, streamHostText } from "./src/llm.js";
 import { AUDIT_LIMITS, auditSummary, runAudit } from "./src/audit.js";
 import { JUDGE_SCHEMA, JUDGE_SYSTEM, dedupSummary, judgePrompt, parseJudgeAnswer, runConsolidation } from "./src/consolidate.js";
@@ -2182,7 +2182,11 @@ function apply(ctx, config) {
         evidenceHash,
         quote: candidate.quote,
       };
-      if (candidate.pendingOnly) {
+      // Plan §4.7: a negative claim rests on an absence, and a guess is the worst
+      // witness for an absence. It waits for the user; a measured or user-stated
+      // "不支持" still goes straight in.
+      const negativeOnly = needsConfirmation(candidate.value, candidate.evidenceKind ?? null);
+      if (candidate.pendingOnly || negativeOnly) {
         try {
           // A low-confidence candidate still names the slot it would replace; the
           // review screen needs that diff, not a bare "create" with no current side.
@@ -2195,7 +2199,7 @@ function apply(ctx, config) {
             qualifiers: candidate.qualifiers,
             scope: candidate.scope ?? "global",
             confidence: candidate.confidence,
-            inferred: candidate.evidenceLevel === "inferred",
+            inferred: candidate.evidenceLevel === "inferred" || negativeOnly,
           });
           if (created.status === "created") proposals += 1;
         } catch (error) {
