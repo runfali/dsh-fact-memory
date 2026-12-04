@@ -110,6 +110,8 @@ test("absorbing a subject reassigns its events and merges its open errands", () 
   store.insertEvent({ entity: { name: "api-old", type: "service" }, predicate: "改动内容", value: "已合并旧服务" });
   store.insertIntent({ entity: { name: "api-old", type: "service" }, predicate: "待办", value: "旧服务遗留清理" });
   store.insertIntent({ entity: { name: "api", type: "service" }, predicate: "待办", value: "新服务上线" });
+  const done = store.insertIntent({ entity: { name: "api-old", type: "service" }, predicate: "已办", value: "旧服务已下线" });
+  store.closeIntent({ id: done.fact.id, action: "done" });
   const intoId = store.entityIdOf("api");
   const fromId = store.entityIdOf("api-old");
   const merged = store.absorbEntity({ fromId, intoId });
@@ -121,6 +123,10 @@ test("absorbing a subject reassigns its events and merges its open errands", () 
   assert.equal(open.length, 1, "the two errands collapse into one open slot");
   assert.match(open[0].text, /旧服务遗留清理/);
   assert.match(open[0].text, /新服务上线/);
+  const history = store.listIntents({ entity: "api", status: "all" });
+  const closed = history.find((row) => row.status === "done");
+  assert.ok(closed, "a finished errand follows its subject instead of staying on the merged one");
+  assert.equal(store.listIntents({ entity: "api-old", status: "all" }).length, 0);
   store.close();
 });
 
@@ -174,8 +180,11 @@ test("export and import carry events and intents as their own kinds", () => {
   assert.equal(importedEvent.evidenceLevel, "explicit_user", "the event keeps its evidence level");
   const importedIntent = target.store.listIntents({ entity: "svc" })[0];
   assert.equal(importedIntent.dueAt, INTENT.dueAt, "the errand keeps its due date");
-  // Re-import is idempotent for sinks too: the id already exists.
+  // Re-import is idempotent for sinks too: the id already exists, and preview
+  // must count it as a duplicate rather than promise a write commit will skip.
   const again = previewImport(target.store, out.path);
+  assert.equal(again.counts.duplicate, 3, "fact, event and intent all already exist");
+  assert.equal(again.counts.new, 0);
   commitImport(target.store, { path: out.path, token: again.token });
   assert.equal(target.store.listEvents({ entity: "svc" }).length, 1);
   assert.equal(target.store.listIntents({ entity: "svc" }).length, 1);
@@ -204,4 +213,40 @@ test("a <=15 manifest skips sink records instead of rejecting the file", () => {
   assert.equal(target.store.listIntents({ status: "all" }).length, 0);
   source.store.close();
   target.store.close();
+});
+
+test("moving every rival out of a conflict group resolves the group", () => {
+  const { store } = fresh();
+  store.writeFact({ entity: { name: "api", type: "service" }, predicate: "改动内容", value: "已修复登录超时", cardinality: "single", evidenceLevel: "explicit_user" });
+  const rival = store.writeFact({ entity: { name: "api", type: "service" }, predicate: "改动内容", value: "已修复支付超时", cardinality: "single", evidenceLevel: "observed" });
+  assert.equal(rival.status, "conflict");
+  const groupId = store.getFact(rival.fact.id).conflictGroupId;
+  const result = runGateBackfill(store);
+  assert.equal(result.movedEvent, 2);
+  const group = store.db.prepare("SELECT status FROM conflict_groups WHERE id = ?").get(groupId);
+  assert.equal(group.status, "resolved", "no open conflict group may be left without a parked row");
+  store.close();
+});
+
+test("a sensitive fact is never moved into a sink", () => {
+  const { store } = fresh();
+  const privateFact = store.writeFact({
+    entity: { name: "github", type: "service" },
+    predicate: "提交身份",
+    value: "runfali@outlook.com",
+    cardinality: "single",
+    privacyClass: "sensitive",
+    modelUseAllowed: false,
+  });
+  const logs = [];
+  const result = runGateBackfill(store, { logger: (line) => logs.push(line) });
+  assert.equal(result.expectedEvent, 0, "the dry-run does not even plan to move it");
+  assert.equal(result.movedEvent, 0);
+  assert.equal(store.getFact(privateFact.fact.id).status, "active");
+  assert.equal(store.listEvents({ entity: "github" }).length, 0);
+  // The store-level guard holds even if a caller bypasses the backfill filter.
+  const direct = store.moveFactToSink({ factId: privateFact.fact.id, sink: "event" });
+  assert.equal(direct.status, "skipped");
+  assert.equal(direct.reason, "private");
+  store.close();
 });

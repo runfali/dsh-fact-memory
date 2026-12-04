@@ -1233,10 +1233,14 @@ function apply(ctx, config) {
     const decision = input.route && input.route !== "auto"
       ? { category: input.route, reason: "explicit" }
       : classifyFact(entityName, predicate, value);
-    // A credential never leaves `facts`: writeFact owns the secret marking that
-    // keeps it out of every model surface, and the sink tables have no such
-    // column. Same for a value that reads like a password and was marked above.
-    const sink = secretHits(value).length > 0
+    // A credential or personal value never leaves `facts`: writeFact owns the
+    // privacy_class/model_use_allowed columns, and the sink tables have none.
+    // Sending one to a sink would print it in the timeline and panel, bypassing
+    // every read-time privacy check.
+    const privateValue = secretHits(value).length > 0
+      || input.privacyClass === "sensitive"
+      || input.modelUseAllowed === false;
+    const sink = privateValue
       ? "fact"
       : decision.category === "event" ? "event" : decision.category === "intent" ? "intent" : "fact";
 
@@ -1982,7 +1986,7 @@ function apply(ctx, config) {
           entity: { type: "string", description: "Subject name to narrow the timeline to, e.g. a project, host or service." },
           predicate: { type: "string", description: "Property word to narrow to, e.g. 改动内容 or 部署." },
           query: { type: "string", description: "Keyword filter over the event value and predicate (LIKE, not full-text)." },
-          scope: { type: "string", description: "Visibility scope; defaults to global (global + this session after M-28)." },
+          scope: { type: "string", description: "Exact visibility scope to narrow to; omitted means global + this session." },
           since: { type: "string", description: "ISO date/time lower bound on when it happened (inclusive)." },
           until: { type: "string", description: "ISO date/time upper bound on when it happened (inclusive)." },
           limit: { type: "number", description: "Rows to return, 1-200 (default 20)." },
@@ -2130,9 +2134,17 @@ function apply(ctx, config) {
         if (action !== "list") {
           const id = String(args?.id ?? "").trim();
           if (id === "") return { outcome: "refused", message: `action='${action}' 需要 id（先用 action='list' 取）。` };
+          // An id alone must not open another session's to-do: close follows the
+          // same visibility rule as list.
+          const target = store.getIntent(id);
+          const allowed = target
+            && (args?.scope
+              ? target.scope === String(args.scope)
+              : target.scope === "global" || (session?.id && target.scope === `session:${session.id}`));
+          if (!allowed) return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
           const closed = store.closeIntent({ id, action });
           if (closed.status !== "ok") return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
-          const todo = store.listIntents({ status: "all", scope: args?.scope ? String(args.scope) : null, scopes, limit: 200 }).find((row) => row.id === id);
+          const todo = store.getIntent(id);
           return { outcome: "ok", message: closed.intentStatus === "done" ? "待办已完成。" : "待办已放弃。", todos: todo ? [shapeTodo(todo)] : [] };
         }
         const todos = store.listIntents({
@@ -5462,11 +5474,16 @@ export function deriveAutoScope(store, entityName, sessionId) {
 const gateBackfilled = new WeakSet();
 export function runGateBackfill(store, { logger = null } = {}) {
   if (!store || gateBackfilled.has(store)) return null;
-  gateBackfilled.add(store);
+  // A sensitive row must never enter a sink: those tables carry no privacy
+  // columns, so memory_timeline and the panel would print the value.
+  const privateRow = (row) =>
+    row.privacy_class === "sensitive"
+    || Number(row.model_use_allowed) !== 1
+    || secretHits(String(row.value_text ?? "")).length > 0;
   try {
     const rows = store.db
       .prepare(
-        `SELECT f.id, f.predicate, f.value_text, e.name AS entity_name
+        `SELECT f.id, f.predicate, f.value_text, f.privacy_class, f.model_use_allowed, e.name AS entity_name
            FROM facts f JOIN entities e ON e.id = f.entity_id
           WHERE f.status IN ('active','scheduled','conflict')`,
       )
@@ -5474,7 +5491,7 @@ export function runGateBackfill(store, { logger = null } = {}) {
     let expectedEvent = 0;
     let expectedIntent = 0;
     for (const row of rows) {
-      if (secretHits(String(row.value_text ?? "")).length > 0) continue;
+      if (privateRow(row)) continue;
       const decision = classifyFact(row.entity_name, row.predicate, row.value_text);
       if (decision.category === "event") expectedEvent += 1;
       else if (decision.category === "intent") expectedIntent += 1;
@@ -5485,7 +5502,7 @@ export function runGateBackfill(store, { logger = null } = {}) {
     let skipped = 0;
     for (const row of rows) {
       try {
-        if (secretHits(String(row.value_text ?? "")).length > 0) continue;
+        if (privateRow(row)) continue;
         const decision = classifyFact(row.entity_name, row.predicate, row.value_text);
         const sink = decision.category === "event" ? "event" : decision.category === "intent" ? "intent" : null;
         if (!sink) continue;
@@ -5500,6 +5517,10 @@ export function runGateBackfill(store, { logger = null } = {}) {
     if (movedEvent + movedIntent + skipped > 0) {
       logger?.(`dsh-fact-memory: gate backfill moved event ${movedEvent} / intent ${movedIntent} (skipped ${skipped})`);
     }
+    // Mark only after a whole pass succeeded: a failed first SELECT used to
+    // disable retries for this process forever.
+    if (movedEvent + movedIntent > 0) store.bumpGeneration();
+    gateBackfilled.add(store);
     return { expectedEvent, expectedIntent, movedEvent, movedIntent, skipped };
   } catch (error) {
     logger?.(`dsh-fact-memory: gate backfill failed: ${oneLine(error)}`);

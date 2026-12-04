@@ -991,19 +991,21 @@ export class MemoryStore {
       // and the partial unique index means an open to-do can be merged into the
       // survivor's row instead of forced across.
       const fragmentIntents = this.db
-        .prepare("SELECT id, predicate, text FROM fact_intents WHERE entity_id = ? AND status = 'open'")
+        .prepare("SELECT id, predicate, text, status FROM fact_intents WHERE entity_id = ?")
         .all(String(fromId));
       for (const intent of fragmentIntents) {
-        const twin = this.db
-          .prepare("SELECT id, text FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
-          .get(String(intoId), intent.predicate);
+        const twin = intent.status === "open"
+          ? this.db
+            .prepare("SELECT id, text FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
+            .get(String(intoId), intent.predicate)
+          : null;
         if (twin) {
           this.db
             .prepare("UPDATE fact_intents SET text = ?, updated_at = ? WHERE id = ?")
             .run(`${twin.text}\n${intent.text}`.slice(0, 4000), at, twin.id);
           this.db
-            .prepare("UPDATE fact_intents SET status = 'dropped', closed_at = ?, updated_at = ? WHERE id = ?")
-            .run(at, at, intent.id);
+            .prepare("UPDATE fact_intents SET entity_id = ?, status = 'dropped', closed_at = ?, updated_at = ? WHERE id = ?")
+            .run(String(intoId), at, at, intent.id);
         } else {
           this.db.prepare("UPDATE fact_intents SET entity_id = ?, updated_at = ? WHERE id = ?").run(String(intoId), at, intent.id);
         }
@@ -1174,6 +1176,20 @@ export class MemoryStore {
       }));
   }
 
+  /** One to-do by id, including its scope; the tool uses it to authorize a close. */
+  getIntent(id) {
+    const row = this.db
+      .prepare("SELECT t.*, e.name AS entity_name FROM fact_intents t JOIN entities e ON e.id = t.entity_id WHERE t.id = ?")
+      .get(String(id));
+    if (!row) return null;
+    return {
+      id: row.id, entity: row.entity_name, predicate: row.predicate, text: row.text,
+      status: row.status, scope: row.scope, dueAt: row.due_at,
+      source: safeJson(row.source || "null", null), createdAt: row.created_at,
+      updatedAt: row.updated_at, closedAt: row.closed_at,
+    };
+  }
+
   /** Close one to-do: done or dropped; anything else is refused. */
   closeIntent({ id, action = "done", at = nowIso() }) {
     const status = action === "drop" || action === "dropped" ? "dropped" : action === "done" ? "done" : null;
@@ -1194,6 +1210,9 @@ export class MemoryStore {
       const row = this.db.prepare(`${FACT_SELECT} WHERE f.id = ?`).get(String(factId));
       if (!row) return { status: "missing" };
       if (!["active", "scheduled", "conflict"].includes(String(row.status))) return { status: "skipped" };
+      if (row.privacy_class === "sensitive" || Number(row.model_use_allowed) !== 1 || this.isSecretFact(row.id)) {
+        return { status: "skipped", reason: "private" };
+      }
       const entity = { name: row.entity_name, type: row.entity_type ?? "project" };
       const source = { kind: "backfill", factId: row.id, gate: "m21c" };
       if (sink === "event") {
@@ -1203,6 +1222,18 @@ export class MemoryStore {
       }
       this.db.prepare("UPDATE facts SET status = 'expired', updated_at = ?, record_revision = record_revision + 1 WHERE id = ?").run(nowIso(), row.id);
       this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(row.id);
+      // Moving the last rival out of a conflict group must not leave it open for
+      // adjudication: the panel would show a queue with nothing left to decide.
+      if (row.status === "conflict" && row.conflict_group_id) {
+        const left = this.db
+          .prepare("SELECT COUNT(*) AS n FROM facts WHERE conflict_group_id = ? AND status = 'conflict'")
+          .get(row.conflict_group_id).n;
+        if (Number(left) === 0) {
+          this.db
+            .prepare("UPDATE conflict_groups SET status = 'resolved', resolved_at = ?, updated_at = ? WHERE id = ? AND status = 'open'")
+            .run(nowIso(), nowIso(), row.conflict_group_id);
+        }
+      }
       return { status: "moved", sink, id: row.id };
     });
   }

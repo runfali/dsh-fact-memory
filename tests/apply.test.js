@@ -455,6 +455,39 @@ test("an explicit memory_write stays a fact even when the value reads like a rep
   ctx.__dispose();
 });
 
+test("a to-do id from another session cannot be closed", async () => {
+  const { ctx, dataDir } = boot();
+  const write = ctx.__tools.get("memory_write");
+  const session = { id: "s1", seq: 1 };
+  await write.execute({ entity: "api", predicate: "待办", value: "别的会话的事", scope: "session:other" }, { agent: { session } });
+  const extra = MemoryStore.open({ dataDir });
+  const row = extra.db.prepare("SELECT id FROM fact_intents").get();
+  const todos = ctx.__tools.get("memory_todos");
+  assert.equal((await todos.execute({ action: "list" }, { agent: { session } })).outcome, "not_found");
+  const closed = await todos.execute({ action: "done", id: row.id }, { agent: { session } });
+  assert.equal(closed.outcome, "not_found");
+  assert.equal(extra.getIntent(row.id).status, "open", "the other session's to-do is untouched");
+  extra.close();
+  ctx.__dispose();
+});
+
+test("a sensitive memory_write never enters a sink even when it reads like a report", async () => {
+  const { ctx, dataDir } = boot();
+  const write = ctx.__tools.get("memory_write");
+  const saved = await write.execute({ entity: "github", predicate: "提交身份", value: "runfali@outlook.com" });
+  assert.equal(saved.outcome, "saved");
+  // The sink tables have no privacy columns: routing this to the timeline would
+  // print the address and bypass every read-time check.
+  const timeline = await ctx.__tools.get("memory_timeline").execute({ entity: "github" });
+  assert.equal(timeline.outcome, "not_found");
+  const extra = MemoryStore.open({ dataDir });
+  const row = extra.db.prepare("SELECT status, privacy_class FROM facts WHERE predicate = '提交身份'").get();
+  extra.close();
+  assert.equal(row.status, "active");
+  assert.equal(row.privacy_class, "sensitive");
+  ctx.__dispose();
+});
+
 test("a tool write is graded against the current turn, not assumed to be the user's words", async () => {
   const { ctx } = boot();
   const write = ctx.__tools.get("memory_write");

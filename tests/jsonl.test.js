@@ -275,3 +275,46 @@ test("an imported record cannot grant model visibility to a personal value", asy
   assert.equal(row.privacy, "sensitive");
   assert.equal(row.visible, 0, "an import must not make a personal value model-visible");
 });
+
+test("importing a finished errand keeps its id, status and timestamps", () => {
+  const source = store();
+  const opened = source.store.insertIntent({ entity: { name: "svc", type: "service" }, predicate: "待办", value: "迁移数据库" });
+  source.store.closeIntent({ id: opened.fact.id, action: "done" });
+  const before = source.store.db.prepare("SELECT id, status, created_at, updated_at, closed_at FROM fact_intents WHERE id = ?").get(opened.fact.id);
+  const out = exportFile(source.store, {});
+  source.store.close();
+
+  const target = store();
+  const preview = previewImport(target.store, out.path);
+  assert.equal(preview.counts.new, 1);
+  const committed = commitImport(target.store, { path: out.path, token: preview.token });
+  assert.equal(committed.applied, 1);
+  const after = target.store.db.prepare("SELECT id, status, created_at, updated_at, closed_at FROM fact_intents").get();
+  assert.equal(after.id, before.id, "the file's id survives the import");
+  assert.equal(after.status, "done");
+  assert.equal(after.created_at, before.created_at);
+  assert.equal(after.updated_at, before.updated_at);
+  assert.equal(after.closed_at, before.closed_at);
+  target.store.close();
+});
+
+test("a restored open errand never overwrites the newer local one", () => {
+  const source = store();
+  source.store.insertIntent({ entity: { name: "svc", type: "service" }, predicate: "待办", value: "文件里的旧待办" });
+  const out = exportFile(source.store, {});
+  source.store.close();
+
+  const target = store();
+  const local = target.store.insertIntent({ entity: { name: "svc", type: "service" }, predicate: "待办", value: "本地较新的待办" });
+  const preview = previewImport(target.store, out.path);
+  assert.equal(preview.counts.skipped, 1, "the busy open slot is skipped, not promised as new");
+  assert.equal(preview.counts.new, 0);
+  const committed = commitImport(target.store, { path: out.path, token: preview.token });
+  assert.equal(committed.applied, 0);
+  const rows = target.store.listIntents({ entity: "svc", status: "all" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, local.fact.id);
+  assert.equal(rows[0].text, "本地较新的待办");
+  assert.equal(rows[0].status, "open");
+  target.store.close();
+});

@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { join } from "node:path";
 import { classifyFact } from "./gate.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
-import { PARSER_VERSION, SCHEMA_VERSION, json, nowIso, privacyHits, secretHits, sha256 } from "./util.js";
+import { PARSER_VERSION, SCHEMA_VERSION, json, nowIso, privacyHits, secretHits, sha256, uuid } from "./util.js";
 
 export const FORMAT_VERSION = 1;
 export const EXPORT_MODE = "complete";
@@ -271,8 +271,24 @@ export function previewImport(store, path, { buffer = null } = {}) {
       return;
     }
     // Sinks are append-only with a primary key: the only duplicate question is
-    // whether this exact record is already stored, which commit answers by id.
+    // whether this exact record is already stored, which preview must answer by
+    // id too or a re-import reports rows it will silently skip.
     if (valid.kind !== "fact") {
+      const table = valid.kind === "event" ? "fact_events" : "fact_intents";
+      if (record.id && store.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(String(record.id))) {
+        counts.duplicate += 1;
+        return;
+      }
+      // An imported open to-do shares the one-open-row slot with a local one.
+      // The local row wins; counting it as new would promise a write that commit
+      // deliberately skips.
+      if (valid.kind === "intent" && (record.data.status ?? "open") === "open") {
+        const entityId = store.entityIdOf(record.data.entity);
+        const busy = entityId
+          ? store.db.prepare("SELECT 1 FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'").get(entityId, String(record.data.predicate ?? "待办"))
+          : null;
+        if (busy) { counts.skipped += 1; return; }
+      }
       counts.new += 1;
       accepted.push(record);
       return;
@@ -339,23 +355,46 @@ export function commitImport(store, { path, token, applyConflicts = true }) {
         continue;
       }
       if (recordKind === "intent") {
-        if (store.db.prepare("SELECT 1 FROM fact_intents WHERE id = ?").get(record.id)) continue;
-        const moved = store.insertIntent({
-          id: record.id,
-          entity: { name: record.data.entity, type: record.data.entity_type ?? "project" },
-          predicate: record.data.predicate ?? "待办",
-          value: record.data.text,
-          dueAt: record.data.due_at ?? null,
-          scope: record.data.scope ?? "global",
-          source: { sourceType: "import", namespace: "import", factId: record.id },
-        });
+        const id = record.id ? String(record.id) : uuid();
+        if (store.db.prepare("SELECT 1 FROM fact_intents WHERE id = ?").get(id)) continue;
         const wantedStatus = ["open", "done", "dropped"].includes(record.data.status) ? record.data.status : "open";
-        if (wantedStatus !== "open" && moved.fact.id) {
-          store.db
-            .prepare("UPDATE fact_intents SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?")
-            .run(wantedStatus, record.data.closed_at ?? record.data.updated_at ?? nowIso(), nowIso(), moved.fact.id);
+        const entityId = store.ensureEntity({ name: record.data.entity, type: record.data.entity_type ?? "project" }).id;
+        // A restored open to-do must not overwrite a newer local one in the same
+        // slot. insertIntent would ON CONFLICT-update it, so bypass it and skip.
+        if (wantedStatus === "open") {
+          const busy = store.db
+            .prepare("SELECT 1 FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
+            .get(entityId, String(record.data.predicate ?? "待办"));
+          if (busy) continue;
         }
-        applied.push(moved.fact.id);
+        // Insert directly: insertIntent is a live writer that always starts open
+        // and overwrites the local slot; an import must keep the file's id,
+        // status and timestamps instead.
+        const createdAt = record.data.created_at ?? record.data.observed_at ?? nowIso();
+        const updatedAt = record.data.updated_at ?? createdAt;
+        const closedAt = wantedStatus === "open" ? null : (record.data.closed_at ?? updatedAt);
+        const inserted = store.db
+          .prepare(
+            `INSERT INTO fact_intents
+               (id, entity_id, text, predicate, status, scope, due_at, source, created_at, updated_at, closed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT DO NOTHING`,
+          )
+          .run(
+            id,
+            entityId,
+            String(record.data.text),
+            String(record.data.predicate ?? "待办"),
+            wantedStatus,
+            record.data.scope ?? "global",
+            record.data.due_at ?? null,
+            json({ sourceType: "import", namespace: "import", factId: id }),
+            createdAt,
+            updatedAt,
+            closedAt,
+          );
+        if (Number(inserted.changes) === 0) continue;
+        applied.push(id);
         continue;
       }
       const kind = classify(store, record.data).kind;
