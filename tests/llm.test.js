@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { callCustomText } from "../src/llm.js";
+import { callCustomText, modelRefOf, streamHostText } from "../src/llm.js";
 
 /**
  * Serve one reply per request (a function receives the request index) and keep
@@ -135,10 +135,12 @@ test("thinking is switched off with every known spelling and the accepted one is
     assert.equal(await ask(server.url), '{"facts":[]}');
     const first = server.bodies[0];
     // The model behind "custom model returned no text" ignores reasoning_effort
-    // and only obeys chat_template_kwargs; all three spellings go out together.
+    // and only obeys chat_template_kwargs; every spelling goes out together,
+    // including DeepSeek's own `thinking` switch.
     assert.deepEqual(first.chat_template_kwargs, { enable_thinking: false });
     assert.equal(first.enable_thinking, false);
     assert.equal(first.reasoning_effort, "none");
+    assert.deepEqual(first.thinking, { type: "disabled" });
     // The widest shape was accepted, so the next call starts there instead of
     // probing the endpoint again.
     assert.equal(await ask(server.url), '{"facts":[]}');
@@ -149,21 +151,40 @@ test("thinking is switched off with every known spelling and the accepted one is
   }
 });
 
-test("a gateway that refuses the thinking-off fields narrows the spelling instead of failing", async () => {
+test("a gateway that refuses the OpenAI spellings settles on thinking:disabled", async () => {
   const server = await serve((index, sent) =>
-    sent.chat_template_kwargs !== undefined || sent.enable_thinking !== undefined
+    sent.chat_template_kwargs !== undefined || sent.enable_thinking !== undefined || sent.reasoning_effort !== undefined
       ? { status: 400, text: body({ error: { message: "Unrecognized request argument supplied" } }) }
       : body({ choices: [{ message: { content: '{"facts":[]}' } }] }),
   );
   try {
     assert.equal(await ask(server.url), '{"facts":[]}');
-    // full → legacy → none: each refusal drops the fields the endpoint choked on.
+    // full → legacy → thinking: a DeepSeek-style endpoint only hears its own
+    // field, so that one must survive to the last rung.
     assert.equal(server.bodies.length, 3);
     assert.deepEqual(server.bodies[0].chat_template_kwargs, { enable_thinking: false });
     assert.equal(server.bodies[1].chat_template_kwargs, undefined);
     assert.equal(server.bodies[1].enable_thinking, false);
+    assert.deepEqual(server.bodies[2].thinking, { type: "disabled" });
     assert.equal(server.bodies[2].enable_thinking, undefined);
     assert.equal(server.bodies[2].reasoning_effort, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test("an endpoint that refuses every thinking-off spelling still gets a plain request", async () => {
+  const server = await serve((index, sent) =>
+    sent.thinking !== undefined || sent.chat_template_kwargs !== undefined || sent.enable_thinking !== undefined || sent.reasoning_effort !== undefined
+      ? { status: 400, text: body({ error: { message: "Unrecognized request argument supplied" } }) }
+      : body({ choices: [{ message: { content: '{"facts":[]}' } }] }),
+  );
+  try {
+    assert.equal(await ask(server.url), '{"facts":[]}');
+    assert.equal(server.bodies.length, 4);
+    assert.equal(server.bodies[3].thinking, undefined);
+    assert.equal(server.bodies[3].enable_thinking, undefined);
+    assert.equal(server.bodies[3].reasoning_effort, undefined);
   } finally {
     await server.close();
   }
@@ -195,4 +216,130 @@ test("a model that spends the whole budget thinking is reported, never retried",
   } finally {
     await server.close();
   }
+});
+
+test("a host that refuses the effort by failing the stream is retried, not surfaced", async () => {
+  // The host validates the id against the model's capability list and answers
+  // with a finish reason, not a throw: provider "opencode-go" model
+  // "deepseek-v4.1-flash" does not support reasoning effort "none". That used to
+  // escape as "model stopped early" instead of trying the next candidate.
+  const efforts = [];
+  const llm = {
+    stream(options) {
+      efforts.push(options.reasoningEffort);
+      return (async function* streamed() {
+        if (options.reasoningEffort !== undefined) {
+          yield {
+            type: "finish",
+            reason: {
+              kind: "error",
+              failure: { message: `provider "opencode-go" model "deepseek-v4.1-flash" does not support reasoning effort "${options.reasoningEffort}"` },
+            },
+          };
+          return;
+        }
+        yield { type: "text-delta", text: '{"facts":[]}' };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    },
+  };
+  const text = await streamHostText(llm, {
+    provider: "opencode-go",
+    model: "deepseek-v4.1-flash",
+    thinking: false,
+    system: "s",
+    prompt: "p",
+    timeoutMs: 5000,
+  });
+  assert.equal(text, '{"facts":[]}');
+  assert.deepEqual(efforts, ["none", "off", "minimal", undefined]);
+});
+
+test("a stream that failed for another reason is not retried over efforts", async () => {
+  const efforts = [];
+  const llm = {
+    stream(options) {
+      efforts.push(options.reasoningEffort);
+      return (async function* streamed() {
+        yield { type: "finish", reason: { kind: "error", failure: { message: "rate limited" } } };
+      })();
+    },
+  };
+  await assert.rejects(
+    () => streamHostText(llm, { provider: "host-x", model: "m-rate", thinking: false, system: "s", prompt: "p", timeoutMs: 5000 }),
+    /model stopped early: rate limited/,
+  );
+  assert.equal(efforts.length, 1);
+});
+
+test("a model ref splits on the first slash and refuses anything ambiguous", () => {
+  assert.deepEqual(modelRefOf("opencode-go/deepseek-v4.1-flash"), { provider: "opencode-go", model: "deepseek-v4.1-flash" });
+  // A model id may itself contain slashes (an aggregator prefix); the provider
+  // id never does, so only the first separator counts.
+  assert.deepEqual(modelRefOf(" openrouter/anthropic/claude-3.5 "), { provider: "openrouter", model: "anthropic/claude-3.5" });
+  // Stray spaces around the separator are trimmed, not baked into the ids.
+  assert.deepEqual(modelRefOf(" a / b "), { provider: "a", model: "b" });
+  assert.equal(modelRefOf(""), null);
+  assert.equal(modelRefOf("no-slash"), null);
+  assert.equal(modelRefOf("/leading"), null);
+  assert.equal(modelRefOf("trailing/"), null);
+});
+
+test("a picked effort is sent as-is and degrades to not thinking when refused", async () => {
+  const efforts = [];
+  const llm = {
+    stream(options) {
+      efforts.push(options.reasoningEffort);
+      return (async function* streamed() {
+        if (options.reasoningEffort === "high") {
+          yield {
+            type: "finish",
+            reason: { kind: "error", failure: { message: 'provider "p" model "m" does not support reasoning effort "high"' } },
+          };
+          return;
+        }
+        yield { type: "text-delta", text: "ok" };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    },
+  };
+  const text = await streamHostText(llm, {
+    provider: "p",
+    model: "m-picked",
+    thinking: false,
+    reasoningEffort: "high",
+    system: "s",
+    prompt: "p",
+    timeoutMs: 5000,
+  });
+  assert.equal(text, "ok");
+  // The pick goes first; the off-ladder follows so a stale choice cannot fail
+  // every extraction pass.
+  assert.deepEqual(efforts, ["high", "none"]);
+});
+
+test("a picked off-effort leads the ladder instead of the default order", async () => {
+  const efforts = [];
+  const llm = {
+    stream(options) {
+      efforts.push(options.reasoningEffort);
+      return (async function* streamed() {
+        yield { type: "text-delta", text: "ok" };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    },
+  };
+  const text = await streamHostText(llm, {
+    provider: "p",
+    model: "m-off",
+    thinking: false,
+    reasoningEffort: "minimal",
+    system: "s",
+    prompt: "p",
+    timeoutMs: 5000,
+  });
+  assert.equal(text, "ok");
+  // "minimal" is one of the off ids, so a stale default order would send
+  // "none" first; the pick must still go first.
+  assert.deepEqual(efforts, ["minimal"]);
 });

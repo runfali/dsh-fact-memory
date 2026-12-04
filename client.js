@@ -148,12 +148,16 @@ window.__ModuleLoader__.load({
       "field.autoExtract": "每轮结束后自动抽取",
       "hint.autoExtract": "打开后，每轮对话结束会把这一轮的用户原话交给模型抽一次事实：只发文本，不给工具、不给写库权限；低置信的进提案，等你确认。默认关闭——每次抽取会用一次模型调用。",
       "field.llmSource": "抽取用哪个模型",
-      "hint.llmSource": "host = 复用当前会话正在用的模型（不新增凭据、不新增出网目标）；custom = 单独的 OpenAI 兼容端点，意味着这一轮对话文本会发到那个地址。",
-      "field.llmBaseUrl": "custom 基址",
-      "hint.llmBaseUrl": "仅 llmSource=custom 时生效，例如 https://api.example.com/v1；插件向 <基址>/chat/completions 发请求。",
-      "field.llmModel": "custom 模型",
-      "hint.llmModel": "仅 llmSource=custom 时生效。",
-      "field.llmApiKeyEnv": "custom 密钥环境变量",
+      "hint.llmSource": "host = 用宿主已配置的模型（默认跟随当前会话，可在下面另选；不新增凭据、不新增出网目标）；自定义端点 = 单独的 OpenAI 兼容端点，意味着这一轮对话文本会发到那个地址。",
+      "field.extractModelRef": "宿主抽取模型",
+      "hint.extractModelRef": "留空 = 跟随当前会话的模型。也可以挑任意已配置的宿主模型，抽取就用它，不需要额外凭据。",
+      "field.extractReasoningEffort": "宿主思考档位",
+      "hint.extractReasoningEffort": "仅宿主模式生效：自动 = 让抽取尽量不思考（依次尝试模型支持的关闭档）。选了档位就按它发；模型不支持时会退回不思考，不会让抽取整轮失败。自定义端点下由下面的「让模型先思考」决定。",
+      "field.llmBaseUrl": "llm 基址",
+      "hint.llmBaseUrl": "仅使用自定义端点时生效，例如 https://api.example.com/v1；插件向 <基址>/chat/completions 发请求。",
+      "field.llmModel": "llm 模型",
+      "hint.llmModel": "仅使用自定义端点时生效。",
+      "field.llmApiKeyEnv": "llm 密钥环境变量",
       "hint.llmApiKeyEnv": "只存变量名，不存密钥本身。",
       "field.extractFallbackTurns": "信号词兜底轮数",
       "hint.extractFallbackTurns": "没命中信号词时，连续这么多轮后仍让模型看一次；0 表示只靠信号词。",
@@ -217,7 +221,7 @@ window.__ModuleLoader__.load({
       "field.extractMaxChars": "单次抽取字符上限",
       "hint.extractMaxChars": "超过就切段，每次处理若干段，剩下的下一轮继续；未处理的范围不会被标记为已消费。",
       "field.extractThinking": "让模型先思考",
-      "hint.extractThinking": "抽取是机械活，思考会吃掉输出预算。默认关掉；只有模型非思考不可时才打开。",
+      "hint.extractThinking": "自定义端点专用：开 = 让模型思考。宿主模式下由上面的档位决定，这一项不生效。",
       "field.extractMerge": "跨段糅合",
       "hint.extractMerge": "多段之间出现重复或同一属性两个值时，额外调一次模型归并；模型只能重排给定候选，越界即作废。",
       "field.extractChunksPerPass": "每次处理段数",
@@ -228,6 +232,8 @@ window.__ModuleLoader__.load({
       "status.extractionOff": "自动抽取未开启",
       "option.llmSource.host": "当前会话模型",
       "option.llmSource.custom": "自定义端点",
+      "option.extractModelRef.session": "跟随会话模型",
+      "option.extractReasoningEffort.auto": "自动",
       "status.semantic": "向量 {vectors} 条 · 重排：{rerank}",
       "status.semanticOff": "语义通道未启用",
       "status.on": "已启用",
@@ -428,12 +434,16 @@ window.__ModuleLoader__.load({
       "field.autoExtract": "Extract after every turn",
       "hint.autoExtract": "When on, the user text of each finished turn is sent to a model once: text only, no tools, no write access. Low-confidence candidates become proposals. Off by default — every extraction costs one model call.",
       "field.llmSource": "Which model extracts",
-      "hint.llmSource": "host reuses the model this session already runs (no new credential, no new outbound destination); custom is a separate OpenAI-compatible endpoint, which means the turn's text leaves the machine for that address.",
-      "field.llmBaseUrl": "Custom base URL",
-      "hint.llmBaseUrl": "Only with llmSource=custom, e.g. https://api.example.com/v1; requests go to <base>/chat/completions.",
-      "field.llmModel": "Custom model",
-      "hint.llmModel": "Only with llmSource=custom.",
-      "field.llmApiKeyEnv": "Custom key env var",
+      "hint.llmSource": "host uses a model the host already has configured (the session's own by default, or one picked below; no new credential, no new outbound destination); the custom endpoint is a separate OpenAI-compatible address, which means the turn's text leaves the machine for it.",
+      "field.extractModelRef": "Host extraction model",
+      "hint.extractModelRef": "Empty follows the session's own model. Any configured host model can be picked instead; extraction uses it without a second credential.",
+      "field.extractReasoningEffort": "Host reasoning effort",
+      "hint.extractReasoningEffort": "Host mode only: Auto asks the model not to think, trying the supported off-effort ids in order. A picked effort is sent as-is and falls back to not thinking when the model cannot advertise it. The custom endpoint uses the thinking switch below instead.",
+      "field.llmBaseUrl": "LLM base URL",
+      "hint.llmBaseUrl": "Only with the custom endpoint, e.g. https://api.example.com/v1; requests go to <base>/chat/completions.",
+      "field.llmModel": "LLM model",
+      "hint.llmModel": "Only with the custom endpoint.",
+      "field.llmApiKeyEnv": "LLM key env var",
       "hint.llmApiKeyEnv": "Only the variable name is stored, never the key.",
       "field.extractFallbackTurns": "Signal-free fallback turns",
       "hint.extractFallbackTurns": "Keep asking turns without a signal word this long, then let the model read them anyway; 0 = prefilter only.",
@@ -497,7 +507,7 @@ window.__ModuleLoader__.load({
       "field.extractMaxChars": "Chars per extraction",
       "hint.extractMaxChars": "Longer text is split into segments, a few per pass; unconsumed text is never marked consumed.",
       "field.extractThinking": "Let the model think first",
-      "hint.extractThinking": "Extraction is mechanical and thinking eats the answer budget. Off by default; turn it on only if the model cannot work otherwise.",
+      "hint.extractThinking": "Custom endpoint only: on lets the model think. In host mode the effort above decides and this switch is ignored.",
       "field.extractMerge": "Merge across segments",
       "hint.extractMerge": "When segments repeat or disagree on one attribute, one extra model call consolidates them; it may only recombine the given candidates.",
       "field.extractChunksPerPass": "Segments per pass",
@@ -508,6 +518,8 @@ window.__ModuleLoader__.load({
       "status.extractionOff": "Automatic extraction off",
       "option.llmSource.host": "Session model",
       "option.llmSource.custom": "Custom endpoint",
+      "option.extractModelRef.session": "Follow the session model",
+      "option.extractReasoningEffort.auto": "Auto",
       "status.semantic": "{vectors} vectors · rerank: {rerank}",
       "status.semanticOff": "Semantic channels off",
       "status.on": "on",
@@ -620,6 +632,10 @@ window.__ModuleLoader__.load({
       { key: "rerankScoreMode", type: "enum", options: ["unit_interval", "logit", "native"], group: "semantic" },
       { key: "autoExtract", type: "bool", group: "extraction" },
       { key: "llmSource", type: "enum", options: ["host", "custom"], group: "extraction" },
+      // Host mode: which model, and how hard it thinks. Both are selects filled
+      // from the host catalog; the custom rows below stay raw text.
+      { key: "extractModelRef", type: "select", group: "extraction" },
+      { key: "extractReasoningEffort", type: "select", group: "extraction" },
       { key: "llmBaseUrl", type: "text", group: "extraction" },
       { key: "llmModel", type: "text", group: "extraction" },
       { key: "llmApiKeyEnv", type: "text", group: "extraction" },
@@ -693,6 +709,8 @@ window.__ModuleLoader__.load({
       rerankScoreMode: "unit_interval",
       autoExtract: false,
       llmSource: "host",
+      extractModelRef: "",
+      extractReasoningEffort: "",
       llmBaseUrl: "",
       llmModel: "",
       llmApiKeyEnv: "FACT_MEMORY_LLM_KEY",
@@ -784,6 +802,61 @@ window.__ModuleLoader__.load({
       if (field.type === "number") return Number(left) === Number(right);
       if (field.type === "bool") return (left === true) === (right === true);
       return String(left === undefined || left === null ? "" : left) === String(right === undefined || right === null ? "" : right);
+    }
+
+    // The extraction section's model picker. The catalog comes from the plugin's
+    // own route, so the panel never talks to a provider itself and the host
+    // decides which providers are configured at all.
+    // Only the in-flight request is shared: a catalog kept for the life of the
+    // page never shows a model added in the host settings afterwards, and the
+    // panel cannot tell the user to reload for its own convenience.
+    const modelCatalog = { promise: null };
+    const modelEfforts = new Map(); // "provider/model" -> efforts | null
+
+    // The request helper lives further down the file (it adds a timeout), so
+    // nothing is redeclared here: a second `postJson` in this scope would win
+    // silently and leave this one as dead code.
+    function loadModelCatalog() {
+      if (!modelCatalog.promise) {
+        modelCatalog.promise = postJson("models", {}).then((payload) => {
+          modelCatalog.promise = null;
+          return payload && payload.ok === true ? payload : null;
+        });
+      }
+      return modelCatalog.promise;
+    }
+
+    function loadModelEfforts(ref) {
+      const slash = ref.indexOf("/");
+      if (slash <= 0) return Promise.resolve(null);
+      return postJson("models", { provider: ref.slice(0, slash), model: ref.slice(slash + 1) }).then((payload) =>
+        payload && payload.ok === true ? payload.efforts || [] : null,
+      );
+    }
+
+    function modelChoices(catalog, t, current) {
+      const choices = [{ value: "", label: t("option.extractModelRef.session") }];
+      for (const provider of (catalog && catalog.providers) || []) {
+        for (const model of provider.models || []) {
+          choices.push({ value: `${provider.id}/${model.id}`, label: `${provider.name} · ${model.name}` });
+        }
+      }
+      // A saved pick the host no longer lists stays selectable, so the control
+      // never shows a different value than the config holds.
+      if (current !== "" && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: current });
+      return choices;
+    }
+
+    function effortChoices(modelRef, efforts, catalog, t, current) {
+      const list = modelRef !== "" ? efforts || [] : (catalog && catalog.session && catalog.session.efforts) || [];
+      const choices = [{ value: "", label: t("option.extractReasoningEffort.auto") }];
+      for (const effort of list) {
+        const id = String(effort && effort.id !== undefined ? effort.id : effort);
+        if (id === "") continue;
+        choices.push({ value: id, label: String((effort && effort.name) || id) });
+      }
+      if (current !== "" && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: current });
+      return choices;
     }
 
     function projectionOf(scope, staged, saving, failed, failureReason, status, op, conflicts, graph) {
@@ -1301,6 +1374,8 @@ window.__ModuleLoader__.load({
     // only ever learns whether it is configured, never the value itself.
     function KeyRow(props) {
       const { slot, refName, info, t, writable } = props;
+      // Locked = the owning source mode is not the selected one.
+      const locked = props.locked === true;
       const [draft, setDraft] = react.useState("");
       const [busy, setBusy] = react.useState(false);
       const [note, setNote] = react.useState("");
@@ -1350,15 +1425,15 @@ window.__ModuleLoader__.load({
                 autoComplete: "off",
                 placeholder: configured ? t("key.replaceHint") : t("key.placeholder"),
                 value: draft,
-                disabled: busy || writable === false,
+                disabled: busy || writable === false || locked,
                 onChange: (event) => setDraft(event.target.value),
                 onKeyDown: (event) => {
                   if (event.key === "Enter") save();
                 },
               }),
-              jsx("button", { className: "FM_secondary", type: "button", disabled: busy || writable === false || draft.trim() === "", onClick: save, children: t("key.save") }),
+              jsx("button", { className: "FM_secondary", type: "button", disabled: busy || writable === false || locked || draft.trim() === "", onClick: save, children: t("key.save") }),
               configured
-                ? jsx("button", { className: "FM_secondary", type: "button", disabled: busy || writable === false, onClick: clear, children: t("key.clear") })
+                ? jsx("button", { className: "FM_secondary", type: "button", disabled: busy || writable === false || locked, onClick: clear, children: t("key.clear") })
                 : null,
             ],
           }),
@@ -1372,6 +1447,8 @@ window.__ModuleLoader__.load({
       const state = props.value;
       const t = props.t;
       const disabled = !props.writable;
+      // Locked = rendered but inert: the switch belongs to the other source mode.
+      const locked = props.locked === true;
       // Text and number inputs keep what the user typed. Bound straight to the
       // store, a controlled input snaps back on every partial value ("8" while
       // typing 800 is below the minimum), which reads as "the keyboard is dead".
@@ -1392,7 +1469,7 @@ window.__ModuleLoader__.load({
           type: "checkbox",
           className: "FM_check",
           checked: state.value === true,
-          disabled,
+          disabled: disabled || locked,
           onChange: (event) => props.edit(field.key, event.target.checked),
         });
       } else if (field.type === "enum") {
@@ -1409,12 +1486,26 @@ window.__ModuleLoader__.load({
                 type: "button",
                 className: state.value === option ? "FM_segBtn FM_segOn" : "FM_segBtn",
                 "aria-pressed": state.value === option,
-                disabled,
+                disabled: disabled || locked,
                 onClick: () => props.edit(field.key, option),
                 children: t(`option.${field.key}.${option}`),
               },
               option,
             ),
+          ),
+        });
+      } else if (field.type === "select") {
+        // A native select: the options are supplied by the caller, so the same
+        // row type serves the model list and the effort list.
+        const options = Array.isArray(props.options) ? props.options : [];
+        control = jsx("select", {
+          id: `fm-${field.key}`,
+          className: "FM_input",
+          value: shown,
+          disabled: disabled || locked,
+          onChange: (event) => props.edit(field.key, event.target.value),
+          children: options.map((option) =>
+            jsx("option", { value: option.value, children: option.label }, option.value),
           ),
         });
       } else {
@@ -1433,7 +1524,7 @@ window.__ModuleLoader__.load({
               : field.key === "storeTimezone"
                 ? "Asia/Shanghai"
                 : "",
-          disabled,
+          disabled: disabled || locked,
           onFocus: (event) => event.target.select(),
           onChange: (event) => {
             setDraft(event.target.value);
@@ -1607,9 +1698,51 @@ window.__ModuleLoader__.load({
       });
     }
 
+    // Rows that only work in one source mode. The other mode keeps them visible
+    // but inert, so the card always shows one workable half instead of settings
+    // that are silently ignored.
+    const lockedBySource = (key, hostSource) =>
+      key === "extractThinking" || key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv"
+        ? hostSource
+        : key === "extractModelRef" || key === "extractReasoningEffort"
+          ? !hostSource
+          : false;
+
     function FactMemoryCard(props) {
       const t = props.t;
       const state = props.useFactMemory((snapshot) => snapshot);
+      // The extraction selects need the host catalog. It is fetched once per tab
+      // (module-level cache) and efforts only for the model actually selected —
+      // or for the session's model while "follow the session" is on.
+      const [catalog, setCatalog] = react.useState(null);
+      react.useEffect(() => {
+        let alive = true;
+        if (!catalog) {
+          loadModelCatalog().then((payload) => {
+            if (alive && payload) setCatalog(payload);
+          });
+        }
+        return () => {
+          alive = false;
+        };
+      }, [catalog]);
+      const modelRef = String((state.fields.extractModelRef && state.fields.extractModelRef.value) || "");
+      const [efforts, setEfforts] = react.useState(modelEfforts.get(modelRef) || null);
+      react.useEffect(() => {
+        let alive = true;
+        const cached = modelEfforts.get(modelRef);
+        setEfforts(cached || null);
+        if (!cached && modelRef !== "") {
+          loadModelEfforts(modelRef).then((list) => {
+            if (!alive || !list) return;
+            modelEfforts.set(modelRef, list);
+            setEfforts(list);
+          });
+        }
+        return () => {
+          alive = false;
+        };
+      }, [modelRef]);
       // Two-step confirm: the first click only arms the button, the second one
       // wipes. Nothing is destroyed by a single stray click.
       const [wipeArmed, setWipeArmed] = react.useState(false);
@@ -1685,6 +1818,11 @@ window.__ModuleLoader__.load({
       if (op && op.status === "failed") {
         opText = op.errorKey ? t(op.errorKey, { reason: String(op.detail ?? "") }) : t("op.failed", { error: op.error });
       }
+      // In host mode the effort dropdown decides whether the model thinks, so the
+      // legacy switch only applies to a custom endpoint and is greyed out here.
+      const hostSource = String((state.fields.llmSource && state.fields.llmSource.value) || "host") === "host";
+      const modelOptions = modelChoices(catalog, t, modelRef);
+      const effortOptions = effortChoices(modelRef, efforts, catalog, t, String((state.fields.extractReasoningEffort && state.fields.extractReasoningEffort.value) || ""));
       return jsxs("div", {
         className: shell.dirty ? "FM_card FM_cardOpen" : "FM_card",
         children: [
@@ -1733,6 +1871,13 @@ window.__ModuleLoader__.load({
                             writable: shell.writable,
                             edit: props.edit,
                             resetField: props.resetField,
+                            options:
+                              field.key === "extractModelRef"
+                                ? modelOptions
+                                : field.key === "extractReasoningEffort"
+                                  ? effortOptions
+                                  : undefined,
+                            locked: lockedBySource(field.key, hostSource),
                           },
                           field.key,
                         );
@@ -1749,6 +1894,7 @@ window.__ModuleLoader__.load({
                               info: state.status.keys ? state.status.keys[slot] : null,
                               t,
                               writable: shell.writable,
+                              locked: slot === "llm" ? hostSource : false,
                               saveKey: props.saveKey,
                               clearKey: props.clearKey,
                             },
@@ -1889,6 +2035,9 @@ window.__ModuleLoader__.load({
       ".FM_reset{font:inherit;color:var(--dsw-alias-label-secondary);cursor:pointer;background:0 0;border:none;padding:0;font-size:12px;line-height:1.5}" +
       ".FM_input{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);height:34px;font:inherit;color:var(--dsw-alias-label-primary);border-radius:8px;padding:0 12px;font-size:13px;line-height:1.5;width:100%;box-sizing:border-box}" +
       ".FM_input:focus-visible{border-color:var(--dsw-alias-brand-primary);outline:none}" +
+      // Author colour and background win over the browser's own disabled grey,
+      // so an inert row (the other source mode's fields) would look editable.
+      ".FM_input:disabled{opacity:.5;cursor:default}" +
       ".FM_check{width:16px;height:16px;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}" +
       ".FM_hint{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:1.5}" +
       ".FM_inputBad{border-color:var(--dsw-alias-status-danger,#d34a4a)}" +

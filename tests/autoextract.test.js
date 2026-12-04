@@ -1202,13 +1202,15 @@ test("a custom endpoint is told not to think and retried without that field when
       { system: "s", prompt: "p", timeoutMs: 5000, thinking: false },
     );
     assert.equal(text, '{"facts":[]}');
-    // full (all three spellings, rejected) → legacy (two, rejected) → none.
+    // full (every spelling, rejected) → legacy (OpenAI pair + thinking, rejected)
+    // → thinking (DeepSeek's field alone, accepted).
     assert.equal(bodies.length, 3);
     assert.deepEqual(bodies[0].chat_template_kwargs, { enable_thinking: false });
     assert.equal(bodies[0].enable_thinking, false);
     assert.equal(bodies[0].reasoning_effort, "none");
     assert.equal(bodies[1].chat_template_kwargs, undefined);
     assert.equal(bodies[1].enable_thinking, false);
+    assert.deepEqual(bodies[2].thinking, { type: "disabled" });
     assert.equal(bodies[2].enable_thinking, undefined);
     assert.equal(bodies[2].reasoning_effort, undefined);
   } finally {
@@ -1894,4 +1896,66 @@ test("manual extraction reads a text the signal prefilter would skip", async () 
   } finally {
     gateway.close();
   }
+});
+
+test("a picked host model and effort are what the extraction call uses", async () => {
+  const llm = scriptedLlm([JSON.stringify({ facts: [] })]);
+  const { ctx } = boot({ llm, overrides: { extractModelRef: "other/deep-think", extractReasoningEffort: "max" } });
+  ctx.__agent("sess-pick");
+  await ctx.__preStep()[0](
+    { agent: { id: "sess-pick" }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const payload = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：aml 的端口是 7803" });
+  assert.equal(payload.ok, true);
+  assert.equal(llm.calls.length, 1);
+  // The settings pick wins over the session's own model selection.
+  assert.equal(llm.calls[0].provider, "other");
+  assert.equal(llm.calls[0].model, "deep-think");
+  assert.equal(llm.calls[0].reasoningEffort, "max");
+  ctx.__dispose();
+});
+
+test("the host path ignores the custom-endpoint thinking switch", async () => {
+  const llm = scriptedLlm([JSON.stringify({ facts: [] })]);
+  const { ctx } = boot({ llm, overrides: { extractThinking: true } });
+  ctx.__agent("sess-think");
+  await ctx.__preStep()[0](
+    // Unique ids: the accepted-effort cache is module-level and keyed by
+    // provider/model, so a shared fake could start this pass at "off".
+    { agent: { id: "sess-think" }, messages: [], step: 1, modelSelection: { provider: "host-think", model: "m-think" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const payload = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：aml 的端口是 7803" });
+  assert.equal(payload.ok, true);
+  // The switch belongs to a custom endpoint; the host path always runs the
+  // effort ladder, so its first attempt is the first off id.
+  assert.equal(llm.calls[0].reasoningEffort, "none");
+  ctx.__dispose();
+});
+
+test("the model picker route lists configured providers and resolves one model", async () => {
+  const llm = {
+    ...scriptedLlm([JSON.stringify({ facts: [] })]),
+    listProviders: async () => [{ id: "alpha", name: "Alpha" }],
+    listModels: async (provider) => (provider === "alpha" ? [{ id: "m1", name: "M1" }, { id: "m2", name: "M2" }] : []),
+    resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: "low", name: "Low" }, { id: "high", name: "High" }], defaultEffort: "high" } }),
+  };
+  const { ctx } = boot({ llm });
+  const catalog = await postRoute(ctx, "/api/fact-memory/models", {});
+  assert.equal(catalog.ok, true);
+  assert.deepEqual(catalog.providers, [{ id: "alpha", name: "Alpha", models: [{ id: "m1", name: "M1" }, { id: "m2", name: "M2" }] }]);
+  const one = await postRoute(ctx, "/api/fact-memory/models", { provider: "alpha", model: "m1" });
+  assert.deepEqual(one.efforts, [{ id: "low", name: "Low" }, { id: "high", name: "High" }]);
+  assert.equal(one.defaultEffort, "high");
+  // "Follow the session" is fed by the last selection the host reported.
+  ctx.__agent("sess-cat");
+  await ctx.__preStep()[0](
+    { agent: { id: "sess-cat" }, messages: [], step: 1, modelSelection: { provider: "alpha", model: "m1", reasoningEffort: "high" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const withSession = await postRoute(ctx, "/api/fact-memory/models", {});
+  assert.equal(withSession.session.provider, "alpha");
+  assert.deepEqual(withSession.session.efforts, [{ id: "low", name: "Low" }, { id: "high", name: "High" }]);
+  ctx.__dispose();
 });

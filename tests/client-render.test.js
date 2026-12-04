@@ -235,3 +235,164 @@ test("fifteen notes and ten index rows per page, with real page numbers", () => 
   assert.ok(!archivedTexts.includes("旧笔记 11"), "the eleventh archived note waits for page two");
   assert.equal(archivedPagers.length, 3, "all three lists have a pager");
 });
+
+/**
+ * FieldRow is lifted on its own: the extraction section's model and effort rows
+ * are selects, a case neither --check nor the controller tests would catch.
+ */
+function liftFieldRow() {
+  const start = source.indexOf("function FieldRow(");
+  assert.ok(start > 0, "FieldRow exists");
+  const end = source.indexOf("function AdvancedFields(", start);
+  assert.ok(end > start, "FieldRow has an end");
+  const jsx = (type, props) => ({ type, props });
+  const react = {
+    // One render only: the value the caller passed is the value it renders.
+    useState: (initial) => [initial, () => {}],
+    useEffect: () => {},
+  };
+  const factory = new Function("jsx", "jsxs", "react", source.slice(start, end).trim() + "\nreturn FieldRow;");
+  return factory(jsx, jsx, react);
+}
+
+test("a select row renders its options and a locked row stays visible but inert", () => {
+  const FieldRow = liftFieldRow();
+  const edits = [];
+  const props = {
+    field: { key: "extractModelRef", type: "select", group: "extraction" },
+    value: { value: "", invalid: false, overridden: false },
+    t,
+    writable: true,
+    options: [
+      { value: "", label: "follow" },
+      { value: "p/m", label: "P · M" },
+    ],
+    edit: (key, value) => edits.push([key, value]),
+    resetField: noop,
+  };
+  const row = FieldRow(props);
+  const control = row.props.children[1];
+  assert.equal(control.type, "select");
+  assert.equal(control.props.disabled, false);
+  assert.deepEqual(control.props.children.map((option) => option.props.value), ["", "p/m"]);
+  control.props.onChange({ target: { value: "p/m" } });
+  assert.deepEqual(edits, [["extractModelRef", "p/m"]]);
+
+  // The legacy thinking switch is greyed out in host mode, not removed: the
+  // row still explains itself and a custom-endpoint user gets it back.
+  const locked = FieldRow({ ...props, field: { key: "extractThinking", type: "bool" }, value: { value: true }, options: undefined, locked: true });
+  assert.equal(locked.props.children[1].props.disabled, true);
+  assert.equal(locked.props.children[1].props.checked, true);
+
+  // The custom-endpoint rows are plain text fields: a lock has to reach the
+  // input itself, or the card looks greyed while still accepting keystrokes.
+  const lockedText = FieldRow({ ...props, field: { key: "llmBaseUrl", type: "text" }, value: { value: "http://10.0.0.1/v1", overridden: true, invalid: false }, options: undefined, locked: true });
+  assert.equal(lockedText.props.children[1].type, "input");
+  assert.equal(lockedText.props.children[1].props.disabled, true);
+  assert.equal(lockedText.props.children[1].props.value, "http://10.0.0.1/v1", "a locked row still shows the saved value");
+});
+
+/**
+ * The source-mode lock table is a plain mapping, so it is lifted on its own:
+ * a missing key here is invisible in --check and in every controller test.
+ */
+function liftLockedBySource() {
+  const start = source.indexOf("const lockedBySource =");
+  assert.ok(start > 0, "the lock table exists");
+  const end = source.indexOf("function FactMemoryCard(", start);
+  assert.ok(end > start, "the lock table has an end");
+  const factory = new Function(source.slice(start, end).trim() + "\nreturn lockedBySource;");
+  return factory();
+}
+
+function liftKeyRow() {
+  const start = source.indexOf("function KeyRow(");
+  assert.ok(start > 0, "KeyRow exists");
+  const end = source.indexOf("function FieldRow(", start);
+  assert.ok(end > start, "KeyRow has an end");
+  const jsx = (type, props) => ({ type, props });
+  const react = { useState: (initial) => [initial, () => {}], useEffect: () => {} };
+  const factory = new Function("jsx", "jsxs", "react", source.slice(start, end).trim() + "\nreturn KeyRow;");
+  return factory(jsx, jsx, react);
+}
+
+test("host mode greys the custom-endpoint rows and custom mode greys the host rows", () => {
+  const locked = liftLockedBySource();
+  for (const key of ["extractThinking", "llmBaseUrl", "llmModel", "llmApiKeyEnv"]) {
+    assert.equal(locked(key, true), true, key + " is inert while the host model is used");
+    assert.equal(locked(key, false), false, key + " is live for a custom endpoint");
+  }
+  for (const key of ["extractModelRef", "extractReasoningEffort"]) {
+    assert.equal(locked(key, true), false, key + " is live while the host model is used");
+    assert.equal(locked(key, false), true, key + " is inert for a custom endpoint");
+  }
+  assert.equal(locked("extractMaxChars", true), false, "unrelated rows are never locked");
+});
+
+test("the card wires the lock table and the key row to the live source mode", () => {
+  // No behavioural harness renders the whole card (it needs the host controller),
+  // so the two call sites that decide which rows go inert are pinned directly:
+  // swap either back to a constant and the panel silently stops greying.
+  assert.ok(source.includes("locked: lockedBySource(field.key, hostSource)"), "field rows follow the live source mode");
+  assert.ok(source.includes('locked: slot === "llm" ? hostSource : false'), "only the llm key row follows it");
+});
+
+function liftCatalogLoader() {
+  const start = source.indexOf("const modelCatalog =");
+  assert.ok(start > 0, "the catalog loader exists");
+  const end = source.indexOf("function loadModelEfforts(", start);
+  assert.ok(end > start, "the catalog loader has an end");
+  return new Function("postJson", source.slice(start, end).trim() + "\nreturn loadModelCatalog;");
+}
+
+test("reopening the card asks the host again for the model list", async () => {
+  const calls = [];
+  const loadModelCatalog = liftCatalogLoader()((path, body) => {
+    calls.push([path, body]);
+    return Promise.resolve({ ok: true, providers: [] });
+  });
+  await loadModelCatalog();
+  await loadModelCatalog();
+  // A model added in the host settings has to appear the next time the card is
+  // opened; a catalog cached for the life of the page can only ever go stale.
+  assert.equal(calls.length, 2, "every mount asks the host again");
+
+  // Mounts that overlap share the one request instead of stacking them.
+  const shared = [];
+  const loadShared = liftCatalogLoader()((path) => {
+    shared.push(path);
+    return new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 1));
+  });
+  await Promise.all([loadShared(), loadShared()]);
+  assert.equal(shared.length, 1, "a burst of mounts shares one request");
+});
+
+test("the settings card declares one request helper", () => {
+  // Two function declarations with the same name in one factory scope are legal
+  // and the later one wins, which silently turns the earlier body into dead code.
+  assert.equal(source.split("function postJson(").length - 1, 1, "one postJson in the card bundle");
+});
+
+test("a disabled field is visually dimmed, not merely inert", () => {
+  // The .FM_input rule sets its own colour and background, which overrides the
+  // browser's disabled grey; without this rule a locked row looks editable.
+  assert.match(source, /\.FM_input:disabled\{[^}]*opacity:/, "the stylesheet dims disabled inputs and selects");
+});
+
+test("a locked key row keeps its controls visible but inert", () => {
+  const KeyRow = liftKeyRow();
+  const props = {
+    slot: "llm",
+    refName: "FACT_MEMORY_LLM_KEY",
+    info: { configured: true, source: "file" },
+    t,
+    writable: true,
+    saveKey: noop,
+    clearKey: noop,
+  };
+  const open = KeyRow(props).props.children[1].props.children;
+  assert.deepEqual(open.map((control) => control.props.disabled), [false, true, false], "an open row keeps its controls; save waits for a draft");
+  const shut = KeyRow({ ...props, locked: true }).props.children[1].props.children;
+  assert.deepEqual(shut.map((control) => control.props.disabled), [true, true, true], "a locked row disables typing, save and clear");
+});
+

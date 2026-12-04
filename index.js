@@ -84,7 +84,7 @@ import {
   splitText,
 } from "./src/autoextract.js";
 import { gradeCandidates, gradeEvidence, isEvidenceTool, needsConfirmation } from "./src/evidence.js";
-import { callCustomText, hostModelOf, streamHostText } from "./src/llm.js";
+import { callCustomText, hostModelOf, modelRefOf, streamHostText } from "./src/llm.js";
 import { AUDIT_LIMITS, auditSummary, runAudit } from "./src/audit.js";
 import { JUDGE_SCHEMA, JUDGE_SYSTEM, dedupSummary, judgePrompt, parseJudgeAnswer, runConsolidation } from "./src/consolidate.js";
 
@@ -195,6 +195,16 @@ const Config = z
     /** New user text per extraction call (~8000 tokens at 3 chars/token). */
     extractMaxChars: z.number().min(500).max(200000).step(500).default(24000),
     extractThinking: z.boolean().default(false),
+    /**
+     * Host extraction model, "provider/model". Empty follows the session's own
+     * model — the default, because it needs no second credential.
+     */
+    extractModelRef: z.string().default(""),
+    /**
+     * Exact host reasoning effort ("off"/"low"/"high"/"max" — whatever that
+     * model advertises). Empty keeps the old rule: `extractThinking` decides.
+     */
+    extractReasoningEffort: z.string().default(""),
     extractMerge: z.boolean().default(true),
     extractChunksPerPass: z.number().min(1).max(4).step(1).default(2),
     /** Feed already-used predicate names into the extraction prompt. */
@@ -1018,6 +1028,10 @@ function apply(ctx, config) {
         enabled: cfg.autoExtract === true,
         source: String(cfg.llmSource ?? "host"),
         model: String(cfg.llmSource ?? "host") === "custom" ? String(cfg.llmModel ?? "") : "",
+        // Host mode: what the panel picked ("" = follow the session) and the
+        // effort that will be sent, so the status line shows the real choice.
+        modelRef: String(cfg.llmSource ?? "host") === "custom" ? "" : String(cfg.extractModelRef ?? ""),
+        effort: String(cfg.llmSource ?? "host") === "custom" ? "" : String(cfg.extractReasoningEffort ?? ""),
         confidenceMin: Number(cfg.extractConfidenceMin ?? 0.6),
         delayMs: Number(cfg.extractDelayMs ?? 5000),
         thinking: cfg.extractThinking === true,
@@ -2436,19 +2450,46 @@ function apply(ctx, config) {
       if (baseUrl === "" || model === "") return null;
       return withKey({ kind: "custom", baseUrl, model, apiKeyEnv: String(cfg.llmApiKeyEnv ?? "").trim() });
     }
+    // An explicit pick wins over the session. The panel fills it from the host
+    // catalog, so it names a model that really exists; empty keeps the old path.
+    const picked = modelRefOf(cfg.extractModelRef);
+    if (picked) return { kind: "host", ...picked };
     const host = hostModelOf(modelSelections.get(sessionId) ?? lastModelSelection);
     return host ? { kind: "host", ...host } : null;
   };
 
+  /**
+   * What a pass asks of the model: the legacy `extractThinking` flag plus the
+   * effort the user picked. A picked effort is authoritative and implies
+   * "thinking allowed" (otherwise the off-ladder would fight the choice); an
+   * empty one leaves the old behaviour exactly as it was.
+   */
+  const effortArgs = (cfg) => ({
+    thinking: cfg.extractThinking === true,
+    reasoningEffort: String(cfg.extractReasoningEffort ?? "").trim(),
+  });
+
   const callExtractModel = async (
     provider,
-    { prompt, signal, timeoutMs = 60_000, thinking = false, system = EXTRACT_SYSTEM, schema = EXTRACT_SCHEMA, maxTokens = 2048 },
+    { prompt, signal, timeoutMs = 60_000, thinking = false, reasoningEffort = "", system = EXTRACT_SYSTEM, schema = EXTRACT_SCHEMA, maxTokens = 2048 },
   ) => {
     if (provider.kind === "custom") {
       return callCustomText(provider, { system, prompt, signal, timeoutMs, thinking, schema, maxTokens });
     }
     const llm = typeof ctx.get === "function" ? ctx.get("llm") : undefined;
-    return streamHostText(llm, { ...provider, system, prompt, signal, timeoutMs, thinking, maxTokens });
+    // `extractThinking` is a custom-endpoint switch: the host path always runs
+    // the effort ladder, headed by the picked effort when there is one. With no
+    // pick the ladder's "do not think" ids lead — extraction is mechanical.
+    return streamHostText(llm, {
+      ...provider,
+      reasoningEffort: reasoningEffort || undefined,
+      system,
+      prompt,
+      signal,
+      timeoutMs,
+      thinking: false,
+      maxTokens,
+    });
   };
 
   // The prompt numbers chunks, not messages, so a chunk-level reference can
@@ -2766,7 +2807,7 @@ function apply(ctx, config) {
           sessionSubject,
         }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
-        thinking: cfg.extractThinking === true,
+        ...effortArgs(cfg),
       });
     } catch (error) {
       return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error" };
@@ -2782,7 +2823,7 @@ function apply(ctx, config) {
       try {
         const repaired = await callExtractModel(provider, {
           prompt: buildRepairPrompt({ previous: answer, error: parsed.error, text }),
-          thinking: cfg.extractThinking === true,
+          ...effortArgs(cfg),
         });
         parsed = parseExtraction(repaired);
       } catch (error) {
@@ -2800,7 +2841,7 @@ function apply(ctx, config) {
       try {
         const repaired = await callExtractModel(provider, {
           prompt: buildRepairPrompt({ previous: answer, error: `每条候选都不符合字段要求：${rejected.map((item) => item.reason).join(", ")}`, text }),
-          thinking: cfg.extractThinking === true,
+          ...effortArgs(cfg),
         });
         const second = parseExtraction(repaired);
         if (second.ok) {
@@ -2852,7 +2893,7 @@ function apply(ctx, config) {
     try {
       answer = await callExtractModel(provider, {
         prompt: buildMergePrompt({ candidates: local.candidates }),
-        thinking: cfg.extractThinking === true,
+        ...effortArgs(cfg),
         system: MERGE_SYSTEM,
         schema: MERGE_SCHEMA,
       });
@@ -4194,6 +4235,68 @@ function apply(ctx, config) {
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/status",
     build: () => statusPayload(),
+  });
+
+  // Model picker data for the extraction section. Listing is one host call per
+  // provider (its API key is resolved there; an unconfigured provider lists
+  // nothing); reasoning efforts are looked up only for the model actually
+  // chosen, so a provider with fifty models does not pay fifty lookups.
+  registerJsonRoute(ctx, {
+    path: "/api/fact-memory/models",
+    build: async (body) => {
+      const llm = typeof ctx.get === "function" ? ctx.get("llm") : undefined;
+      if (!llm || typeof llm.listProviders !== "function") return { ok: false, error: "model catalog unavailable" };
+      const effortList = (reasoning) =>
+        (Array.isArray(reasoning?.efforts) ? reasoning.efforts : [])
+          .map((effort) => ({ id: String(effort?.id ?? ""), name: String(effort?.name ?? effort?.id ?? "") }))
+          .filter((effort) => effort.id !== "");
+      // The service exposes resolveModelInfo; older hosts only had the adapter-level
+      // resolveModel, so accept either name.
+      const resolveInfo = typeof llm.resolveModelInfo === "function"
+        ? (p, m) => llm.resolveModelInfo(p, m)
+        : typeof llm.resolveModel === "function" ? (p, m) => llm.resolveModel(p, m) : null;
+      const provider = String(body?.provider ?? "").trim();
+      const model = String(body?.model ?? "").trim();
+      if (provider !== "" && model !== "") {
+        if (!resolveInfo) return { ok: false, error: "model catalog unavailable" };
+        const info = await resolveInfo(provider, model);
+        return { ok: true, efforts: effortList(info?.reasoning), defaultEffort: String(info?.reasoning?.defaultEffort ?? "") };
+      }
+      const listed = (await llm.listProviders()) ?? [];
+      const providers = [];
+      for (const item of Array.isArray(listed) ? listed : []) {
+        const id = String(item?.id ?? item?.provider ?? item ?? "").trim();
+        if (id === "") continue;
+        let models = [];
+        try {
+          models = (typeof llm.listModels === "function" ? await llm.listModels(id) : []) ?? [];
+        } catch {
+          models = [];
+        }
+        const rows = (Array.isArray(models) ? models : [])
+          .map((entry) => ({ id: String(entry?.id ?? ""), name: String(entry?.name ?? entry?.id ?? "") }))
+          .filter((entry) => entry.id !== "");
+        if (rows.length > 0) providers.push({ id, name: String(item?.name ?? id), models: rows });
+      }
+      // "Follow the session" still needs a list: the session's own model decides
+      // which efforts exist, and the panel shows them until a model is picked.
+      const session = hostModelOf(modelSelections.get(modelSessionId) ?? lastModelSelection);
+      let sessionEfforts = [];
+      if (session && resolveInfo) {
+        try {
+          sessionEfforts = effortList((await resolveInfo(session.provider, session.model))?.reasoning);
+        } catch {
+          sessionEfforts = [];
+        }
+      }
+      return {
+        ok: true,
+        providers,
+        session: session
+          ? { provider: session.provider, model: session.model, reasoningEffort: String(session.reasoningEffort ?? ""), efforts: sessionEfforts }
+          : null,
+      };
+    },
   });
 
   // ── dream layer routes ─────────────────────────────────────────────────

@@ -185,6 +185,7 @@ test("apply registers the five tools, the context and the routes", () => {
       "/api/fact-memory/import",
       "/api/fact-memory/index-vectors",
       "/api/fact-memory/key",
+      "/api/fact-memory/models",
       "/api/fact-memory/proposal-apply",
       "/api/fact-memory/proposal-prune",
       "/api/fact-memory/proposal-reject",

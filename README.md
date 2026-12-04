@@ -171,7 +171,9 @@ Every key is live: the settings card writes through the host's config service an
 | `extractDelayMs` | `5000` | Merge window after a turn ends: another `turn/end` inside it folds into one pass (still FIFO). `0` runs immediately; prefer `0` for one-shot CLI sessions. |
 | `extractConfidenceMin` | `0.6` | Below this confidence a candidate becomes a proposal instead of a fact. |
 | `extractMaxChars` | `24000` | Characters per extraction (about 8000 tokens); longer text is split into segments. |
-| `extractThinking` | `false` | Let the extraction model think before answering. Off by default: reasoning consumes the output budget and extraction needs none. |
+| `extractThinking` | `false` | Custom endpoint only: let the extraction model think before answering. In host mode `extractReasoningEffort` decides. Off by default: reasoning consumes the output budget and extraction needs none. |
+| `extractModelRef` | `""` | Host mode: which model extracts, as `provider/model`. Empty follows the session's own model; the settings card fills it from the host catalog. |
+| `extractReasoningEffort` | `""` | Host mode: the exact reasoning effort to send (`off`, `low`, `high`, `max` — whatever that model advertises). Empty keeps `extractThinking` in charge; an effort the model rejects falls back to not thinking instead of failing the pass. |
 | `extractMerge` | `true` | When segments repeat or disagree, make one extra model call to consolidate them. The answer may only recombine the given candidates; an invented value discards it. |
 | `extractChunksPerPass` | `2` | How many segments one pass covers (1–4). |
 | `extractPredicateHints` | `true` | Feed the extraction model predicate names already reused across subjects (and names used by subjects in the text). A hint, not a closed vocabulary; new properties may still be created. |

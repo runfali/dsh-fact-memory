@@ -171,7 +171,9 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `extractDelayMs` | `5000` | 一轮结束后的合并窗口：窗口内又有新的 `turn/end` 会并成一次 pass（仍按 FIFO 排队）。`0` 表示立即；一次性 CLI 会话建议设 0。 |
 | `extractConfidenceMin` | `0.6` | 低于这个置信度的候选写成提案，不写成事实。 |
 | `extractMaxChars` | `24000` | 单次抽取的字符上限（约 8000 tokens）；超出则切成多段。 |
-| `extractThinking` | `false` | 是否让抽取模型先思考。默认关：思考会吃掉输出预算，而抽取不需要推理。 |
+| `extractThinking` | `false` | 仅自定义端点：是否让抽取模型先思考。宿主模式下由 `extractReasoningEffort` 决定。默认关：思考会吃掉输出预算，而抽取不需要推理。 |
+| `extractModelRef` | `""` | 宿主模式：用哪个模型抽取，写成 `provider/model`。留空 = 跟随当前会话的模型；设置卡从宿主模型目录里选。 |
+| `extractReasoningEffort` | `""` | 宿主模式：直接发送的思考档位（`off` / `low` / `high` / `max`，以该模型声明的为准）。留空时由 `extractThinking` 决定；选了档位但模型不支持时会退回不思考，不会让整轮抽取失败。 |
 | `extractMerge` | `true` | 多段之间出现重复或同一属性两个值时，额外调一次模型归并。模型只能重排给定候选，编造值即整份作废。 |
 | `extractChunksPerPass` | `2` | 一轮最多处理几段（1–4）。 |
 | `extractPredicateHints` | `true` | 把库里跨主体复用的属性名（以及文内主体用过的属性名）喂给抽取模型。它只是提示，不封闭词表；新属性仍可新建。 |

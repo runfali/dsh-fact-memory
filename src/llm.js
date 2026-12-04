@@ -27,6 +27,20 @@ export function hostModelOf(selection) {
   return { provider, model, reasoningEffort: selection.reasoningEffort };
 }
 
+/**
+ * "provider/model" from the settings card, or null when it is empty or does not
+ * split cleanly. A provider id never contains "/", a model id may, so only the
+ * first separator counts.
+ */
+export function modelRefOf(value) {
+  const text = String(value ?? "").trim();
+  const slash = text.indexOf("/");
+  if (slash <= 0 || slash === text.length - 1) return null;
+  const provider = text.slice(0, slash).trim();
+  const model = text.slice(slash + 1).trim();
+  return provider !== "" && model !== "" ? { provider, model } : null;
+}
+
 function timeoutSignal(signal, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("timeout")), timeoutMs);
@@ -60,21 +74,45 @@ const effortCache = new Map(); // provider\0model -> effort id | null (none work
 // How an endpoint accepted "do not think": the widest shape, the OpenAI-ish
 // pair only, or neither. Probed once per endpoint because a strict gateway
 // rejects unknown fields outright.
-const customThinkingCache = new Map(); // baseUrl\0model -> 'full' | 'legacy' | 'none'
+const customThinkingCache = new Map(); // baseUrl\0model -> 'full' | 'legacy' | 'thinking' | 'none'
 // `chat_template_kwargs` is the spelling vLLM / SGLang templates read; the other
-// two are the OpenAI-ish ones. Most gateways ignore what they do not know, so the
-// widest shape is tried first and narrowed only when an endpoint says 400.
+// two are the OpenAI-ish ones, and `thinking:{type:'disabled'}` is the DeepSeek
+// one (the same field the harness itself sends for a deepseek-format model, so
+// it is the only spelling that can actually switch a DeepSeek endpoint off).
+// Most gateways ignore what they do not know, so the widest shape is tried
+// first and narrowed only when an endpoint says 400.
 const THINKING_OFF_FIELDS = {
-  full: { reasoning_effort: "none", enable_thinking: false, chat_template_kwargs: { enable_thinking: false } },
-  legacy: { reasoning_effort: "none", enable_thinking: false },
+  full: {
+    reasoning_effort: "none",
+    enable_thinking: false,
+    chat_template_kwargs: { enable_thinking: false },
+    thinking: { type: "disabled" },
+  },
+  legacy: { reasoning_effort: "none", enable_thinking: false, thinking: { type: "disabled" } },
+  // DeepSeek's own field alone: an endpoint that only understands this one (and
+  // 400s the OpenAI-ish spellings) still has to be reachable.
+  thinking: { thinking: { type: "disabled" } },
 };
+// Narrowing order when an endpoint refuses: drop the most "foreign" spelling
+// first and keep the native one longest.
+const THINKING_OFF_LADDER = { full: "legacy", legacy: "thinking", thinking: "none" };
 // A truncated answer may fit a bigger budget; beyond this a model that thinks
 // instead of answering would just think longer.
 const CUSTOM_MAX_TOKENS_CAP = 8192;
 
+/**
+ * Effort ids to try, best first. An effort the user picked heads the list: it is
+ * sent as-is, and when the model cannot advertise it the "do not think" ladder
+ * still follows, so a stale choice degrades instead of failing every pass.
+ */
 function effortCandidates(thinking, cacheKey, reasoningEffort) {
   if (thinking !== false) return reasoningEffort ? [reasoningEffort] : [undefined];
-  const all = [...THINKING_OFF_EFFORTS, undefined];
+  const ladder = [...THINKING_OFF_EFFORTS, undefined];
+  // Without a pick the ladder keeps its final `undefined` (the model default);
+  // only a picked id is moved to the front and dropped from the tail.
+  const all = reasoningEffort
+    ? [reasoningEffort, ...ladder.filter((effort) => effort !== reasoningEffort)]
+    : [...ladder];
   if (!effortCache.has(cacheKey)) return all;
   // The cached value is only a starting point: a provider that accepted it
   // yesterday may reject it today, so the rest stay available as fallbacks.
@@ -85,7 +123,7 @@ function effortCandidates(thinking, cacheKey, reasoningEffort) {
 export async function streamHostText(llm, { provider, model, reasoningEffort, thinking, system, prompt, signal, timeoutMs = DEFAULT_TIMEOUT_MS, maxTokens = 2048 }) {
   if (!llm || typeof llm.stream !== "function") throw Object.assign(new Error("host model runtime is unavailable"), { code: "host_unavailable" });
   const guard = timeoutSignal(signal, timeoutMs);
-  const cacheKey = `${provider}\u0000${model}`;
+  const cacheKey = `${provider}\u0000${model}\u0000${reasoningEffort ?? ""}`;
   const attempts = effortCandidates(thinking, cacheKey, reasoningEffort);
   let lastError = null;
   try {
@@ -110,7 +148,13 @@ export async function streamHostText(llm, { provider, model, reasoningEffort, th
             const reason = chunk.reason ?? {};
             if (reason.kind !== "stop") {
               const message = reason.failure?.message ?? reason.kind ?? "unknown";
-              throw Object.assign(new Error(`model stopped early: ${message}`), { code: reason.kind === "aborted" ? "aborted" : "model_error" });
+              // The host rejects an id its model cannot advertise by ending the
+              // stream early, not by throwing, so the refusal is only visible in
+              // this text; the retry below has to read it from the message.
+              throw Object.assign(new Error(`model stopped early: ${message}`), {
+                code: reason.kind === "aborted" ? "aborted" : "model_error",
+                rejectedEffort: /does not support reasoning effort/i.test(message),
+              });
             }
           }
         }
@@ -119,8 +163,13 @@ export async function streamHostText(llm, { provider, model, reasoningEffort, th
         return text;
       } catch (error) {
         // Only an unsupported effort is retryable: the provider rejected the
-        // field before spending tokens, so the next candidate is tried.
-        const unsupported = error?.code === "UNSUPPORTED_REASONING_EFFORT" || /UNSUPPORTED_REASONING_EFFORT/.test(String(error?.message));
+        // field before spending tokens, so the next candidate is tried. Two
+        // shapes reach here: a thrown UNSUPPORTED_REASONING_EFFORT, and a stream
+        // that failed with 'provider "x" model "y" does not support reasoning
+        // effort "none"' (the host's capability list, flagged above).
+        const unsupported = error?.rejectedEffort === true
+          || error?.code === "UNSUPPORTED_REASONING_EFFORT"
+          || /UNSUPPORTED_REASONING_EFFORT|does not support reasoning effort/i.test(String(error?.message));
         if (!unsupported) throw error;
         lastError = error;
       }
@@ -362,7 +411,7 @@ export async function callCustomText(provider, { system, prompt, signal, timeout
       // A gateway that refuses the suppression fields still answers a plain
       // request; narrow the shape rather than dropping every switch at once.
       if (suppressed !== "none" && /unknown|unrecognized|unsupported|extra|invalid|unexpected|400|422/i.test(text)) {
-        suppressed = suppressed === "full" ? "legacy" : "none";
+        suppressed = THINKING_OFF_LADDER[suppressed];
         if (suppressed === "none") customThinkingCache.set(thinkingKey, "none");
         continue;
       }
