@@ -453,6 +453,27 @@ test("an explicit memory_write stays a fact even when the value reads like a rep
   ctx.__dispose();
 });
 
+test("a tool write is graded against the current turn, not assumed to be the user's words", async () => {
+  const { ctx } = boot();
+  const write = ctx.__tools.get("memory_write");
+  const session = {
+    id: "session-grade",
+    seq: 3,
+    eventAt: (seq) => {
+      if (seq === 1) return { type: "turn/end" };
+      if (seq === 2) return { type: "user/message", data: { id: "m1", source: { kind: "user" }, content: "服务端口是 8124" } };
+      return null;
+    },
+  };
+  await write.execute({ entity: "orders", predicate: "端口", value: "8124", cardinality: "single" }, { agent: { session } });
+  const said = await ctx.__tools.get("memory_search").execute({ query: "端口" });
+  assert.equal(said.items.find((item) => item.value === "8124").evidenceKind, "user_stated");
+  await write.execute({ entity: "orders", predicate: "超时", value: "37 秒", cardinality: "single" }, { agent: { session } });
+  const guessed = await ctx.__tools.get("memory_search").execute({ query: "超时" });
+  assert.equal(guessed.items[0].evidenceKind, "assistant_asserted");
+  assert.match(guessed.rendered ?? "", /\[推断\]/);
+  ctx.__dispose();
+});
 test("memory_write sends an errand to memory_todos and can close it", async () => {
   const { ctx } = boot();
   const write = ctx.__tools.get("memory_write");
@@ -490,7 +511,18 @@ async function callRoute(ctx, path, body = {}) {
 
 test("a conflict can be listed and settled from the settings route", async () => {
   const { ctx, dataDir } = boot();
-  const saved = await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "端口", value: "8080", cardinality: "single" });
+  // The user said the port in this turn, so the tool write ranks above a
+  // legacy observed rival (evidence grading, plan §4.10).
+  const session = {
+    id: "session-conflict",
+    seq: 3,
+    eventAt: (seq) => {
+      if (seq === 1) return { type: "turn/end" };
+      if (seq === 2) return { type: "user/message", data: { id: "m1", source: { kind: "user" }, content: "端口是 8080" } };
+      return null;
+    },
+  };
+  const saved = await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "端口", value: "8080", cardinality: "single" }, { agent: { session } });
   assert.equal(saved.outcome, "saved");
 
   const listedEmpty = await callRoute(ctx, "/api/fact-memory/conflicts");

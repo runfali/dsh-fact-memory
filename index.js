@@ -83,7 +83,7 @@ import {
   shouldExtract,
   splitText,
 } from "./src/autoextract.js";
-import { gradeCandidates, isEvidenceTool, needsConfirmation } from "./src/evidence.js";
+import { gradeCandidates, gradeEvidence, isEvidenceTool, needsConfirmation } from "./src/evidence.js";
 import { callCustomText, hostModelOf, streamHostText } from "./src/llm.js";
 import { AUDIT_LIMITS, auditSummary, runAudit } from "./src/audit.js";
 import { JUDGE_SCHEMA, JUDGE_SYSTEM, dedupSummary, judgePrompt, parseJudgeAnswer, runConsolidation } from "./src/consolidate.js";
@@ -1139,6 +1139,51 @@ function apply(ctx, config) {
    * twice in the library. The marker is armed by a tool write and consumed by the
    * next turn boundary, so the turn is classified exactly once.
    */
+  /**
+   * The current turn's evidence pool for a tool write (plan §4.10): the caller of
+   * memory_write is always the agent, so "explicit user" cannot be assumed. The
+   * turn starts after the previous `turn/end`; user messages and whitelisted tool
+   * output inside it are the only sources that may certify the value.
+   */
+  const turnEvidence = (exec) => {
+    const empty = { userText: "", toolText: "" };
+    const session = sessionOf(exec);
+    if (!session) return empty;
+    const live = Number.isFinite(Number(session.seq)) ? Math.max(1, Number(session.seq)) : 1;
+    let from = 1;
+    for (let seq = live - 1; seq >= 1; seq -= 1) {
+      let event = null;
+      try {
+        event = session.eventAt(seq);
+      } catch {
+        event = null;
+      }
+      if (event?.type === "turn/end") {
+        from = seq;
+        break;
+      }
+      from = Math.min(from, seq);
+    }
+    const pass = newPassMessages(session, from, live, { includeAssistant: false });
+    return {
+      userText: pass.items.filter((item) => item.role === "user").map((item) => item.raw).join("\n"),
+      toolText: String(pass.evidence?.text ?? ""),
+    };
+  };
+
+  /** Grade one value against a pool already read for this turn. */
+  const gradeWriteValue = ({ value, quote = "", pool = null, exec = null }) => {
+    const sources = pool ?? turnEvidence(exec);
+    return gradeEvidence({
+      value,
+      quote,
+      toolText: sources.toolText,
+      userText: sources.userText,
+      // A missed token is diagnostic text; never let a credential ride into
+      // evidence_miss, which is persisted and shown in the panel.
+      sanitizeMiss: (text) => (secretHits(String(text ?? "")).length > 0 ? "" : String(text ?? "")),
+    });
+  };
   const manualCaptures = new Map(); // sessionId -> { seq, facts, at }
 
   const rememberManualCapture = (actor, source, receipt) => {
@@ -1170,7 +1215,10 @@ function apply(ctx, config) {
     const entityName = String(input.entity?.name ?? input.entity ?? "").trim();
     const predicate = String(input.predicate ?? "").trim();
     const value = String(input.value ?? "").trim();
-    const scope = String(input.scope ?? "global");
+    const explicitScope = typeof input.scope === "string" && input.scope.trim() !== "" ? input.scope.trim() : null;
+    // M-28: automatic extraction derives the scope from the subject's existing
+    // fact scopes; a tool write stays global unless the caller passed one.
+    const scope = explicitScope ?? (actor === "auto" ? deriveAutoScope(store, entityName, source?.sessionId) : "global");
     const qualifiers = input.qualifiers && typeof input.qualifiers === "object" ? input.qualifiers : {};
     const cardinality = ["single", "multi", "unknown"].includes(input.cardinality) ? input.cardinality : "unknown";
 
@@ -1430,7 +1478,7 @@ function apply(ctx, config) {
         render: (_args, value) => textResult(value),
       },
       isConcurrencySafe: true,
-      execute: async (args) => {
+      execute: async (args, exec) => {
         const cfg = live();
         if (cfg.enabled === false) {
           return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）", count: 0, rendered: "" };
@@ -1456,6 +1504,7 @@ function apply(ctx, config) {
             query: String(args?.query ?? ""),
             limit: wanted,
             scope: args?.scope ?? null,
+            sessionId: sessionOf(exec)?.id ?? null,
             includeHistory: args?.include_history === true,
             includeSensitive: safetyOf(cfg).sensitiveModelVisible,
             vectorProvider: providers.embedding,
@@ -1512,6 +1561,7 @@ function apply(ctx, config) {
             value: fact.value,
             status: fact.status,
             observedAt: fact.observedAt,
+            evidenceKind: fact.evidenceKind ?? null,
             ...(fact.conflictGroupId ? { conflictGroupId: fact.conflictGroupId } : {}),
           })),
           degraded: result.degraded,
@@ -1621,6 +1671,8 @@ function apply(ctx, config) {
           const saved = [];
           const queued = [];
           let refused = 0;
+          // Read the turn's evidence once; each candidate is graded against it.
+          const evidencePool = turnEvidence(exec);
           for (const candidate of candidates) {
             // The sentence path obeys exactly the same gate as the structured one:
             // a credential is refused (or kept as a secret), personal data is
@@ -1645,6 +1697,7 @@ function apply(ctx, config) {
               if (created.status === "created") queued.push(created.proposal);
               continue;
             }
+            const graded = gradeWriteValue({ value: candidate.value, quote: text, pool: evidencePool });
             const receipt = writeFactRecord({
               store: handle.store,
               actor: "tool",
@@ -1653,6 +1706,9 @@ function apply(ctx, config) {
                 route: explicitRoute(candidate.predicate, text),
                 privacyClass: verdict.privacyClass,
                 modelUseAllowed: verdict.modelUseAllowed,
+                evidenceLevel: graded.kind === "user_stated" ? "explicit_user" : "observed",
+                evidenceKind: graded.kind,
+                evidenceMiss: graded.miss,
               },
               source: anchor
                 ? {
@@ -1743,6 +1799,7 @@ function apply(ctx, config) {
         const looksSecret = verdict.isSecret;
         const privateMatch = verdict.isPrivate;
         const modelUseAllowed = verdict.modelUseAllowed;
+        const graded = gradeWriteValue({ value, quote: value, exec });
         const receipt = writeFactRecord({
           store: handle.store,
           actor: "tool",
@@ -1757,7 +1814,9 @@ function apply(ctx, config) {
             validFrom: args?.validFrom,
             privacyClass: verdict.privacyClass,
             modelUseAllowed,
-            evidenceLevel: "explicit_user",
+            evidenceLevel: graded.kind === "user_stated" ? "explicit_user" : "observed",
+            evidenceKind: graded.kind,
+            evidenceMiss: graded.miss,
             observedAt: new Date().toISOString(),
           },
           source: {
@@ -1834,7 +1893,7 @@ function apply(ctx, config) {
         render: (_args, value) => textResult(value),
       },
       isConcurrencySafe: false,
-      execute: async (args) => {
+      execute: async (args, exec) => {
         const cfg = live();
         if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
         const handle = handleFor(cfg);
@@ -1849,6 +1908,7 @@ function apply(ctx, config) {
             query: String(args.text),
             limit: 5,
             includeSensitive: true,
+            sessionId: sessionOf(exec)?.id ?? null,
             vectorProvider: await withKey(providersOf(cfg).embedding),
           });
           const live = found.items.filter((fact) => fact.status !== "conflict");
@@ -1916,6 +1976,8 @@ function apply(ctx, config) {
         properties: {
           entity: { type: "string", description: "Subject name to narrow the timeline to, e.g. a project, host or service." },
           predicate: { type: "string", description: "Property word to narrow to, e.g. 改动内容 or 部署." },
+          query: { type: "string", description: "Keyword filter over the event value and predicate (LIKE, not full-text)." },
+          scope: { type: "string", description: "Visibility scope; defaults to global (global + this session after M-28)." },
           since: { type: "string", description: "ISO date/time lower bound on when it happened (inclusive)." },
           until: { type: "string", description: "ISO date/time upper bound on when it happened (inclusive)." },
           limit: { type: "number", description: "Rows to return, 1-200 (default 20)." },
@@ -1950,14 +2012,19 @@ function apply(ctx, config) {
         render: (_args, value) => textResult(value),
       },
       isConcurrencySafe: true,
-      execute: (args) => {
+      execute: (args, exec) => {
         const cfg = live();
         if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
         const handle = handleFor(cfg);
         if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        const session = sessionOf(exec);
+        const scopes = args?.scope ? null : ["global", ...(session?.id ? [`session:${session.id}`] : [])];
         const events = handle.store.listEvents({
           entity: args?.entity ? String(args.entity) : null,
           predicate: args?.predicate ? String(args.predicate) : null,
+          query: args?.query ? String(args.query) : null,
+          scope: args?.scope ? String(args.scope) : null,
+          scopes,
           since: args?.since ? String(args.since) : null,
           until: args?.until ? String(args.until) : null,
           limit: args?.limit,
@@ -1982,6 +2049,7 @@ function apply(ctx, config) {
           id: { type: "string", description: "To-do id from action='list'." },
           entity: { type: "string", description: "Narrow the list to one subject." },
           status: { type: "string", enum: ["open", "done", "dropped", "all"], description: "Which to-dos to list (default open)." },
+          scope: { type: "string", description: "Exact visibility scope; omit for global + this session." },
           limit: { type: "number", description: "Rows to return, 1-200 (default 20)." },
         },
       },
@@ -2015,24 +2083,28 @@ function apply(ctx, config) {
         render: (_args, value) => textResult(value),
       },
       isConcurrencySafe: false,
-      execute: (args) => {
+      execute: (args, exec) => {
         const cfg = live();
         if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
         const handle = handleFor(cfg);
         if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
         const store = handle.store;
+        const session = sessionOf(exec);
+        const scopes = args?.scope ? null : ["global", ...(session?.id ? [`session:${session.id}`] : [])];
         const action = String(args?.action ?? "list");
         if (action !== "list") {
           const id = String(args?.id ?? "").trim();
           if (id === "") return { outcome: "refused", message: `action='${action}' 需要 id（先用 action='list' 取）。` };
           const closed = store.closeIntent({ id, action });
           if (closed.status !== "ok") return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
-          const todo = store.listIntents({ status: "all", limit: 200 }).find((row) => row.id === id);
+          const todo = store.listIntents({ status: "all", scope: args?.scope ? String(args.scope) : null, scopes, limit: 200 }).find((row) => row.id === id);
           return { outcome: "ok", message: closed.intentStatus === "done" ? "待办已完成。" : "待办已放弃。", todos: todo ? [todo] : [] };
         }
         const todos = store.listIntents({
           entity: args?.entity ? String(args.entity) : null,
           status: String(args?.status ?? "open"),
+          scope: args?.scope ? String(args.scope) : null,
+          scopes,
           limit: args?.limit,
         });
         if (todos.length === 0) return { outcome: "not_found", message: "没有匹配的待办。", todos: [] };
@@ -4385,6 +4457,8 @@ function apply(ctx, config) {
             value: fact.value,
             status: fact.status,
             evidenceLevel: fact.evidenceLevel,
+            evidenceKind: fact.evidenceKind ?? null,
+            evidenceMiss: fact.evidenceMiss ?? "",
             observedAt: fact.observedAt,
           })),
         })),
@@ -4477,6 +4551,8 @@ function apply(ctx, config) {
         status: fact.status,
         cardinality: fact.cardinality,
         evidenceLevel: fact.evidenceLevel,
+        evidenceKind: fact.evidenceKind ?? null,
+        evidenceMiss: fact.evidenceMiss ?? "",
         observedAt: fact.observedAt,
         scope: fact.scope,
         secret: handle.store.isSecretFact(fact.id),
@@ -5281,6 +5357,24 @@ function apply(ctx, config) {
 }
 
 
+
+/**
+ * M-28: the scope an automatic extraction writes under. The decision uses the
+ * SUBJECT'S EXISTING SCOPE SET, not whether the entity exists: the first write
+ * creates the entity, so an existence check would flip every later write in the
+ * same session to global and defeat the isolation. Exported for the scope test.
+ */
+export function deriveAutoScope(store, entityName, sessionId) {
+  if (!sessionId) return "global";
+  const own = `session:${sessionId}`;
+  const entityId = store.entityIdOf(entityName);
+  if (!entityId) return own;
+  const scopes = store.db
+    .prepare("SELECT DISTINCT scope FROM facts WHERE entity_id = ?")
+    .all(entityId)
+    .map((row) => String(row.scope));
+  return scopes.length === 0 || scopes.every((value) => value === own) ? own : "global";
+}
 // M-21c: rows written before the gate existed must move into the sink tables
 // once. Idempotent by construction (a moved row is `expired`, so a second run
 // finds nothing) and per-process guarded so the 60s timer does not rescan the

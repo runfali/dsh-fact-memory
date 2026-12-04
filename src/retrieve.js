@@ -122,6 +122,7 @@ export async function search(
     query,
     limit = DEFAULT_LIMIT,
     scope = null,
+    sessionId = null,
     includeHistory = false,
     includeSensitive = false,
     vectorProvider = null,
@@ -240,7 +241,15 @@ export async function search(
     // credential fact into the model's context through the fused list.
     if (!allowedStatus.has(fact.status)) continue;
     if (!fact.modelUseAllowed && !(includeSensitive && fact.privacyClass === "sensitive" && !store.isSecretFact(fact.id))) continue;
-    if (scope && fact.scope !== scope && fact.scope !== "global") continue;
+    // M-28: with no explicit scope the default view is global + THIS session;
+    // a caller without a session (background job, export, panel) sees global
+    // only. The old `if (scope && ...)` short-circuit let every session row
+    // through whenever no scope was passed.
+    const ownSession = sessionId ? `session:${String(sessionId)}` : null;
+    const visible = scope
+      ? fact.scope === scope || fact.scope === "global"
+      : fact.scope === "global" || (ownSession !== null && fact.scope === ownSession);
+    if (!visible) continue;
     items.push(fact);
   }
   if (fts.length === 0 && identifier.length === 0 && channels.vector === 0) degraded.push("no_match");
@@ -263,7 +272,24 @@ function observedDay(iso) {
   return match ? `${match[1]}-${match[2]}-${match[3]}` : "";
 }
 
-export function formatFact(fact, { withId = true, withDate = true } = {}) {
+/**
+ * The evidence tag shown after a value (plan §4.9). Old rows predate the
+ * evidence_kind column: explicit/confirmed read as the user's word, observed
+ * stays untagged (compatibility view), unverified is an inference. The almost
+ * 95% legacy `observed` rows therefore stay untagged by design, not by bug.
+ */
+function evidenceTag(fact) {
+  const kind = String(fact?.evidenceKind ?? "");
+  if (kind === "user_stated") return "[用户]";
+  if (kind === "tool_observed") return "[实测]";
+  if (kind === "assistant_asserted") return "[推断]";
+  const level = String(fact?.evidenceLevel ?? "");
+  if (level === "explicit_user" || level === "confirmed_user") return "[用户]";
+  if (level === "unverified") return "[推断]";
+  return "";
+}
+
+export function formatFact(fact, { withId = true, withDate = true, withEvidence = true } = {}) {
   const flags = [];
   if (fact.status === "conflict") flags.push("待确认冲突");
   if (fact.status === "scheduled") flags.push("未生效");
@@ -273,7 +299,8 @@ export function formatFact(fact, { withId = true, withDate = true } = {}) {
   const when = day === "" ? "" : ` · ${day}`;
   const folded = Number(fact.foldedCount ?? 0) > 0 ? ` · 共 ${Number(fact.foldedCount) + 1} 次` : "";
   const tail = withId ? ` 〔${String(fact.id).slice(0, 8)}〕` : "";
-  return `- ${fact.entity} · ${fact.predicate}: ${fact.value}${qualifiers}${when}${folded}${flags.length ? `（${flags.join("，")}）` : ""}${tail}`;
+  const tag = withEvidence ? evidenceTag(fact) : "";
+  return `- ${fact.entity} · ${fact.predicate}: ${fact.value}${qualifiers}${tag === "" ? "" : ` ${tag}`}${when}${folded}${flags.length ? `（${flags.join("，")}）` : ""}${tail}`;
 }
 
 /**
@@ -348,12 +375,12 @@ export function renderHits(items, { maxChars = 1200 } = {}) {
  * something", a real question goes through memory_search for the body, source
  * and date. Conflicting slots surface as "有待裁决" instead of a one-sided value.
  */
-export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, includeSensitive = false } = {}) {
+export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, includeSensitive = false, sessionId = null } = {}) {
   const rows = store.db
     .prepare(
       `SELECT e.id AS entity_id, e.name AS entity_name, e.scope AS entity_scope,
               f.id AS fact_id, f.predicate, f.status, f.evidence_level, f.updated_at,
-              f.privacy_class, f.model_use_allowed
+              f.scope AS fact_scope, f.privacy_class, f.model_use_allowed
          FROM facts f JOIN entities e ON e.id = f.entity_id
         WHERE f.status IN ('active','scheduled','conflict') AND ${visibleSql({ alias: "f", includeSensitive })}
         ORDER BY e.name COLLATE NOCASE, f.updated_at DESC`,
@@ -361,7 +388,11 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
     .all();
   const byEntity = new Map();
   const globalEntities = new Map();
+  // The directory has no session context, so it shows global rows only; an
+  // explicit sessionId (tests, future per-session assembly) adds that session.
+  const ownSession = sessionId ? `session:${String(sessionId)}` : null;
   for (const row of rows) {
+    if (row.fact_scope !== "global" && row.fact_scope !== ownSession) continue;
     const key = row.entity_id;
     let group = byEntity.get(key);
     if (!group) {

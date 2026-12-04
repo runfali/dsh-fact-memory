@@ -86,6 +86,27 @@ test("rendering is budgeted and each line keeps its id", async () => {
   store.close();
 });
 
+test("evidence tags follow the value, and the compatibility view is byte-identical", () => {
+  const base = {
+    id: "abcdef123456",
+    entity: "api",
+    predicate: "端口",
+    value: "8080",
+    observedAt: "2026-01-01T00:00:00.000Z",
+    status: "active",
+    evidenceLevel: "observed",
+    evidenceKind: null,
+  };
+  assert.match(formatFact({ ...base, evidenceKind: "tool_observed" }), /端口: 8080 \[实测\] · 2026-01-01/);
+  assert.match(formatFact({ ...base, evidenceKind: "assistant_asserted" }), /\[推断\]/);
+  assert.match(formatFact({ ...base, evidenceKind: "user_stated" }), /\[用户\]/);
+  assert.match(formatFact({ ...base, evidenceLevel: "explicit_user" }), /\[用户\]/);
+  assert.doesNotMatch(formatFact({ ...base, evidenceLevel: "observed" }), /\[/);
+  assert.equal(
+    formatFact({ ...base, evidenceKind: "tool_observed" }, { withEvidence: false }),
+    "- api · 端口: 8080 · 2026-01-01 〔abcdef12〕",
+  );
+});
 test("limit and scope are enforced", async () => {
   const store = seeded();
   assert.equal((await search(store, { query: "端口", limit: 1 })).items.length, 1);

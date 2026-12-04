@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { MemoryStore } from "../src/store.js";
 import { commitImport, exportFile, previewImport } from "../src/jsonl.js";
-import { runGateBackfill } from "../index.js";
+import { deriveAutoScope, runGateBackfill } from "../index.js";
+import { directoryEntries, search } from "../src/retrieve.js";
 
 const dirs = [];
 function fresh() {
@@ -37,6 +38,10 @@ test("an event is append-only and returns a write-shaped receipt", () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].value, EVENT.value);
   assert.equal(rows[0].evidenceLevel, "explicit_user");
+  assert.equal(store.listEvents({ entity: "svc", query: "登录" }).length, 1);
+  assert.equal(store.listEvents({ entity: "svc", query: "部署" }).length, 0);
+  assert.equal(store.listEvents({ entity: "svc", scope: "global" }).length, 1);
+  assert.equal(store.listEvents({ entity: "svc", scope: "session:x" }).length, 0);
   store.close();
 });
 
@@ -108,6 +113,33 @@ test("absorbing a subject reassigns its events and merges its open errands", () 
   store.close();
 });
 
+test("automatic scope is session-local until the subject crosses sessions", () => {
+  const { store } = fresh();
+  assert.equal(deriveAutoScope(store, "orders", "s1"), "session:s1");
+  const first = store.writeFact({ entity: { name: "orders", type: "project" }, predicate: "端口", value: "8123", cardinality: "single", scope: "session:s1" });
+  assert.equal(first.status, "inserted");
+  assert.equal(deriveAutoScope(store, "orders", "s1"), "session:s1", "same session stays local");
+  assert.equal(deriveAutoScope(store, "orders", "s2"), "global", "another session upgrades the subject");
+  store.writeFact({ entity: { name: "orders", type: "project" }, predicate: "环境", value: "staging", cardinality: "single", scope: "global" });
+  assert.equal(deriveAutoScope(store, "orders", "s1"), "global");
+  store.close();
+});
+
+test("a session fact is visible only to its own session, never to a background caller", async () => {
+  const { store } = fresh();
+  const entity = { name: "orders", type: "project" };
+  store.writeFact({ entity, predicate: "端口", value: "8123", cardinality: "single", scope: "session:s1" });
+  store.writeFact({ entity, predicate: "端口", value: "9000", cardinality: "single", scope: "global" });
+  const own = await search(store, { query: "端口", sessionId: "s1", limit: 5 });
+  assert.equal(own.items.length, 2);
+  const other = await search(store, { query: "端口", sessionId: "s2", limit: 5 });
+  assert.deepEqual(other.items.map((fact) => fact.value), ["9000"]);
+  const none = await search(store, { query: "端口", limit: 5 });
+  assert.deepEqual(none.items.map((fact) => fact.value), ["9000"]);
+  assert.equal(directoryEntries(store).length, 1, "the directory is a no-session surface: global only");
+  assert.equal(directoryEntries(store, { sessionId: "s1" }).length, 1);
+  store.close();
+});
 test("export and import carry events and intents as their own kinds", () => {
   const source = fresh();
   source.store.writeFact({ entity: { name: "api", type: "service" }, predicate: "端口", value: "8080", cardinality: "single" });

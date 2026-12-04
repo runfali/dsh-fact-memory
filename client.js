@@ -2470,6 +2470,9 @@ window.__ModuleLoader__.load({
       "page.status.superseded": "已被替代",
       "page.status.forgotten": "已遗忘",
       "page.evidence.explicit_user": "用户明说",
+      "page.evidenceKind.user_stated": "用户明说",
+      "page.evidenceKind.tool_observed": "工具实测",
+      "page.evidenceKind.assistant_asserted": "模型推断",
       "page.evidence.confirmed_user": "用户确认",
       "page.evidence.observed": "观察所得",
       "page.evidence.inferred": "推断",
@@ -2781,6 +2784,9 @@ window.__ModuleLoader__.load({
       "page.status.superseded": "superseded",
       "page.status.forgotten": "forgotten",
       "page.evidence.explicit_user": "user stated",
+      "page.evidenceKind.user_stated": "user stated",
+      "page.evidenceKind.tool_observed": "tool observed",
+      "page.evidenceKind.assistant_asserted": "assistant inferred",
       "page.evidence.confirmed_user": "user confirmed",
       "page.evidence.observed": "observed",
       "page.evidence.inferred": "inferred",
@@ -3909,6 +3915,10 @@ window.__ModuleLoader__.load({
             children: [
               jsx(TimeAgo, { iso: fact.observedAt, zone, t }),
               jsx("span", { className: "FM_pgDot" }),
+              fact.evidenceKind
+                ? jsx("span", { children: t(`page.evidenceKind.${fact.evidenceKind}`) })
+                : null,
+              fact.evidenceKind ? jsx("span", { className: "FM_pgDot" }) : null,
               jsx("span", { children: t(`page.evidence.${fact.evidenceLevel}`) }),
               jsx("span", { className: "FM_pgDot" }),
               jsx("span", { className: "FM_pgId", children: `#${String(fact.id).slice(0, 8)}` }),

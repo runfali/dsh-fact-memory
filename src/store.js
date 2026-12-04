@@ -1108,7 +1108,7 @@ export class MemoryStore {
   }
 
   /** Events newest first; the timeline tool is a thin wrapper over this. */
-  listEvents({ entity = null, predicate = null, since = null, until = null, limit = 50 } = {}) {
+  listEvents({ entity = null, predicate = null, query = null, scope = null, scopes = null, since = null, until = null, limit = 50 } = {}) {
     const where = [];
     const args = [];
     if (entity) {
@@ -1118,6 +1118,16 @@ export class MemoryStore {
       args.push(entityId);
     }
     if (predicate) { where.push("v.predicate = ?"); args.push(String(predicate)); }
+    if (query) {
+      const like = `%${String(query)}%`;
+      where.push("(v.value_text LIKE ? OR v.predicate LIKE ?)");
+      args.push(like, like);
+    }
+    if (scope) { where.push("v.scope = ?"); args.push(String(scope)); }
+    if (Array.isArray(scopes) && scopes.length > 0) {
+      where.push(`v.scope IN (${scopes.map(() => "?").join(",")})`);
+      args.push(...scopes.map(String));
+    }
     if (since) { where.push("datetime(v.occurred_at) >= datetime(?)"); args.push(String(since)); }
     if (until) { where.push("datetime(v.occurred_at) <= datetime(?)"); args.push(String(until)); }
     const sql = `SELECT v.*, e.name AS entity_name FROM fact_events v JOIN entities e ON e.id = v.entity_id`
@@ -1134,7 +1144,7 @@ export class MemoryStore {
   }
 
   /** To-dos, open by default, newest first. */
-  listIntents({ entity = null, status = "open", limit = 50 } = {}) {
+  listIntents({ entity = null, status = "open", scope = null, scopes = null, limit = 50 } = {}) {
     const where = [];
     const args = [];
     if (entity) {
@@ -1145,6 +1155,11 @@ export class MemoryStore {
     }
     const state = String(status ?? "").trim();
     if (state && state !== "all") { where.push("t.status = ?"); args.push(state); }
+    if (scope) { where.push("t.scope = ?"); args.push(String(scope)); }
+    if (Array.isArray(scopes) && scopes.length > 0) {
+      where.push(`t.scope IN (${scopes.map(() => "?").join(",")})`);
+      args.push(...scopes.map(String));
+    }
     const sql = `SELECT t.*, e.name AS entity_name FROM fact_intents t JOIN entities e ON e.id = t.entity_id`
       + (where.length ? ` WHERE ${where.join(" AND ")}` : "")
       + " ORDER BY t.created_at DESC LIMIT ?";
