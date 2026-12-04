@@ -2187,7 +2187,10 @@ window.__ModuleLoader__.load({
       ".FM_pgNebulaVignette{position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(125% 105% at 50% 46%,transparent 48%,rgba(0,0,0,.42) 82%,rgba(0,0,0,.7) 100%);opacity:.7}" +
       ".FM_pgNebulaStage[data-tone=light]{box-shadow:inset 0 0 0 1px rgba(20,28,60,.10),0 18px 48px rgba(20,28,60,.14)}" +
       ".FM_pgNebulaStage[data-tone=light] .FM_pgNebulaVignette{background:radial-gradient(125% 105% at 50% 46%,transparent 50%,rgba(2,4,10,.34) 84%,rgba(2,4,10,.58) 100%);opacity:.78}" +
-      ".FM_pgNebulaTip{position:absolute;z-index:7;pointer-events:none;transform:translate(-50%,calc(-100% - 10px));background:rgba(6,10,20,.9);color:#e8ecff;border:1px solid rgba(158,184,232,.18);border-radius:10px;padding:6px 10px;font-size:11px;line-height:1.45;white-space:nowrap;box-shadow:0 12px 32px rgba(0,0,0,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}" +
+      ".FM_pgNebulaEmpty{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center;pointer-events:none;background:radial-gradient(58% 46% at 50% 50%,rgba(4,8,16,.72),rgba(4,8,16,.14) 70%,transparent 100%)}" +
+            ".FM_pgNebulaEmpty p{margin:0;font-size:12px;line-height:1.5;color:rgba(224,234,252,.9)}" +
+            ".FM_pgNebulaEmpty p+p{font-size:11px;color:rgba(186,204,236,.62)}" +
+            ".FM_pgNebulaTip{position:absolute;z-index:7;pointer-events:none;transform:translate(-50%,calc(-100% - 10px));background:rgba(6,10,20,.9);color:#e8ecff;border:1px solid rgba(158,184,232,.18);border-radius:10px;padding:6px 10px;font-size:11px;line-height:1.45;white-space:nowrap;box-shadow:0 12px 32px rgba(0,0,0,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}" +
       ".FM_pgNebulaTip b{font-weight:600;color:#fff}" +
       ".FM_pgNebulaTip span{color:rgba(170,190,224,.72);margin-left:6px}" +
       "@media (max-width:720px){.FM_pgNebulaStage{height:clamp(360px,52vh,480px)}.FM_pgNebulaHint{display:none}.FM_pgNebulaBar{top:8px;right:8px}.FM_pgNebulaFoot{left:10px;bottom:9px}}" +
@@ -4500,10 +4503,16 @@ window.__ModuleLoader__.load({
         return shader;
       }
       function program(vertexSource, fragmentSource) {
+        const vertex = compile(gl.VERTEX_SHADER, vertexSource);
+        const fragment = compile(gl.FRAGMENT_SHADER, fragmentSource);
         const result = gl.createProgram();
-        gl.attachShader(result, compile(gl.VERTEX_SHADER, vertexSource));
-        gl.attachShader(result, compile(gl.FRAGMENT_SHADER, fragmentSource));
+        gl.attachShader(result, vertex);
+        gl.attachShader(result, fragment);
         gl.linkProgram(result);
+        // Once linked, the program keeps what it needs; the standalone shader
+        // objects are no longer useful and would otherwise live until context loss.
+        gl.deleteShader(vertex);
+        gl.deleteShader(fragment);
         if (!gl.getProgramParameter(result, gl.LINK_STATUS)) throw new Error("nebula program: " + gl.getProgramInfoLog(result));
         return result;
       }
@@ -4828,32 +4837,41 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * One definition of the layout's centre and 90th-percentile radius. The
+       * camera and the gas must agree: a lopsided cluster whose gas is still
+       * generated around the world origin reads as two separate objects.
+       */
+      function nebulaExtent(nodes) {
+        let cx = 0;
+        let cy = 0;
+        let cz = 0;
+        for (const node of nodes) {
+          cx += node.x;
+          cy += node.y;
+          cz += node.z;
+        }
+        const count = Math.max(1, nodes.length);
+        cx /= count;
+        cy /= count;
+        cz /= count;
+        const radii = nodes
+          .map((node) => Math.hypot(node.x - cx, node.y - cy, node.z - cz))
+          .sort((left, right) => left - right);
+        return { cx, cy, cz, radius: Math.max(1, radii[Math.floor(radii.length * 0.9)] || 1) };
+      }
+
       function fitCamera(instant) {
         // Fit the 90th percentile, not the single furthest straggler: one outlier
         // should bleed off-frame, not shrink the whole constellation to a marble.
         // The layout's centroid is the visual centre; looking at world origin
         // would park a lopsided cluster in a corner.
-        let cx = 0;
-        let cy = 0;
-        let cz = 0;
-        for (const node of state.nodes) {
-          cx += node.x;
-          cy += node.y;
-          cz += node.z;
-        }
-        const count = Math.max(1, state.nodes.length);
-        cx /= count;
-        cy /= count;
-        cz /= count;
-        const radii = state.nodes
-          .map((node) => Math.hypot(node.x - cx, node.y - cy, node.z - cz))
-          .sort((left, right) => left - right);
-        const radius = Math.max(1, radii[Math.floor(radii.length * 0.9)] || 1);
-        const distance = nebulaClamp((radius / Math.tan(NEBULA_FOV / 2)) * 0.84, 400, 14000);
+        const extent = nebulaExtent(state.nodes);
+        const distance = nebulaClamp((extent.radius / Math.tan(NEBULA_FOV / 2)) * 0.84, 400, 14000);
         state.cam.dist = distance;
-        state.cam.tx = cx;
-        state.cam.ty = cy;
-        state.cam.tz = cz;
+        state.cam.tx = extent.cx;
+        state.cam.ty = extent.cy;
+        state.cam.tz = extent.cz;
         state.needDraw = true;
       }
 
@@ -4879,6 +4897,13 @@ window.__ModuleLoader__.load({
         state.nodes = nodes;
         state.edges = edges;
         state.byId = byId;
+        if (state.hover !== null && typeof settings.onHover === "function") {
+          try {
+            settings.onHover(null);
+          } catch (_error) {
+            /* a host callback must never stop a data refresh */
+          }
+        }
         state.hover = null;
         state.layout.running = nodes.length > 1;
         state.layout.alpha = 0.95;
@@ -4886,7 +4911,10 @@ window.__ModuleLoader__.load({
         // 600 nodes cost ~180k pair computations per step; 150 steps keeps the
         // first paint under a fifth of a second and still settles the shape.
         state.layout.ticks = nodes.length >= 300 ? 150 : 260;
-        state.layout.cacheKey = (data && data.cacheKey) || layoutSignature(data || {});
+        // The supplied key identifies the data; the version identifies the layout
+        // algorithm. A renderer change must not restore positions produced by the
+        // previous algorithm just because the node set is unchanged.
+        state.layout.cacheKey = "nb" + NEBULA_LAYOUT_VERSION + ":" + ((data && data.cacheKey) || layoutSignature(data || {}));
         state.layout.signature = layoutSignature(data || {});
         state.layoutDone = false;
         state.clouds = [];
@@ -5057,8 +5085,8 @@ window.__ModuleLoader__.load({
       function buildClouds() {
         const nodes = state.nodes;
         if (nodes.length < 2) return;
-        const radii = nodes.map((node) => Math.hypot(node.x, node.y, node.z)).sort((left, right) => left - right);
-        const radius = Math.max(220, radii[Math.floor(radii.length * 0.9)] || 1);
+        const { cx, cy, cz, radius: extentRadius } = nebulaExtent(nodes);
+        const radius = Math.max(220, extentRadius);
         let seed = 2166136261;
         const key = state.layout.cacheKey || "nebula";
         for (let index = 0; index < key.length; index++) seed = Math.imul(seed ^ key.charCodeAt(index), 16777619) >>> 0;
@@ -5079,9 +5107,9 @@ window.__ModuleLoader__.load({
           const progress = (index + 0.5) / count;
           const angle = arm * ((Math.PI * 2) / 3) + progress * 3.8 + (random() - 0.5) * 0.7;
           const distance = radius * (0.14 + 0.84 * Math.sqrt((index + random()) / count));
-          const x = Math.cos(angle) * distance;
-          const z = Math.sin(angle) * distance;
-          const y = (random() - 0.5) * radius * 0.22;
+          const x = cx + Math.cos(angle) * distance;
+          const z = cz + Math.sin(angle) * distance;
+          const y = cy + (random() - 0.5) * radius * 0.22;
           let nearest = null;
           let best = Infinity;
           for (const node of nodes) {
@@ -5114,17 +5142,17 @@ window.__ModuleLoader__.load({
         // A soft galactic core: not a node, not a ring, just the brightest patch
         // of gas the eye should land on first.
         clouds.push({
-          x: 0,
-          y: 0,
-          z: 0,
+          x: cx,
+          y: cy,
+          z: cz,
           size: radius * 2.4,
           color: [0.52, 0.52, 0.66],
           alpha: 0.2,
         });
         clouds.push({
-          x: radius * 0.12,
-          y: 0,
-          z: -radius * 0.06,
+          x: cx + radius * 0.12,
+          y: cy,
+          z: cz - radius * 0.06,
           size: radius * 1.5,
           color: [0.55, 0.42, 0.44],
           alpha: 0.14,
@@ -5774,6 +5802,7 @@ window.__ModuleLoader__.load({
             for (const buffer of Object.values(buffers)) gl.deleteBuffer(buffer);
             gl.deleteProgram(nodeProgram);
             gl.deleteProgram(edgeProgram);
+            gl.deleteProgram(cloudProgram);
           } catch (_error) {
             /* a lost context cannot be cleaned up, and does not need to be */
           }
@@ -6001,6 +6030,10 @@ window.__ModuleLoader__.load({
         });
       }
       const truncated = data && data.truncated ? data.truncated : null;
+      // A loaded projection can legitimately contain no nodes (unknown subject,
+      // empty store). Keep the stage mounted so the renderer effect keeps its
+      // canvas refs; the message overlays the starfield instead of replacing it.
+      const empty = nodes.length === 0;
       return jsxs("div", {
         className: "FM_pgNebula",
         children: [
@@ -6052,6 +6085,15 @@ window.__ModuleLoader__.load({
                 },
               }),
               jsx("div", { className: "FM_pgNebulaVignette" }),
+              empty
+                ? jsxs("div", {
+                    className: "FM_pgNebulaEmpty",
+                    children: [
+                      jsx("p", { children: t("page.graph.empty") }),
+                      jsx("p", { children: t("page.graph.emptyHint") }),
+                    ],
+                  })
+                : null,
               jsx("p", {
                 className: "FM_pgNebulaFoot",
                 children: t("page.graph.nebulaCounts", { nodes: nodes.length, edges: edges.length }),
