@@ -24,9 +24,10 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
-          if npm view "dsh-fact-memory@$VERSION" version >/dev/null 2>&1; then
-            echo "dsh-fact-memory@$VERSION is already published - skipping."
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already published - skipping."
             exit 0
           fi
           npm publish --access public
