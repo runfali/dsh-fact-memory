@@ -1,0 +1,32 @@
+name: publish-npm
+
+# Publishes on every push to main, but only when package.json carries a version
+# that npm does not have yet: re-publishing an existing version is a hard 409,
+# so the version number in the commit is the release trigger.
+on:
+  push:
+    branches: [main]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - run: npm ci
+      - run: npm test
+      - name: Publish when the version is new
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "dsh-fact-memory@$VERSION" version >/dev/null 2>&1; then
+            echo "dsh-fact-memory@$VERSION is already published - skipping."
+            exit 0
+          fi
+          npm publish --access public

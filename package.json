@@ -45,6 +45,14 @@
     "sqlite"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/runfali/dsh-fact-memory.git"
+  },
+  "homepage": "https://github.com/runfali/dsh-fact-memory#readme",
+  "bugs": {
+    "url": "https://github.com/runfali/dsh-fact-memory/issues"
+  },
   "engines": {
     "node": ">=22.13"
   },
