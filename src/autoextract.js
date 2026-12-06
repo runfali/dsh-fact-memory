@@ -178,7 +178,9 @@ export function buildExtractPrompt({
     "【待抽取文本】",
     String(text ?? ""),
     "",
-    `最多输出 ${maxFacts} 条。只输出一个 JSON 对象，形如 {"facts":[{"entity":"","entityType":"project","predicate":"","value":"","confidence":0.0,"quote":"原文逐字片段"}]}；没有就输出 {"facts":[]}。`,
+    `最多输出 ${maxFacts} 条；候选超过上限时均匀覆盖全文各段，不要只取开头的几条。只输出一个 JSON 对象，形如 {"facts":[{"entity":"","entityType":"project","predicate":"","value":"","confidence":0.0,"quote":"原文逐字片段"}]}；没有就输出 {"facts":[]}。`,
+    "\n【拆分要求】同一轮回答里若包含多条彼此独立的事实（不同属性名），必须逐条分别列出，不得为了简洁合并、也不得只保留其中最显眼的一条。",
+    "【主语缺失】若同一轮的问句和答句都没有写出主体，entity 写 unknown，不要用 user 或上一轮的实体顶替。",
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -349,12 +351,68 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
 }
 
 /**
+ * Render a transcript as question/answer pairs before packing it. The extractor
+ * has to name the subject of every fact; on a flat transcript an answer that
+ * drops its subject ("没动，uname -r 还是 5.15") gets bound to whichever noun was
+ * mentioned last. Marking asker and answerer keeps each turn a closed context.
+ */
+export function pairTranscript(items) {
+  const list = (Array.isArray(items) ? items : [])
+    // `raw` is the message before the extractor's "用户：/助手：" prefix; pairing
+    // supplies its own labels, so using `text` here would double them.
+    .map((item) => ({ item, text: String(item?.raw || item?.text || "").trim() }))
+    .filter((entry) => entry.text !== "");
+  const out = [];
+  let round = 0;
+  let current = null;
+  const flush = () => {
+    if (current === null) return;
+    const lines = [];
+    if (current.ask !== "") lines.push(`问：${current.ask}`);
+    if (current.answer !== "") lines.push(`答：${current.answer}`);
+    if (lines.length > 0) {
+      // The round number is what keeps the model from carrying a subject across
+      // turns: without it the transcript reads as one stream and an answer that
+      // dropped its subject inherits the last noun mentioned.
+      // parts keeps who said each half: a merged turn is one item, but a quote
+      // still has to resolve to the speaker it came from.
+      out.push({ ...current.first, text: `【第${current.round}轮】\n${lines.join("\n")}`, parts: current.parts });
+    }
+    current = null;
+  };
+  for (const { item, text } of list) {
+    if (item?.role === "user") {
+      flush();
+      round += 1;
+      current = { round, ask: text, answer: "", first: item, parts: [{ role: "user", text }] };
+    } else if (item?.role === "assistant") {
+      if (current === null) {
+        round += 1;
+        current = { round, ask: "", answer: text, first: item, parts: [{ role: "assistant", text }] };
+      } else {
+        current.answer = current.answer === "" ? text : `${current.answer}\n${text}`;
+        current.parts.push({ role: "assistant", text });
+      }
+    } else {
+      // No role (pasted text): keep the line as its own block.
+      flush();
+      round += 1;
+      out.push({ ...item, text });
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
  * Split long text into extraction chunks. Each chunk keeps the whole user message
  * it came from; the caller advances the cursor only past included messages.
  */
-export function packChunks(items, { maxChars = 24_000 } = {}) {
+export function packChunks(items, { maxChars = 24_000, separator = "\n---\n" } = {}) {
   const chunks = [];
-  const SEP = "\n---\n";
+  // A paired transcript reads better as blank-line separated turns than as
+  // "---" ruled sections, so the separator is the caller's call.
+  const SEP = String(separator ?? "\n---\n");
   // One pasted log must not become one enormous prompt: a single message is cut
   // at the same budget as a whole chunk, with a marker saying so.
   const limit = Number(maxChars) > 0 ? Number(maxChars) : 24_000;
@@ -531,8 +589,13 @@ export function splitText(text, maxChars = 24_000) {
   let rest = source;
   while (rest.length > limit) {
     const window = rest.slice(0, limit);
-    const cut = Math.max(window.lastIndexOf("\n\n"), window.lastIndexOf("\n"), window.lastIndexOf("。"));
-    const at = cut > limit * 0.4 ? cut + 1 : limit;
+    // A paired transcript must not be cut between 问 and 答: the answer then loses
+    // the question that gave it its subject. Prefer a round boundary when the
+    // window holds one; fall back to the old newline/period rule.
+    const roundCut = window.lastIndexOf("\n\n【第");
+    const plainCut = Math.max(window.lastIndexOf("\n\n"), window.lastIndexOf("\n"), window.lastIndexOf("。"));
+    const cut = roundCut > limit * 0.4 ? roundCut + 2 : plainCut > limit * 0.4 ? plainCut + 1 : limit;
+    const at = cut;
     parts.push(rest.slice(0, at));
     rest = rest.slice(at);
   }

@@ -78,6 +78,7 @@ import {
   mergeCandidates,
   normalizeCandidates,
   packChunks,
+  pairTranscript,
   parseExtraction,
   parseMerge,
   shouldExtract,
@@ -192,8 +193,12 @@ const Config = z
     extractDelayMs: z.number().min(0).max(600000).step(100).default(5000),
     /** Below this confidence a candidate becomes a proposal, never a fact. */
     extractConfidenceMin: z.number().min(0).max(1).step(0.05).default(0.6),
-    /** New user text per extraction call (~8000 tokens at 3 chars/token). */
-    extractMaxChars: z.number().min(500).max(200000).step(500).default(24000),
+    /** New user text per extraction call (~4000 tokens at 3 chars/token). Smaller
+     *  segments keep dense text from hitting the per-segment fact ceiling. */
+    extractMaxChars: z.number().min(500).max(200000).step(500).default(12000),
+    /** Facts one segment may yield. 8 starved real sessions: 52% of measured
+     *  passes capped out. 16 covers the p90 segment without touching max_tokens. */
+    extractMaxFacts: z.number().min(4).max(24).step(1).default(16),
     extractThinking: z.boolean().default(false),
     /**
      * Host extraction model, "provider/model". Empty follows the session's own
@@ -2501,7 +2506,20 @@ function apply(ctx, config) {
     const needle = normaliseForQuote(quote);
     if (needle === "") return null;
     for (const item of items ?? []) {
-      if (normaliseForQuote(item.text).includes(needle)) return item;
+      if (!normaliseForQuote(item.text).includes(needle)) continue;
+      // A paired turn is one item holding both sides; the quote still resolves to
+      // whoever actually said it. A quote that spans both sides (the model often
+      // copies the question along with the answer) is attributed to where it ends:
+      // the answer is the claim.
+      const parts = Array.isArray(item.parts) ? item.parts : [];
+      let speaker = null;
+      for (const line of String(quote ?? "").split("\n")) {
+        const lineNeedle = normaliseForQuote(String(line).replace(/^(?:问|答|用户|助手)\s*[:：]\s*/, ""));
+        if (lineNeedle === "") continue;
+        const hit = parts.find((part) => normaliseForQuote(part.text).includes(lineNeedle));
+        if (hit) speaker = hit;
+      }
+      return speaker ? { ...item, role: speaker.role } : item;
     }
     return null;
   };
@@ -2805,6 +2823,7 @@ function apply(ctx, config) {
           knownPredicates: hints.knownPredicates,
           entityPredicates: hints.entityPredicates,
           sessionSubject,
+          maxFacts: Number(cfg.extractMaxFacts ?? 12),
         }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
         ...effortArgs(cfg),
@@ -2911,7 +2930,7 @@ function apply(ctx, config) {
    * like a multi-chunk pass.
    */
   const extractFromText = async ({ store, sessionId, text, refs = [], cfg, force = false }) => {
-    const parts = splitText(text, Number(cfg.extractMaxChars ?? 24_000)).slice(0, 4);
+    const parts = splitText(text, Number(cfg.extractMaxChars ?? 12_000)).slice(0, 4);
     // One decision for the pasted text, for the same reason as a turn range: a
     // signal in part 1 must not make parts 2..n silently skipped. A human who
     // pressed the button already decided: the prefilter is for background passes,
@@ -3036,7 +3055,13 @@ function apply(ctx, config) {
       });
       return { status: "skipped", reason: "no_user_text" };
     }
-    const chunks = packChunks(items, { maxChars: Number(cfg.extractMaxChars ?? 24_000) });
+    // Pairing each turn keeps a question with its answer: on a flat transcript an
+    // elliptical reply ("没动，uname -r 还是 5.15") is attributed to the last noun
+    // mentioned instead of to the real subject.
+    const chunks = packChunks(pairTranscript(items), {
+      maxChars: Number(cfg.extractMaxChars ?? 12_000),
+      separator: "\n\n",
+    });
     // A pass covers a few chunks so one long turn is not split across several
     // model rounds; the rest waits for the next pass.
     const perPass = Math.max(1, Math.min(4, Number(cfg.extractChunksPerPass ?? 2)));
@@ -3054,7 +3079,12 @@ function apply(ctx, config) {
     const snapshot = {
       fromSeq,
       toSeq: nextSeq,
-      messages: batch.reduce((sum, chunk) => sum + chunk.items.length, 0),
+      // Paired turns are one item per round, so counting items would report rounds
+      // as messages; parts is the real message count.
+      messages: batch.reduce(
+        (sum, chunk) => sum + chunk.items.reduce((n, item) => n + Math.max(1, (item.parts ?? []).length), 0),
+        0,
+      ),
       chars: batchText.length,
       chunks: batch.length,
       hash: sha256(batchText).slice(0, 16),
@@ -3156,8 +3186,15 @@ function apply(ctx, config) {
       const pool = { user: [], assistant: [] };
       for (const chunk of batch) {
         for (const item of chunk.items) {
-          if (item.role === "user") pool.user.push(item.raw);
-          else if (item.role === "assistant") pool.assistant.push(item.raw);
+          // A paired turn is one item carrying both sides; read its parts so the
+          // assistant's words still reach the grader instead of being dropped.
+          const parts = Array.isArray(item.parts) && item.parts.length > 0
+            ? item.parts
+            : [{ role: item.role, text: item.raw }];
+          for (const part of parts) {
+            if (part.role === "user") pool.user.push(part.text);
+            else if (part.role === "assistant") pool.assistant.push(part.text);
+          }
         }
       }
       const graded = gradePass(anchored, {

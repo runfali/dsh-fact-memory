@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../index.js";
 import { MemoryStore } from "../src/store.js";
-import { MERGE_SCHEMA, buildExtractPrompt, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
+import { MERGE_SCHEMA, buildExtractPrompt, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, pairTranscript, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
 import { callCustomText } from "../src/llm.js";
 
 const dirs = [];
@@ -108,6 +108,50 @@ test("chunks keep whole messages and split on the budget", () => {
   assert.equal(chunks.length, 2);
   assert.deepEqual(chunks[0].items.map((item) => item.seq), [1]);
   assert.deepEqual(chunks[1].items.map((item) => item.seq), [2, 3]);
+});
+
+test("a transcript is paired into question and answer turns", () => {
+  const items = pairTranscript([
+    { seq: 1, role: "user", text: "端口是多少？" },
+    { seq: 2, role: "assistant", text: "8090" },
+    { seq: 3, role: "user", text: "   " },
+    { seq: 4, role: "system", text: "原文" },
+  ]);
+  assert.deepEqual(items.map((item) => item.text), ["【第1轮】\n问：端口是多少？\n答：8090", "原文"]);
+  assert.equal(items[0].seq, 1);
+  // parts is what lets a later stage tell who said which half of the turn.
+  assert.deepEqual(items[0].parts, [
+    { role: "user", text: "端口是多少？" },
+    { role: "assistant", text: "8090" },
+  ]);
+});
+
+test("a paired transcript is split on a round boundary, not between question and answer", () => {
+  const round = (n) => `【第${n}轮】\n问：第${n}个问题？\n答：第${n}个回答。`;
+  const text = [round(1), round(2), round(3)].join("\n\n");
+  const parts = splitText(text, 40);
+  assert.ok(parts.length > 1, "the text did not need splitting");
+  assert.ok(parts[1].startsWith("【第2轮】"), `the cut landed inside a turn: ${parts[1].slice(0, 20)}`);
+});
+
+test("pairing reads the message body, not the extractor's role prefix", () => {
+  const items = pairTranscript([
+    { seq: 1, role: "user", text: "用户：端口是多少？", raw: "端口是多少？" },
+    { seq: 2, role: "assistant", text: "助手：8090", raw: "8090" },
+  ]);
+  assert.equal(items[0].text, "【第1轮】\n问：端口是多少？\n答：8090");
+});
+
+test("packed chunks honour the caller's separator", () => {
+  const chunks = packChunks(
+    [
+      { seq: 1, role: "user", text: "问：甲" },
+      { seq: 2, role: "assistant", text: "答：乙" },
+    ],
+    { maxChars: 200, separator: "\n\n" },
+  );
+  assert.equal(chunks.length, 1);
+  assert.equal(chunks[0].text, "问：甲\n\n答：乙");
 });
 
 // ── host context double ─────────────────────────────────────────────────
@@ -448,7 +492,7 @@ test("the model pass never reads a transcript prompt, but does read the reply", 
   await until(async () => llm.calls.length > 0);
   const prompt = llm.calls[0].messages[0].content[0].text;
   assert.doesNotMatch(prompt, /USER:|ASSISTANT:|首轮开发完成/, "the compaction transcript is not conversation");
-  assert.match(prompt, /助手：已确认/, "the assistant's own report is read");
+  assert.match(prompt, /答：已确认/, "the assistant's own report is read");
   await until(async () => ["ok", "skipped"].includes((await status(ctx)).extraction.lastRun?.status));
   const store = MemoryStore.open({ dataDir });
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts").get().n, 0);
@@ -640,8 +684,8 @@ test("a fact in the assistant's report is extracted even when the user only aske
   ctx.__sessionEvent(session, turnEnd(1, events.length));
   await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
   const prompt = llm.calls[0].messages[0].content[0].text;
-  assert.match(prompt, /用户：帮我看下/, "the user's instruction is kept as context");
-  assert.match(prompt, /助手：查到了/, "the assistant's report is read too");
+  assert.match(prompt, /问：帮我看下/, "the user's instruction is kept as context");
+  assert.match(prompt, /答：查到了/, "the assistant's report is read too");
   const store = MemoryStore.open({ dataDir });
   const row = store.db
     .prepare("SELECT e.name AS entity, f.predicate AS predicate, f.value_text AS value FROM facts f JOIN entities e ON e.id = f.entity_id")
@@ -652,6 +696,40 @@ test("a fact in the assistant's report is extracted even when the user only aske
     .prepare("SELECT s.role AS role FROM fact_sources s JOIN facts f ON f.id = s.fact_id LIMIT 1")
     .get();
   assert.equal(source?.role, "assistant", "the trail says who actually said it");
+  store.close();
+  ctx.__dispose();
+});
+
+test("a quote that spans the question and the answer is filed under the answer", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      {
+        entity: "orders",
+        entityType: "service",
+        predicate: "端口",
+        value: "8123",
+        cardinality: "single",
+        confidence: 0.9,
+        quote: "帮我看下订单服务跑在哪个端口\n答：查到了，订单服务的端口是 8123",
+      },
+    ],
+  });
+  const llm = scriptedLlm([answer]);
+  const { ctx, dataDir } = boot({ llm });
+  const events = [userEvent("m1", "帮我看下订单服务跑在哪个端口"), assistantEvent("查到了，订单服务的端口是 8123")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+  const store = MemoryStore.open({ dataDir });
+  const source = store.db
+    .prepare("SELECT s.role AS role FROM fact_sources s JOIN facts f ON f.id = s.fact_id LIMIT 1")
+    .get();
+  assert.equal(source?.role, "assistant", "the claim is what the answer said, not what the question asked");
   store.close();
   ctx.__dispose();
 });
