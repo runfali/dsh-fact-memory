@@ -26,8 +26,13 @@ jobs:
         run: |
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
-          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
-            echo "$NAME@$VERSION is already published - skipping."
+          URL_PATH=$(node -p "encodeURIComponent(process.env.NAME)")
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$URL_PATH/$VERSION")
+          echo "registry status for $NAME@$VERSION: $STATUS"
+          # The registry, not the npm CLI's exit code, decides: npm view exits 0 for a
+          # missing package on some versions, which silently skipped every publish.
+          if [ "$STATUS" = "200" ]; then
+            echo "$NAME@$VERSION already exists - skipping."
             exit 0
           fi
           npm publish --access public
