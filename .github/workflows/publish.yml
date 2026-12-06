@@ -20,13 +20,17 @@ jobs:
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
       - run: npm test
+      - name: Show which account the token belongs to
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm whoami
       - name: Publish when the version is new
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
-          URL_PATH=$(node -p "encodeURIComponent(process.env.NAME)")
+          URL_PATH=$(node -p "encodeURIComponent(require('./package.json').name)")
           STATUS=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$URL_PATH/$VERSION")
           echo "registry status for $NAME@$VERSION: $STATUS"
           # The registry, not the npm CLI's exit code, decides: npm view exits 0 for a
