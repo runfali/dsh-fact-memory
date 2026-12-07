@@ -66,6 +66,8 @@ import { backfillSessions } from "./src/backfill.js";
 import { applyProposal, createProposal, getProposal, listProposals, pruneProposal, rejectProposal, reviseProposal } from "./src/proposals.js";
 import { edgeFacts, graphNeighborhood, graphNebula, graphStats } from "./src/graph.js";
 import { calibrate, embeddingFingerprint, indexVectors, rerankFingerprint, saveCalibration } from "./src/semantic.js";
+import { languageDirective, languageSample, sourceLanguage } from "./src/lang.js";
+import { pick, resolveLanguage } from "./src/i18n.js";
 import {
   EXTRACT_SCHEMA,
   EXTRACT_SYSTEM,
@@ -139,6 +141,13 @@ const Config = z
   .object({
     /** Data directory; empty means `<DSH_HOME>/fact-memory`. Shown absolute in the panel. */
     dataDir: z.string().default(""),
+    /**
+     * Language of everything the model reads: directory, reminder, receipts and
+     * errors. The host exposes no UI locale to server-side plugins, so this is a
+     * deliberate choice rather than an automatic one; extracted facts always
+     * follow the source text and ignore this key.
+     */
+    outputLanguage: z.string().default("zh"),
     /** Inject the budgeted directory into every request's dynamic context. */
     injectDirectory: z.boolean().default(true),
     /** Directory budget in tokens (converted to characters conservatively). */
@@ -1077,13 +1086,18 @@ function apply(ctx, config) {
           if (cfg.enabled === false) return "";
           if (cfg.injectDirectory === false) return "";
           const handle = handleFor(cfg);
-          if (!handle.store) return `【事实记忆】不可用：${handle.error}`;
+          if (!handle.store) {
+            return resolveLanguage(cfg) === "en"
+              ? `[FACT MEMORY] unavailable: ${handle.error}`
+              : `【事实记忆】不可用：${handle.error}`;
+          }
           try {
             return buildDirectory(handle.store, {
               tokenBudget: Number(cfg.directoryBudget ?? 800),
               maxPredicates: Number(cfg.directoryMaxPredicates ?? 4),
               footerNames: Number(cfg.directoryFooterNames ?? 5),
               includeSensitive: safetyOf(cfg).sensitiveModelVisible,
+              lang: resolveLanguage(cfg),
             }).text;
           } catch (error) {
             warn(ctx, `dsh-fact-memory: directory failed: ${oneLine(error)}`);
@@ -1235,6 +1249,7 @@ function apply(ctx, config) {
       : "fact";
 
   const writeFactRecord = ({ store, actor, input, source }) => {
+    const lang = resolveLanguage(live());
     const entityName = String(input.entity?.name ?? input.entity ?? "").trim();
     const predicate = String(input.predicate ?? "").trim();
     const value = String(input.value ?? "").trim();
@@ -1276,7 +1291,12 @@ function apply(ctx, config) {
 
     const claimKey = claimKeyOf({ entityName, predicate, qualifiers, value });
     if (store.isTombstoned({ namespace: actor, claimKey })) {
-      return { outcome: "refused", message: "这条事实曾被遗忘（墓碑仍在），不会自动写回。确需恢复请先在设置页解除抑制。" };
+      return {
+        outcome: "refused",
+        message: pick(lang,
+          "这条事实曾被遗忘（墓碑仍在），不会自动写回。确需恢复请先在设置页解除抑制。",
+          "This fact was forgotten and its tombstone still stands, so it will not be written back automatically. Lift the tombstone in the settings page if it really must return."),
+      };
     }
     const canonical = JSON.stringify([entityName, predicate, value, cardinality, scope, qualifiers, input.validFrom ?? null]);
     const fingerprint = sha256(canonical);
@@ -1289,7 +1309,10 @@ function apply(ctx, config) {
       baseGeneration: store.meta.generation,
     });
     if (begun.status === "collision") {
-      return { outcome: "conflict", message: "同一操作键下已有不同内容，已拒绝写入。" };
+      return {
+        outcome: "conflict",
+        message: pick(lang, "同一操作键下已有不同内容，已拒绝写入。", "A different payload already holds this operation key; the write was refused."),
+      };
     }
     if (begun.status === "replay") {
       const stored = begun.receipt && typeof begun.receipt === "object" ? begun.receipt : {};
@@ -1299,7 +1322,12 @@ function apply(ctx, config) {
       // instead of answering "receipt lost" forever.
       store.abortOperation(begun.operationId);
       begun = store.beginOperation({ operationKey, fingerprint, actor, action: "memory.write", baseGeneration: store.meta.generation });
-      if (begun.status !== "started") return { outcome: "pending", message: "上一次相同写入的回执已丢失，且无法重新开始。" };
+      if (begun.status !== "started") {
+        return {
+          outcome: "pending",
+          message: pick(lang, "上一次相同写入的回执已丢失，且无法重新开始。", "The receipt of the previous identical write was lost and the write cannot restart."),
+        };
+      }
     }
     try {
       const entityInput = { name: entityName, type: input.entity?.type ?? (entityName === "user" ? "person" : "project") };
@@ -1333,7 +1361,7 @@ function apply(ctx, config) {
               source,
             });
       const fact = result.fact;
-      const receipt = buildWriteReceipt({ ...result, category: sink });
+      const receipt = buildWriteReceipt({ ...result, category: sink }, lang);
       store.commitOperation({
         operationId: begun.operationId,
         operationKey,
@@ -1351,19 +1379,37 @@ function apply(ctx, config) {
     }
   };
 
-  function buildWriteReceipt(result) {
+  function buildWriteReceipt(result, lang = "zh") {
     const fact = result.fact;
     const base = { factId: fact.id, entity: fact.entity, predicate: fact.predicate, value: fact.value };
     // The sinks answer with their own nouns; "已记住" on an event would read as
     // a library entry the user can search for, which is exactly what it is not.
     if (result.category === "event") {
-      return { outcome: "saved", ...base, message: `已记入事件记录（只追加，不进事实库）：${fact.entity} · ${fact.predicate} = ${fact.value}` };
+      return {
+        outcome: "saved",
+        ...base,
+        message: pick(lang,
+          `已记入事件记录（只追加，不进事实库）：${fact.entity} · ${fact.predicate} = ${fact.value}`,
+          `Recorded in the event log (append-only, not in the fact library): ${fact.entity} · ${fact.predicate} = ${fact.value}`),
+      };
     }
     if (result.category === "intent") {
-      return { outcome: "saved", ...base, message: `已记入待办：${fact.entity} · ${fact.predicate} = ${fact.value}` };
+      return {
+        outcome: "saved",
+        ...base,
+        message: pick(lang,
+          `已记入待办：${fact.entity} · ${fact.predicate} = ${fact.value}`,
+          `Added to the to-do list: ${fact.entity} · ${fact.predicate} = ${fact.value}`),
+      };
     }
     if (result.status === "duplicate") {
-      return { outcome: "saved", ...base, message: `这条事实已在记忆中（未重复写入）：${fact.entity} · ${fact.predicate} = ${fact.value}` };
+      return {
+        outcome: "saved",
+        ...base,
+        message: pick(lang,
+          `这条事实已在记忆中（未重复写入）：${fact.entity} · ${fact.predicate} = ${fact.value}`,
+          `Already in memory (not written twice): ${fact.entity} · ${fact.predicate} = ${fact.value}`),
+      };
     }
     if (result.status === "superseded") {
       const previous = result.previous;
@@ -1372,7 +1418,9 @@ function apply(ctx, config) {
         ...base,
         replacedFactId: previous?.id,
         previousValue: previous?.value,
-        message: `已用新值替换旧值：${fact.entity} · ${fact.predicate} 「${previous?.value ?? ""}」→「${fact.value}」`,
+        message: pick(lang,
+          `已用新值替换旧值：${fact.entity} · ${fact.predicate} 「${previous?.value ?? ""}」→「${fact.value}」`,
+          `Replaced the old value: ${fact.entity} · ${fact.predicate} "${previous?.value ?? ""}" → "${fact.value}"`),
       };
     }
     if (result.status === "conflict") {
@@ -1381,10 +1429,18 @@ function apply(ctx, config) {
         ...base,
         conflictGroupId: result.conflictGroupId,
         previousValue: result.previous?.value,
-        message: `与现有事实冲突，已标记待确认：记忆中是「${result.previous?.value ?? ""}」，新值是「${fact.value}」。已保留双方，等待人工裁决。`,
+        message: pick(lang,
+          `与现有事实冲突，已标记待确认：记忆中是「${result.previous?.value ?? ""}」，新值是「${fact.value}」。已保留双方，等待人工裁决。`,
+          `Conflicts with an existing fact; marked for confirmation: memory holds "${result.previous?.value ?? ""}", the new value is "${fact.value}". Both are kept until someone decides.`),
       };
     }
-    return { outcome: "saved", ...base, message: `已记住：${fact.entity} · ${fact.predicate} = ${fact.value}` };
+    return {
+      outcome: "saved",
+      ...base,
+      message: pick(lang,
+        `已记住：${fact.entity} · ${fact.predicate} = ${fact.value}`,
+        `Saved: ${fact.entity} · ${fact.predicate} = ${fact.value}`),
+    };
   }
 
   /**
@@ -1519,12 +1575,23 @@ function apply(ctx, config) {
       isConcurrencySafe: true,
       execute: async (args, exec) => {
         const cfg = live();
+        const lang = resolveLanguage(cfg);
         if (cfg.enabled === false) {
-          return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）", count: 0, rendered: "" };
+          return {
+            outcome: "unavailable",
+            message: pick(lang, "事实记忆已关闭（enabled = false）", "Fact memory is off (enabled = false)"),
+            count: 0,
+            rendered: "",
+          };
         }
         const handle = handleFor(cfg);
         if (!handle.store) {
-          return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}`, count: 0, rendered: "" };
+          return {
+            outcome: "unavailable",
+            message: pick(lang, `事实记忆暂不可用：${handle.error}`, `Fact memory is unavailable: ${handle.error}`),
+            count: 0,
+            rendered: "",
+          };
         }
         // A non-numeric limit used to reach SQL as NaN, which throws and was reported
         // as "retrieval temporarily unavailable" — a bad argument disguised as an
@@ -1556,7 +1623,7 @@ function apply(ctx, config) {
           // not as a failed tool call the model has to interpret.
           return {
             outcome: "unavailable",
-            message: `检索暂时不可用：${oneLine(error)}`,
+            message: pick(lang, `检索暂时不可用：${oneLine(error)}`, `Search is temporarily unavailable: ${oneLine(error)}`),
             count: 0,
             rendered: "",
             degraded: ["search_failed"],
@@ -1565,9 +1632,13 @@ function apply(ctx, config) {
         if (result.items.length === 0) {
           return {
             outcome: "not_found",
-            message: "记忆中没有任何匹配条目。这不代表该说法是假的，只代表记忆库没有记录。",
+            message: pick(
+              lang,
+              "记忆中没有任何匹配条目。这不代表该说法是假的，只代表记忆库没有记录。",
+              "Nothing in memory matches. That does not make the claim false; it only means the store has no record of it.",
+            ),
             count: 0,
-            rendered: "（无匹配）",
+            rendered: pick(lang, "（无匹配）", "(no matches)"),
             storeGeneration: handle.store.meta.generation,
             degraded: result.degraded,
             paths: result.paths,
@@ -1579,17 +1650,23 @@ function apply(ctx, config) {
         // A configured-but-unused channel must be stated, not implied: otherwise
         // a user who set up embeddings reads a lexical result as a semantic one.
         const notes = [];
-        if (providers.embedding && !result.paths.vectorUsed) notes.push("本次未使用向量通道");
-        if (providers.rerank && !result.paths.rerankUsed) notes.push("本次未使用重排");
-        const suffix = notes.length > 0 ? `（${notes.join("，")}）` : "";
+        if (providers.embedding && !result.paths.vectorUsed) notes.push(pick(lang, "本次未使用向量通道", "the vector channel was not used this run"));
+        if (providers.rerank && !result.paths.rerankUsed) notes.push(pick(lang, "本次未使用重排", "reranking was not used this run"));
+        const suffix = notes.length > 0 ? pick(lang, `（${notes.join("，")}）`, ` (${notes.join("; ")})`) : "";
         return {
           outcome: conflictsOnly ? "needs_selection" : "ok",
           message:
             (conflictsOnly
-              ? `找到 ${result.items.length} 条互相冲突的记录，未裁决前不能当作确定事实。`
+              ? pick(lang,
+                  `找到 ${result.items.length} 条互相冲突的记录，未裁决前不能当作确定事实。`,
+                  `Found ${result.items.length} conflicting records; they cannot be taken as settled until someone decides.`)
               : uncalibrated
-                ? `找到 ${result.items.length} 条相关记录（语义相关性未通过校准，排序仅供参考）。`
-                : `找到 ${result.items.length} 条相关记录。`) + suffix,
+                ? pick(lang,
+                    `找到 ${result.items.length} 条相关记录（语义相关性未通过校准，排序仅供参考）。`,
+                    `Found ${result.items.length} related records (semantic relevance is uncalibrated, so the order is indicative only).`)
+                : pick(lang,
+                    `找到 ${result.items.length} 条相关记录。`,
+                    `Found ${result.items.length} related records.`)) + suffix,
           count: result.items.length,
           rendered,
           storeGeneration: handle.store.meta.generation,
@@ -1666,9 +1743,17 @@ function apply(ctx, config) {
       isConcurrencySafe: false,
       execute: (args, exec) => {
         const cfg = live();
-        if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
+        const lang = resolveLanguage(cfg);
+        if (cfg.enabled === false) {
+          return { outcome: "unavailable", message: pick(lang, "事实记忆已关闭（enabled = false）", "Fact memory is off (enabled = false)") };
+        }
         const handle = handleFor(cfg);
-        if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        if (!handle.store) {
+          return {
+            outcome: "unavailable",
+            message: pick(lang, `事实记忆暂不可用：${handle.error}`, `Fact memory is unavailable: ${handle.error}`),
+          };
+        }
         const anchor = sessionAnchorOf(exec);
         let entity = String(args?.entity ?? "").trim();
         let predicate = String(args?.predicate ?? "").trim();
@@ -1691,7 +1776,9 @@ function apply(ctx, config) {
           if (verdict.refused) {
             return {
               outcome: "refused",
-              message: `这段内容像凭据（${verdict.secrets.join("、")}），没有写入记忆。密钥请放在环境变量或密钥管理器里，我会用 memory_write 记录「密钥放在哪里」而不是密钥本身。`,
+              message: pick(lang,
+                `这段内容像凭据（${verdict.secrets.join("、")}），没有写入记忆。密钥请放在环境变量或密钥管理器里，我会用 memory_write 记录「密钥放在哪里」而不是密钥本身。`,
+                `This looks like a credential (${verdict.secrets.join(", ")}), so nothing was written. Keep secrets in an environment variable or a secret manager; memory_write can record *where* a secret lives, not the secret itself.`),
             };
           }
           const candidates = extractFacts(text, { maxFacts: 3, knownEntities: knownEntityNames(handle.store) });
@@ -1704,7 +1791,9 @@ function apply(ctx, config) {
             });
             return {
               outcome: "pending",
-              message: `这句话里没有能拆成事实的结构，已暂存待处理（${id.slice(0, 8)}），尚未作为事实生效。`,
+              message: pick(lang,
+                `这句话里没有能拆成事实的结构，已暂存待处理（${id.slice(0, 8)}），尚未作为事实生效。`,
+                `No fact-shaped statement could be extracted; queued for review (${id.slice(0, 8)}) and not yet in effect.`),
             };
           }
           const saved = [];
@@ -1775,18 +1864,24 @@ function apply(ctx, config) {
               outcome: refused > 0 ? "refused" : "pending",
               message:
                 refused > 0
-                  ? "这条内容像凭据，没有写入记忆。密钥请放在环境变量或密钥管理器里。"
-                  : "这条内容没有写入（可能是重复、冲突或需要确认）。",
+                  ? pick(lang,
+                      "这条内容像凭据，没有写入记忆。密钥请放在环境变量或密钥管理器里。",
+                      "This content looks like a credential, so nothing was written. Keep secrets in an environment variable or a secret manager.")
+                  : pick(lang,
+                      "这条内容没有写入（可能是重复、冲突或需要确认）。",
+                      "Nothing was written (the content may be a duplicate, a conflict, or need confirmation)."),
             };
           }
           const first = saved[0];
           const parts = [];
-          if (saved.length > 0) parts.push(`已记住 ${saved.length} 条：${saved.map((entry) => `${entry.entity} · ${entry.predicate} = ${entry.value}`).join("；")}`);
-          if (queued.length > 0) parts.push(`${queued.length} 条等待你确认`);
-          if (refused > 0) parts.push(`${refused} 条像凭据，未写入`);
+          if (saved.length > 0) parts.push(pick(lang,
+            `已记住 ${saved.length} 条：${saved.map((entry) => `${entry.entity} · ${entry.predicate} = ${entry.value}`).join("；")}`,
+            `Saved ${saved.length}: ${saved.map((entry) => `${entry.entity} · ${entry.predicate} = ${entry.value}`).join("; ")}`));
+          if (queued.length > 0) parts.push(pick(lang, `${queued.length} 条等待你确认`, `${queued.length} awaiting your confirmation`));
+          if (refused > 0) parts.push(pick(lang, `${refused} 条像凭据，未写入`, `${refused} looked like credentials and were not written`));
           return {
             outcome: saved.length > 0 ? "saved" : "pending",
-            message: parts.join("；"),
+            message: parts.join(pick(lang, "；", "; ")),
             ...(first
               ? { factId: first.factId, entity: first.entity, predicate: first.predicate, value: first.value }
               : { proposalId: queued[0]?.proposal?.id ?? queued[0]?.proposalId }),
@@ -1794,13 +1889,18 @@ function apply(ctx, config) {
           };
         }
         if (entity === "" || predicate === "" || value === "") {
-          return { outcome: "refused", message: "需要 text，或 entity、predicate、value 三项都非空。" };
+          return {
+            outcome: "refused",
+            message: pick(lang, "需要 text，或 entity、predicate、value 三项都非空。", "Provide text, or a non-empty entity, predicate and value."),
+          };
         }
         const verdict = classifyValue(value, safety);
         if (verdict.refused) {
           return {
             outcome: "refused",
-            message: `这段内容像凭据（${verdict.secrets.join("、")}），没有写入记忆。密钥请放在环境变量或密钥管理器里，我会用 memory_write 记录「密钥放在哪里」而不是密钥本身。`,
+            message: pick(lang,
+              `这段内容像凭据（${verdict.secrets.join("、")}），没有写入记忆。密钥请放在环境变量或密钥管理器里，我会用 memory_write 记录「密钥放在哪里」而不是密钥本身。`,
+              `This looks like a credential (${verdict.secrets.join(", ")}), so nothing was written. Keep secrets in an environment variable or a secret manager; memory_write can record *where* a secret lives, not the secret itself.`),
           };
         }
         if (Array.from(value).length > MAX_VALUE_CHARS) {
@@ -1809,7 +1909,12 @@ function apply(ctx, config) {
             reason: "value_too_long",
             sourceRefs: [{ entity, predicate }],
           });
-          return { outcome: "pending", message: `这条内容太长（>${MAX_VALUE_CHARS} 字），已放入待处理队列（${id.slice(0, 8)}），未写入事实库。` };
+          return {
+            outcome: "pending",
+            message: pick(lang,
+              `这条内容太长（>${MAX_VALUE_CHARS} 字），已放入待处理队列（${id.slice(0, 8)}），未写入事实库。`,
+              `This value is too long (>${MAX_VALUE_CHARS} characters); queued for review (${id.slice(0, 8)}) and not written to the fact library.`),
+          };
         }
         // Inferred or low-confidence content is not written directly: it becomes a
         // proposal with the exact diff, and only a human accept turns it into a fact.
@@ -1830,8 +1935,12 @@ function apply(ctx, config) {
             outcome: "pending",
             message:
               created.status === "duplicate"
-                ? `这条内容已经有一条待审提案（${created.proposal.id.slice(0, 8)}），没有重复创建。`
-                : `这条内容${inferred ? "是推断" : "置信度较低"}，已作为待审提案（${created.proposal.id.slice(0, 8)}）排队，用户确认后才会写进事实库。`,
+                ? pick(lang,
+                    `这条内容已经有一条待审提案（${created.proposal.id.slice(0, 8)}），没有重复创建。`,
+                    `A pending proposal for this content already exists (${created.proposal.id.slice(0, 8)}); nothing was created twice.`)
+                : pick(lang,
+                    `这条内容${inferred ? "是推断" : "置信度较低"}，已作为待审提案（${created.proposal.id.slice(0, 8)}）排队，用户确认后才会写进事实库。`,
+                    `This content was ${inferred ? "inferred" : "low-confidence"}, so it was queued as a proposal (${created.proposal.id.slice(0, 8)}) and only becomes a fact once the user confirms.`),
             proposalId: created.proposal.id,
           };
         }
@@ -1872,11 +1981,19 @@ function apply(ctx, config) {
         });
         const out = { ...receipt, storeGeneration: handle.store.meta.generation };
         if ((looksSecret || privateMatch) && receipt.outcome === "saved") {
-          out.message = looksSecret
-            ? `${receipt.message}（这段内容像凭据：已保存为敏感事实，不会进入模型上下文或常驻目录。）`
-            : modelUseAllowed
-              ? `${receipt.message}（敏感信息：已标记为敏感，但你打开了「敏感事实对模型可见」，它会进入模型上下文。）`
-              : `${receipt.message}（敏感信息：已按隐私分类保存，不会进入模型上下文或常驻目录。）`;
+          out.message = pick(
+            lang,
+            looksSecret
+              ? `${receipt.message}（这段内容像凭据：已保存为敏感事实，不会进入模型上下文或常驻目录。）`
+              : modelUseAllowed
+                ? `${receipt.message}（敏感信息：已标记为敏感，但你打开了「敏感事实对模型可见」，它会进入模型上下文。）`
+                : `${receipt.message}（敏感信息：已按隐私分类保存，不会进入模型上下文或常驻目录。）`,
+            looksSecret
+              ? `${receipt.message} (this looks like a credential: stored as a sensitive fact, never entering model context or the directory.)`
+              : modelUseAllowed
+                ? `${receipt.message} (sensitive: flagged as such, but "sensitive facts visible to the model" is on, so it enters model context.)`
+                : `${receipt.message} (sensitive: stored under its privacy class, never entering model context or the directory.)`,
+          );
         }
         return out;
       },
@@ -1934,9 +2051,17 @@ function apply(ctx, config) {
       isConcurrencySafe: false,
       execute: async (args, exec) => {
         const cfg = live();
-        if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
+        const lang = resolveLanguage(cfg);
+        if (cfg.enabled === false) {
+          return { outcome: "unavailable", message: pick(lang, "事实记忆已关闭（enabled = false）", "Fact memory is off (enabled = false)") };
+        }
         const handle = handleFor(cfg);
-        if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        if (!handle.store) {
+          return {
+            outcome: "unavailable",
+            message: pick(lang, `事实记忆暂不可用：${handle.error}`, `Fact memory is unavailable: ${handle.error}`),
+          };
+        }
         const store = handle.store;
         let factId = args?.factId ? String(args.factId) : null;
         let entityId = null;
@@ -1952,12 +2077,19 @@ function apply(ctx, config) {
           });
           const live = found.items.filter((fact) => fact.status !== "conflict");
           if (live.length === 0) {
-            return { outcome: "not_found", message: `记忆里没有匹配「${String(args.text).slice(0, 40)}」的条目，未做任何删除。` };
+            return {
+              outcome: "not_found",
+              message: pick(lang,
+                `记忆里没有匹配「${String(args.text).slice(0, 40)}」的条目，未做任何删除。`,
+                `Nothing in memory matches "${String(args.text).slice(0, 40)}", so nothing was deleted.`),
+            };
           }
           if (live.length > 1) {
             return {
               outcome: "needs_selection",
-              message: `「${String(args.text).slice(0, 40)}」匹配到 ${live.length} 条事实，请先用 memory_search 让用户确认是哪一条，再按 id 遗忘。`,
+              message: pick(lang,
+                `「${String(args.text).slice(0, 40)}」匹配到 ${live.length} 条事实，请先用 memory_search 让用户确认是哪一条，再按 id 遗忘。`,
+                `"${String(args.text).slice(0, 40)}" matches ${live.length} facts; call memory_search first and let the user pick one, then forget it by id.`),
               forgotten: 0,
               candidates: live.slice(0, 5).map((fact) => ({
                 id: fact.id,
@@ -1976,13 +2108,22 @@ function apply(ctx, config) {
           const row = store.db
             .prepare("SELECT id FROM entities WHERE norm_name = ? AND status = 'active'")
             .get(String(args.entity).trim().toLowerCase());
-          if (!row) return { outcome: "not_found", message: `记忆里没有叫「${args.entity}」的主体。` };
+          if (!row) {
+            return {
+              outcome: "not_found",
+              message: pick(lang, `记忆里没有叫「${args.entity}」的主体。`, `There is no subject named "${args.entity}" in memory.`),
+            };
+          }
           entityId = row.id;
         }
-        if (!factId && !entityId) return { outcome: "refused", message: "请给出 factId 或 entity。" };
+        if (!factId && !entityId) {
+          return { outcome: "refused", message: pick(lang, "请给出 factId 或 entity。", "Provide factId or entity.") };
+        }
         if (factId) {
           const fact = store.getFact(factId);
-          if (!fact) return { outcome: "not_found", message: "没有这条事实（可能已被删除）。" };
+          if (!fact) {
+            return { outcome: "not_found", message: pick(lang, "没有这条事实（可能已被删除）。", "No such fact (it may already be deleted).") };
+          }
         }
         const result = store.forget({
           factId,
@@ -1992,10 +2133,14 @@ function apply(ctx, config) {
           originStoreId: store.meta.storeId,
           namespace: "tool",
         });
-        if (result.status !== "ok") return { outcome: "not_found", message: "没有可遗忘的当前事实。" };
+        if (result.status !== "ok") {
+          return { outcome: "not_found", message: pick(lang, "没有可遗忘的当前事实。", "There is no current fact to forget.") };
+        }
         return {
           outcome: "ok",
-          message: `已遗忘 ${result.factIds.length} 条事实，并留下墓碑：同样的内容以后不会被自动写回。`,
+          message: pick(lang,
+            `已遗忘 ${result.factIds.length} 条事实，并留下墓碑：同样的内容以后不会被自动写回。`,
+            `Forgot ${result.factIds.length} fact(s) and left a tombstone: the same content will not be written back automatically.`),
           forgotten: result.factIds.length,
           tombstoneId: result.tombstoneId,
         };
@@ -2056,9 +2201,17 @@ function apply(ctx, config) {
       isConcurrencySafe: true,
       execute: (args, exec) => {
         const cfg = live();
-        if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
+        const lang = resolveLanguage(cfg);
+        if (cfg.enabled === false) {
+          return { outcome: "unavailable", message: pick(lang, "事实记忆已关闭（enabled = false）", "Fact memory is off (enabled = false)") };
+        }
         const handle = handleFor(cfg);
-        if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        if (!handle.store) {
+          return {
+            outcome: "unavailable",
+            message: pick(lang, `事实记忆暂不可用：${handle.error}`, `Fact memory is unavailable: ${handle.error}`),
+          };
+        }
         const session = sessionOf(exec);
         const scopes = args?.scope ? null : ["global", ...(session?.id ? [`session:${session.id}`] : [])];
         const rows = handle.store.listEvents({
@@ -2082,8 +2235,20 @@ function apply(ctx, config) {
           if (row.source && typeof row.source === "object") out.source = row.source;
           return out;
         });
-        if (events.length === 0) return { outcome: "not_found", message: "事件时间线里没有匹配的记录。", events: [] };
-        return { outcome: "ok", message: `${events.length} 条事件（只追加，不进事实库）`, events };
+        if (events.length === 0) {
+          return {
+            outcome: "not_found",
+            message: pick(lang, "事件时间线里没有匹配的记录。", "No matching rows in the event timeline."),
+            events: [],
+          };
+        }
+        return {
+          outcome: "ok",
+          message: pick(lang,
+            `${events.length} 条事件（只追加，不进事实库）`,
+            `${events.length} event(s) (append-only, not in the fact library)`),
+          events,
+        };
       },
     });
     return dispose;
@@ -2142,9 +2307,17 @@ function apply(ctx, config) {
       isConcurrencySafe: false,
       execute: (args, exec) => {
         const cfg = live();
-        if (cfg.enabled === false) return { outcome: "unavailable", message: "事实记忆已关闭（enabled = false）" };
+        const lang = resolveLanguage(cfg);
+        if (cfg.enabled === false) {
+          return { outcome: "unavailable", message: pick(lang, "事实记忆已关闭（enabled = false）", "Fact memory is off (enabled = false)") };
+        }
         const handle = handleFor(cfg);
-        if (!handle.store) return { outcome: "unavailable", message: `事实记忆暂不可用：${handle.error}` };
+        if (!handle.store) {
+          return {
+            outcome: "unavailable",
+            message: pick(lang, `事实记忆暂不可用：${handle.error}`, `Fact memory is unavailable: ${handle.error}`),
+          };
+        }
         const store = handle.store;
         const session = sessionOf(exec);
         const scopes = args?.scope ? null : ["global", ...(session?.id ? [`session:${session.id}`] : [])];
@@ -2163,7 +2336,14 @@ function apply(ctx, config) {
         const action = String(args?.action ?? "list");
         if (action !== "list") {
           const id = String(args?.id ?? "").trim();
-          if (id === "") return { outcome: "refused", message: `action='${action}' 需要 id（先用 action='list' 取）。` };
+          if (id === "") {
+            return {
+              outcome: "refused",
+              message: pick(lang,
+                `action='${action}' 需要 id（先用 action='list' 取）。`,
+                `action='${action}' needs an id (call action='list' first).`),
+            };
+          }
           // An id alone must not open another session's to-do: close follows the
           // same visibility rule as list.
           const target = store.getIntent(id);
@@ -2171,11 +2351,21 @@ function apply(ctx, config) {
             && (args?.scope
               ? target.scope === String(args.scope)
               : target.scope === "global" || (session?.id && target.scope === `session:${session.id}`));
-          if (!allowed) return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
+          if (!allowed) {
+            return { outcome: "not_found", message: pick(lang, "没有这条待办，或它已经关闭。", "No such to-do, or it is already closed.") };
+          }
           const closed = store.closeIntent({ id, action });
-          if (closed.status !== "ok") return { outcome: "not_found", message: "没有这条待办，或它已经关闭。" };
+          if (closed.status !== "ok") {
+            return { outcome: "not_found", message: pick(lang, "没有这条待办，或它已经关闭。", "No such to-do, or it is already closed.") };
+          }
           const todo = store.getIntent(id);
-          return { outcome: "ok", message: closed.intentStatus === "done" ? "待办已完成。" : "待办已放弃。", todos: todo ? [shapeTodo(todo)] : [] };
+          return {
+            outcome: "ok",
+            message: closed.intentStatus === "done"
+              ? pick(lang, "待办已完成。", "To-do marked done.")
+              : pick(lang, "待办已放弃。", "To-do dropped."),
+            todos: todo ? [shapeTodo(todo)] : [],
+          };
         }
         const todos = store.listIntents({
           entity: args?.entity ? String(args.entity) : null,
@@ -2184,8 +2374,14 @@ function apply(ctx, config) {
           scopes,
           limit: args?.limit,
         });
-        if (todos.length === 0) return { outcome: "not_found", message: "没有匹配的待办。", todos: [] };
-        return { outcome: "ok", message: `${todos.length} 条待办`, todos: todos.map(shapeTodo) };
+        if (todos.length === 0) {
+          return { outcome: "not_found", message: pick(lang, "没有匹配的待办。", "No matching to-dos."), todos: [] };
+        }
+        return {
+          outcome: "ok",
+          message: pick(lang, `${todos.length} 条待办`, `${todos.length} to-do(s)`),
+          todos: todos.map(shapeTodo),
+        };
       },
     });
     return dispose;
@@ -2240,25 +2436,32 @@ function apply(ctx, config) {
       isConcurrencySafe: true,
       execute: async (args) => {
         const cfg = live();
-        const off = (message) => ({ outcome: "unavailable", message, count: 0, rendered: "" });
-        if (cfg.enabled === false) return off("事实记忆已关闭（enabled = false）");
+        const lang = resolveLanguage(cfg);
+        const off = (zh, en) => ({ outcome: "unavailable", message: pick(lang, zh, en), count: 0, rendered: "" });
+        if (cfg.enabled === false) return off("事实记忆已关闭（enabled = false）", "Fact memory is off (enabled = false)");
         const handle = handleFor(cfg);
-        if (!handle.store) return off(`事实记忆暂不可用：${handle.error}`);
+        if (!handle.store) {
+          return off(`事实记忆暂不可用：${handle.error}`, `Fact memory is unavailable: ${handle.error}`);
+        }
         const store = handle.store;
         let notes;
         try {
           notes = store.dreams({ status: ["active"], limit: 200, order: "heat" });
         } catch (error) {
-          return off(`梦层暂时读不出来：${oneLine(error)}`);
+          return off(`梦层暂时读不出来：${oneLine(error)}`, `The dream layer cannot be read right now: ${oneLine(error)}`);
         }
         if (notes.length === 0) {
           // Pending notes are deliberately invisible here: they have not been
           // accepted yet, so quoting one would hand the model a draft as history.
           return {
             outcome: "not_found",
-            message: "梦层还没有已采纳的整理记录（待确认的记录不算，它们还没被采纳）。",
+            message: pick(
+              lang,
+              "梦层还没有已采纳的整理记录（待确认的记录不算，它们还没被采纳）。",
+              "The dream layer has no accepted notes yet (pending notes do not count — they have not been accepted).",
+            ),
             count: 0,
-            rendered: "（没有记录）",
+            rendered: pick(lang, "（没有记录）", "(no notes)"),
           };
         }
         const shape = (dream) => ({
@@ -2275,11 +2478,13 @@ function apply(ctx, config) {
         if (query === "") {
           const shown = notes.slice(0, 20);
           const rendered = shown
-            .map((dream) => "- " + (String(dream.title ?? "").trim() || dream.topicKey) + "（" + dream.topicKey + "）")
+            .map((dream) => "- " + (String(dream.title ?? "").trim() || dream.topicKey) + pick(lang, "（", " (") + dream.topicKey + pick(lang, "）", ")"))
             .join("\n");
           return {
             outcome: "ok",
-            message: `梦层有 ${notes.length} 篇已采纳的整理记录，下面是目录；给一个主题词就能读正文。`,
+            message: pick(lang,
+              `梦层有 ${notes.length} 篇已采纳的整理记录，下面是目录；给一个主题词就能读正文。`,
+              `The dream layer holds ${notes.length} accepted notes; the list below is an index — pass a topic word to read one.`),
             count: shown.length,
             rendered,
             items: shown.map(shape),
@@ -2290,9 +2495,11 @@ function apply(ctx, config) {
         if (hits.length === 0) {
           return {
             outcome: "not_found",
-            message: `没有与「${query.slice(0, 40)}」匹配的整理记录。换个主题词再试，或者直接用 memory_search 查事实。`,
+            message: pick(lang,
+              `没有与「${query.slice(0, 40)}」匹配的整理记录。换个主题词再试，或者直接用 memory_search 查事实。`,
+              `No note matches "${query.slice(0, 40)}". Try another topic word, or use memory_search for facts.`),
             count: 0,
-            rendered: "（无匹配）",
+            rendered: pick(lang, "（无匹配）", "(no matches)"),
           };
         }
         try {
@@ -2304,7 +2511,8 @@ function apply(ctx, config) {
           .map((dream) => {
             const title = String(dream.title ?? "").trim() || String(dream.topicKey ?? "");
             const when = String(dream.validFrom ?? dream.updatedAt ?? "").slice(0, 10);
-            const lines = ["【" + title + "】" + (when === "" ? "" : " 记于 " + when), String(dream.body ?? "").trim()];
+            const heading = pick(lang, "【" + title + "】" + (when === "" ? "" : " 记于 " + when), "[" + title + "]" + (when === "" ? "" : " recorded " + when));
+            const lines = [heading, String(dream.body ?? "").trim()];
             const sources = Array.isArray(dream.sources) ? dream.sources : [];
             if (sources.length > 0) {
               const refs = sources.map((source) =>
@@ -2312,14 +2520,16 @@ function apply(ctx, config) {
                   .filter((part) => part !== undefined && part !== null && part !== "")
                   .join(" "),
               );
-              lines.push("来源：" + refs.join("、"));
+              lines.push(pick(lang, "来源：", "Sources: ") + refs.join(pick(lang, "、", ", ")));
             }
             return lines.join("\n");
           })
           .join("\n\n");
         return {
           outcome: "ok",
-          message: `读到 ${hits.length} 篇整理记录。它们是当时的叙述，不是现在成立的事实；要当前值请用 memory_search。`,
+          message: pick(lang,
+            `读到 ${hits.length} 篇整理记录。它们是当时的叙述，不是现在成立的事实；要当前值请用 memory_search。`,
+            `Read ${hits.length} note(s). They are narratives from that time, not facts that hold now; use memory_search for current values.`),
           count: hits.length,
           rendered,
           items: hits.map(shape),
@@ -2828,14 +3038,20 @@ function apply(ctx, config) {
     let answer;
     try {
       answer = await callExtractModel(provider, {
-        prompt: buildExtractPrompt({
-          text,
-          knownEntities,
-          knownPredicates: hints.knownPredicates,
-          entityPredicates: hints.entityPredicates,
-          sessionSubject,
-          maxFacts: Number(cfg.extractMaxFacts ?? 12),
-        }),
+        // The system prompt is English; the output language follows the source,
+        // and only the caller knows the source. Measured: an instruction inside
+        // the system prompt alone does not steer the output language.
+        prompt:
+          languageDirective(sourceLanguage(languageSample(text))) +
+          "\n\n" +
+          buildExtractPrompt({
+            text,
+            knownEntities,
+            knownPredicates: hints.knownPredicates,
+            entityPredicates: hints.entityPredicates,
+            sessionSubject,
+            maxFacts: Number(cfg.extractMaxFacts ?? 12),
+          }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
         ...effortArgs(cfg),
       });
@@ -2852,7 +3068,10 @@ function apply(ctx, config) {
       // still re-validated against the source afterwards.
       try {
         const repaired = await callExtractModel(provider, {
-          prompt: buildRepairPrompt({ previous: answer, error: parsed.error, text }),
+          prompt:
+            languageDirective(sourceLanguage(languageSample(text))) +
+            "\n\n" +
+            buildRepairPrompt({ previous: answer, error: parsed.error, text }),
           ...effortArgs(cfg),
         });
         parsed = parseExtraction(repaired);
@@ -2870,7 +3089,18 @@ function apply(ctx, config) {
       // give it exactly one repair attempt before declaring the answer invalid.
       try {
         const repaired = await callExtractModel(provider, {
-          prompt: buildRepairPrompt({ previous: answer, error: `每条候选都不符合字段要求：${rejected.map((item) => item.reason).join(", ")}`, text }),
+          prompt:
+            languageDirective(sourceLanguage(languageSample(text))) +
+            "\n\n" +
+            buildRepairPrompt({
+              previous: answer,
+              error: pick(
+                sourceLanguage(languageSample(text)),
+                `每条候选都不符合字段要求：${rejected.map((item) => item.reason).join(", ")}`,
+                `Every candidate missed the field contract: ${rejected.map((item) => item.reason).join(", ")}`,
+              ),
+              text,
+            }),
           ...effortArgs(cfg),
         });
         const second = parseExtraction(repaired);
@@ -4248,7 +4478,7 @@ function apply(ctx, config) {
           dreamNotes = 0;
         }
         const body = clampCodepoints(
-          reminderText({ empty, dreams: dreamNotes, directory: cfg.injectDirectory !== false }),
+          reminderText({ empty, dreams: dreamNotes, directory: cfg.injectDirectory !== false, lang: resolveLanguage(cfg) }),
           noticeBudget,
         ).text;
         return withCue({

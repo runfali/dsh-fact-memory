@@ -2,7 +2,7 @@
 
 [English | 简体中文](README.zh-CN.md)
 
-Cross-session fact memory for [DeepSeek Harness](https://github.com/deepseek-ai): one SQLite truth source, three tools, and a budgeted directory that rides along with every request.
+Cross-session fact memory for [DeepSeek Harness](https://github.com/deepseek-ai): one SQLite truth source, six tools, and a budgeted directory that rides along with every request.
 
 > [!IMPORTANT]
 > **A fact, not a document.** A memory here is a claim with a subject, a property, a value, an evidence level and a time. The user's own words outrank anything the model inferred; a value the model guessed never silently replaces one the user stated — it becomes a visible conflict instead.
@@ -103,6 +103,12 @@ No native modules, no compilation step. The plugin makes no network call of its 
 ## Install
 
 ```bash
+dsh plugin add @runfa.li/dsh-fact-memory
+```
+
+Working from a local checkout instead (development):
+
+```bash
 cd dsh-fact-memory
 npm install                     # one runtime dependency: @deepseek-ai/schemastery
 dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
@@ -117,6 +123,7 @@ The package ships a bundle patch (`cordis.patch.yml`) that inserts one row:
       config:
         dataDir: ''
         injectDirectory: true
+        outputLanguage: zh
         directoryBudget: 800
         injectReminder: true
         autoCapture: false
@@ -140,6 +147,7 @@ Every key is live: the settings card writes through the host's config service an
 | `directoryMaxPredicates` | `4` | Predicate names shown per subject (1–10); the rest stay reachable through `memory_search`. Ranking prefers local reuse, then global reuse, then recency. |
 | `directoryFooterNames` | `5` | Hidden subjects named in the footer (0–10). Only subjects with conflicts, scheduled facts or high-trust evidence are named; otherwise the footer reports the count alone. |
 | `injectReminder` | `true` | One notice per turn (exactly once per turn). |
+| `outputLanguage` | `zh` | Language of the directory, the per-turn notice, tool receipts and errors: `zh` or `en`. The host exposes no UI locale to server-side plugins, so this is chosen rather than auto-detected. Extracted facts follow the source text instead. |
 | `autoCapture` | `false` | Rule-based capture of user statements. Credentials and personal data are still skipped. |
 | `refuseCredentials` | `true` | Refuse writes that look like a credential. Turn it off and such a value is stored as a sensitive fact instead — still never model-visible. |
 | `sensitiveModelVisible` | `false` | Let sensitive facts (phone, ID, email) enter the directory and model-facing search results. Off by default: they are stored but never shown to the model. It governs **model context only** — the library and graph pages always show your own data (a credential stays masked everywhere). |
@@ -217,6 +225,14 @@ Override example (a profile patch layer):
     directoryBudget: 1200
     autoCapture: true
 ```
+
+### Language of what the model reads
+
+Two languages are in play, and they are decided separately.
+
+The model-facing text — the resident directory, the per-turn notice, tool receipts and error messages — follows `outputLanguage` (`zh` or `en`). It is a deliberate setting rather than an auto-detected one: the host exposes no UI locale to server-side plugins, so there is nothing reliable to follow.
+
+Extracted facts are different: they follow the **source text**. Chinese material yields Chinese predicates, English material yields English ones, and mixed material is decided by the user's question line rather than by a pasted log dump — a Chinese question answered with an English phrase predicate is dropped as drift. The extractor's system prompt is English (models follow English rules more reliably and it costs fewer tokens), while the answer is written in the declared source language.
 
 ## The dream layer
 

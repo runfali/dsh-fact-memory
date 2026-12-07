@@ -1320,7 +1320,11 @@ test("an unusable answer gets exactly one repair call before the range is marked
   ctx.__sessionEvent(session, turnEnd(1, events.length));
   await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
   assert.equal(llm.calls.length, 2, "one extraction call plus one repair");
-  assert.match(llm.calls[1].messages[0].content[0].text, /不是约定的 JSON 对象/);
+  // Behaviour, not wording: the repair call must hand the model its own answer
+  // back together with the source text and the required JSON shape.
+  const repair = llm.calls[1].messages[0].content[0].text;
+  assert.match(repair, /svc 的端口是 6101/, "the repair call carries the source text back");
+  assert.match(repair, /"facts":\[\{/, "the repair call restates the JSON shape");
   const store = MemoryStore.open({ dataDir });
   assert.equal(store.db.prepare("SELECT value_text FROM facts WHERE status='active'").get().value_text, "6101");
   store.close();

@@ -65,6 +65,23 @@ const WHITELIST = [
   ["待办", CATEGORY.INTENT],
   ["待确认项", CATEGORY.INTENT],
   ["执行顺序", CATEGORY.INTENT],
+  // English entries, measured 2026-12-07: before these, every English predicate
+  // fell through to ATTRIBUTE (9/20 on the main set, 8/16 on the edge set).
+  // "deploy status" / "latest commit" are STATE even though the event vocabulary
+  // also contains commit — the whitelist is consulted first for that reason.
+  ["deploy status", CATEGORY.STATE],
+  ["deployment status", CATEGORY.STATE],
+  ["release status", CATEGORY.STATE],
+  ["test result", CATEGORY.STATE],
+  ["latest commit", CATEGORY.STATE],
+  ["running version", CATEGORY.STATE],
+  ["log path", CATEGORY.ATTRIBUTE],
+  ["log file", CATEGORY.ATTRIBUTE],
+  ["release version", CATEGORY.ATTRIBUTE],
+  ["commit message", CATEGORY.ATTRIBUTE],
+  ["test command", CATEGORY.ATTRIBUTE],
+  ["branch name", CATEGORY.ATTRIBUTE],
+  ["listening port", CATEGORY.ATTRIBUTE],
 ];
 
 /** Predicate -> category, keyed by the whitespace-free form. */
@@ -79,11 +96,24 @@ const STATE_RE = /当前状态|最新|最近|目前|运行版本|部署状态|�
 const VALUE_ACTION_RE = /(完成|改|修复|重构|提交|发布|删除|新增|回滚|升级|切换|合并|部署|迁移|接入|替换|调整)/;
 const VALUE_TIME_RE = /\d{4}-\d{2}-\d{2}|\d{1,2}月\d{1,2}日|今天|昨天|今晚|刚刚|本周|上周/;
 
+// English vocabulary, matched only after every Chinese rule has missed, so a
+// Chinese predicate can never change category because of an English keyword.
+// A bare verb is deliberately absent (deploy is not EVENT, only "deploy log" is)
+// and a bare "log" is too (log path / log file belong to ATTRIBUTE).
+const INTENT_RE_EN = /\b(?:todo|to-?do|next steps?|plans?|planned|planning|pending|in progress|not done|backlog|follow[- ]?ups?|open items?|remaining)\b/i;
+const EVENT_RE_EN = /\b(?:changes?|changed|fix(?:ed|es|ing)?|fail(?:ed|ing|s)?|refactor(?:ed|ing)?|regression|changelog|release notes|commit(?:ted|s)?|deploy log|migrat(?:ed|ion)|rollback|upgrad(?:e|ed)|switched|incident|outage|error log)\b/i;
+const STATE_RE_EN = /\b(?:status|state|health|availability|uptime|current|latest|recent|running version|test results?|branch)\b/i;
+const VALUE_ACTION_RE_EN = /\b(?:fixed|changed|refactored|committed|released|deleted|added|rolled back|upgraded|switched|merged|deployed|migrated|moved|replaced|adjusted|updated)\b/i;
+const VALUE_TIME_RE_EN = /(?:^|\s)\d{4}-\d{2}-\d{2}(?:\s|$)|\b(?:today|yesterday|tonight|just now|this week|last week|earlier)\b/i;
+
 /** Fold a predicate for whitelist lookup: trim plus whitespace removal. */
 function normalizeKey(predicate) {
+  // Folded as well as despaced: the English whitelist entries are lowercase, and
+  // no Chinese entry contains a letter whose case matters.
   return String(predicate ?? "")
     .trim()
-    .replace(/\s+/g, "");
+    .replace(/\s+/g, "")
+    .toLowerCase();
 }
 
 /**
@@ -94,9 +124,9 @@ function normalizeKey(predicate) {
 function valueEventShape(value) {
   const text = String(value ?? "").trim();
   if (text === "") return null;
-  const time = text.match(VALUE_TIME_RE);
+  const time = text.match(VALUE_TIME_RE) ?? text.match(VALUE_TIME_RE_EN);
   if (!time) return null;
-  const action = text.match(VALUE_ACTION_RE);
+  const action = text.match(VALUE_ACTION_RE) ?? text.match(VALUE_ACTION_RE_EN);
   if (!action) return null;
   return `${time[0]}|${action[0]}`;
 }
@@ -167,6 +197,18 @@ export function classifyFact(entity, predicate, value) {
 
   const state = name.match(STATE_RE);
   if (state) return { category: CATEGORY.STATE, reason: "state_keyword", matched: state[0] };
+
+  // English rules, only after every Chinese rule missed. Order differs on
+  // purpose: "deploy status" / "latest commit" are STATE, and the English event
+  // vocabulary also carries deploy and commit.
+  const stateEn = name.match(STATE_RE_EN);
+  if (stateEn) return { category: CATEGORY.STATE, reason: "state_keyword_en", matched: stateEn[0] };
+
+  const intentEn = name.match(INTENT_RE_EN);
+  if (intentEn) return { category: CATEGORY.INTENT, reason: "intent_keyword_en", matched: intentEn[0] };
+
+  const eventEn = name.match(EVENT_RE_EN);
+  if (eventEn) return { category: CATEGORY.EVENT, reason: "event_keyword_en", matched: eventEn[0] };
 
   const shaped = valueEventShape(value);
   if (shaped) return { category: CATEGORY.EVENT, reason: "value_event", matched: shaped };

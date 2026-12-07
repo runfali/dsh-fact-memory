@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-给 [DeepSeek Harness](https://github.com/deepseek-ai) 的跨会话事实记忆：一个 SQLite 权威事实库、三个工具，以及一段随每次请求注入的预算内目录。
+给 [DeepSeek Harness](https://github.com/deepseek-ai) 的跨会话事实记忆：一个 SQLite 权威事实库、六个工具，以及一段随每次请求注入的预算内目录。
 
 > [!IMPORTANT]
 > **记的是事实，不是文档。** 一条记忆 = 主体 + 属性 + 值 + 证据等级 + 时间。用户亲口说的话高于模型推断；模型猜出来的值永远不会悄悄覆盖用户说过的值，它只会变成一条可见的冲突。
@@ -103,6 +103,12 @@
 ## 安装
 
 ```bash
+dsh plugin add @runfa.li/dsh-fact-memory
+```
+
+从本地源码安装（开发用）：
+
+```bash
 cd dsh-fact-memory
 npm install                     # 唯一运行时依赖：@deepseek-ai/schemastery
 dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
@@ -117,6 +123,7 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
       config:
         dataDir: ''
         injectDirectory: true
+        outputLanguage: zh
         directoryBudget: 800
         injectReminder: true
         autoCapture: false
@@ -140,6 +147,7 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `directoryMaxPredicates` | `4` | 每个主体显示几个属性名（1–10）；其余仍可用 `memory_search` 检索。排序优先本地复用，再看全局复用与最近更新。 |
 | `directoryFooterNames` | `5` | 页脚列出几个隐藏主体（0–10）。只列有待裁决、未生效或高可信事实的主体；没有这类主体时只报数量。 |
 | `injectReminder` | `true` | 每轮一条提醒（同一轮只一次）。 |
+| `outputLanguage` | `zh` | 模型侧语言：`zh` 或 `en`。常驻目录、每轮提醒、工具回执与错误用它；宿主没有把界面语言暴露给服务端插件，所以这里是手选而非自动识别。自动抽取的事实语言仍跟随素材。 |
 | `autoCapture` | `false` | 规则式捕获用户陈述。凭据与个人隐私仍然跳过。 |
 | `refuseCredentials` | `true` | 拒绝形似凭据的写入。关闭后仍按敏感事实保存，且永远不进入模型上下文。 |
 | `sensitiveModelVisible` | `false` | 让敏感事实（手机号、证件号、邮箱）进入常驻目录与模型可见的检索结果。默认关闭：只入库，不给模型看。它只管**模型上下文**——库页与图谱页始终展示你自己的数据（凭据在任何界面都打码）。 |
@@ -217,6 +225,14 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
     directoryBudget: 1200
     autoCapture: true
 ```
+
+### 模型侧语言
+
+有两个语言在起作用，而且分开决定。
+
+给模型看的文本——常驻目录、每轮提醒、工具回执与错误——跟随 `outputLanguage`（`zh` 或 `en`）。这是手选项而不是自动识别项：宿主没有把界面语言暴露给服务端插件，没有可靠的东西可跟随。
+
+抽取出的事实是另一回事：它们跟随**素材本身**。中文素材产出中文谓词，英文素材产出英文谓词；中英混合时按用户提问行判定，而不是按粘贴进来的日志判定——中文提问配上英文短语谓词会被当作语言漂移丢掉。抽取的系统提示词是英文（模型对英文规则更稳、也更省 token），但答案用声明的素材语言写。
 
 ## 梦层
 

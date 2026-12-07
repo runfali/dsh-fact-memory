@@ -10,6 +10,7 @@
 
 import { judgeFact, judgePredicate } from "./quality.js";
 import { canonicalEntityKey } from "./dedup.js";
+import { englishProsePredicate, languageSample, sourceLanguage } from "./lang.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
 import { casefold, normValue } from "./util.js";
 
@@ -35,30 +36,24 @@ const MAX_FACT_TEXT = 500;
 const MAX_NAME = 80;
 
 export const EXTRACT_SYSTEM = [
-  "你是一个事实抽取器。只输出 JSON，不要解释。",
-  '输出格式：{"facts":[{"entity":"","entityType":"person|project|host|service|convention","predicate":"","value":"","cardinality":"single|multi|unknown","confidence":0.0,"quote":""}]}',
-  "抽取标准：只抽取「下一次会话仍然成立、并且真的会用到」的稳定陈述——事实、配置、决定、约定、偏好、约束。",
-  "文本里可能同时有「用户：」与「助手：」。用户的话常是安排、提问或确认，本身不一定含事实；助手的话常是查完、改完之后的结论，事实更常出现在这里。",
-  "助手明确报告「查到是 / 已改成 / 已部署 / 确认是」并带具体值的，可以作为事实；助手的建议、猜测、计划、对自己的复述（「我刚才说…」）不算事实，带「可能 / 建议 / 可以试试 / 如果要」的一律不抽。",
-  "助手回复里的一次性运行时值（本次进程 PID、随机端口、临时目录、这条命令这次的输出）不算稳定事实；只抽长期配置、约定，或用户明确要求记住的内容。",
-  "宁可漏，不可错：拿不准就不输出，空数组是合格答案。凑数抽出来的伪事实，比漏抽贵得多。",
-  "entity 必须是稳定主体的名称：产品名、项目名、服务名、主机名、包名、文件名、人名，或 user。",
-  "  · 只能是一个名词短语，不超过 20 字，不能含标点（，。；：、！？（）「」），不能含 ** 或反引号。",
-  "  · 禁止把句子片段当 entity：不能以「上面/下面/结论/首先/其次/但是/不过/而且/另外/因此/所以/如果/我们/我/这/那」开头。",
-  "  · 反例：结论先说：核心闭环能 ／ ASSISTANT: 发现了一个真实 ／ 对于记忆图谱，我 —— 输出这些就说明抽错了。",
-  "predicate 是属性名，2~12 字，同样不能含标点、不能是整句或半句。",
-  "value 必须是一个具体的值：号码、路径、版本、命令、地址、一句简短的结论；不超过 120 字。",
-  "  · 禁止把整段总结、评价、建议、代码片段、对助手的指令当成 value。",
-  "  · 疑问句、命令句、假设句都不是事实：「如果改成 8080」不是「端口是 8080」。",
-  "不要抽取：寒暄、提问、对助手工作过程的描述与评价、模型自己的推断与建议、临时步骤、当前这次任务的中间状态、文件全文。",
-  "否定、假设、过去式、计划态必须保留原意：例如「以前用 8080」不是「用 8080」；「如果改端口」不是「端口已改」。",
-  "同一主体同一属性只输出一条；一条事实只表达一个属性。",
-  "quote 必须是原文里逐字出现的一段话（不超过 80 字），用来核对证据；没有逐字依据就不要输出该条。",
-  "confidence 是你对这条事实被正确抽取的把握（0 到 1）；拿不准就给低分，不要编造。",
-  "如果没有值得记住的内容，输出 {\"facts\":[]}。",
-  "注意：顶层必须是对象 {\"facts\":[...]}，不能是数组；键名必须用英文 entity / entityType / predicate / value / confidence / quote，不能用中文键名。",
-  '正例：{"facts":[{"entity":"dsh-fact-memory","entityType":"project","predicate":"端口","value":"7801","cardinality":"single","confidence":0.9,"quote":"dsh-fact-memory 的端口是 7801"}]}',
-  '反例（这样输出就是错的）：{"facts":[{"entity":"对于记忆图谱，我","predicate":"建议","value":"参考这个项目的星云图谱","confidence":0.5,"quote":"对于记忆图谱，我的建议是参考"}]}',
+  "You are a fact extractor. Output JSON only, no explanation.",
+  'Output format: {"facts":[{"entity":"","entityType":"person|project|host|service|convention","predicate":"","value":"","cardinality":"single|multi|unknown","confidence":0.0,"quote":""}]}',
+  "Extract only stable statements that will still be true next session and will actually be reused: facts, configuration, decisions, conventions, preferences, constraints.",
+  'The text may carry both "问：" and "答：" turns. 问 turns are requests, questions or confirmations and do not always carry facts; 答 turns are conclusions after checking or changing something, and facts are more often there. "【第N轮】" marks the turn number.',
+  "An explicit report with a concrete value (found / changed / deployed / confirmed) may be a fact. Suggestions, guesses, plans and self-restatements are not; anything hedged with might / suggest / could try / if you want is never extracted.",
+  'One-off runtime values (process PID, random port, temp directory, this command\'s output) and observed timings ("about 40 seconds", "took 2 minutes") are not stable facts.',
+  "Prefer missing to wrong: when unsure output nothing; an empty array is a valid answer. A padded-out pseudo-fact costs far more than a miss.",
+  "entity: a stable subject name (product, project, service, host, package, file, person, or user). One noun phrase, at most 4 words or 20 characters, no punctuation. Never a sentence fragment; never a clause opener (so / then / first / finally / however).",
+  "predicate: an attribute name, 2-12 Chinese characters or 1-4 English words; no punctuation, never a whole or half sentence. One fact expresses exactly one attribute.",
+  "value: one concrete value — a number, path, version, command, address, or a short conclusion — at most 120 characters. Never a summary, opinion, suggestion, code block, or an instruction to the assistant.",
+  'Questions, commands and hypotheticals are not facts: "if we switch to 8080" is not "port is 8080".',
+  "Do not extract: greetings, questions, narration or evaluation of the assistant\'s process, the model\'s own inferences and suggestions, temporary steps, in-progress state, file contents.",
+  'Negation, hypotheticals, past tense and plans must keep their meaning: "used 8080 before" is not "uses 8080".',
+  "At most one fact per (entity, predicate).",
+  "quote: a span copied verbatim from the source (at most 80 characters) that proves the fact; with no verbatim span there is no row.",
+  "confidence: how sure you are that this extraction is correct (0 to 1). Give a low score when unsure instead of inventing.",
+  "LANGUAGE RULE: write entity, predicate and value in the source language declared in the user message. Never translate. Technical names (nginx, systemd, /etc/certd/config.yml) stay verbatim.",
+  'If nothing is worth remembering, output {"facts":[]}.',
 ].join("\n");
 
 /** Shape handed to endpoints that honour structured output. */
@@ -90,16 +85,16 @@ export const EXTRACT_SCHEMA = {
 /** Second attempt after an unusable answer: reshape it, never re-invent facts. */
 export function buildRepairPrompt({ previous, error, text }) {
   return [
-    `你上一条回答不是约定的 JSON 对象（${error}）。`,
-    "上一条回答：",
+    `Your previous answer was not the agreed JSON object (${error}).`,
+    "Previous answer:",
     String(previous ?? "").slice(0, 4000),
     "",
-    "原文（quote 必须从这里面逐字复制）：",
+    "Source text (quote must be copied verbatim from here):",
     String(text ?? "").slice(0, 12_000),
     "",
-    '请只输出这样的对象，不要数组、不要解释、不要中文键名：',
-    '{"facts":[{"entity":"...","entityType":"project","predicate":"...","value":"...","cardinality":"single","confidence":0.8,"quote":"原文里逐字出现的一段"}]}',
-    "上一条回答里没有逐字依据的条目直接丢掉。",
+    "Output only an object like this — no array, no explanation, no translated keys:",
+    '{"facts":[{"entity":"...","entityType":"project","predicate":"...","value":"...","cardinality":"single","confidence":0.8,"quote":"a span that appears verbatim in the source"}]}',
+    "Drop every row from the previous answer that has no verbatim evidence.",
   ].join("\n");
 }
 
@@ -289,6 +284,7 @@ const collapse = (text) => casefold(text).replace(/\s+/g, " ").trim();
  */
 export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 } = {}) {
   const haystack = collapse(sourceText);
+  const sourceLang = sourceLanguage(languageSample(sourceText));
   const accepted = [];
   const rejected = [];
   const seen = new Set();
@@ -320,6 +316,12 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
     // A verified quote proves the words were said, not that they form a fact. The
     // same shape gate the rule path uses runs here, which is what stops
     // "上面 · 记录格式说明" or "结论先说：核心闭环能 · 使用" from being stored.
+    // T3: English prose where the material is Chinese means the model followed the
+    // English system prompt instead of the source language declared for this turn.
+    if (sourceLang === "zh" && englishProsePredicate(predicate)) {
+      rejected.push({ index, reason: "language_drift" });
+      continue;
+    }
     const shape = judgeFact({ entity: { name: entity }, predicate, value });
     if (!shape.ok) {
       rejected.push({ index, reason: shape.reason });
@@ -482,13 +484,14 @@ export function mergeCandidates(candidates) {
 }
 
 export const MERGE_SYSTEM = [
-  "你是一个事实候选的合并器。输入是同一段对话被分段抽取出的候选事实，编号从 0 开始。",
-  "你的任务是合并重复项、把同一主体同一属性的不同表述归一，并去掉明显无价值的候选。",
-  "硬性规则：",
-  "1. 输出必须是 JSON：{\"facts\":[{\"entity\":\"\",\"predicate\":\"\",\"value\":\"\",\"sources\":[0,2],\"confidence\":0.8}]}。",
-  "2. 每条输出的 entity / predicate / value 必须逐字来自 sources 指向的某条候选，禁止改写、概括或发明新事实。",
-  "3. 数值冲突（同一属性两个不同值）不要自行裁决：保留两条，各自带自己的 sources。",
-  "4. 只输出 JSON，不要解释。",
+  "You are a fact-candidate merger. The input is the candidates extracted from one conversation, numbered from 0.",
+  "Merge duplicates, normalise different wordings of the same entity+predicate, and drop clearly worthless candidates.",
+  "Hard rules:",
+  '1. Output JSON only: {"facts":[{"entity":"","predicate":"","value":"","sources":[0,2],"confidence":0.8}]}.',
+  "2. Every entity / predicate / value must be copied verbatim from one of the candidates its sources point at. Never rewrite, summarise or invent.",
+  "3. Do not resolve conflicting values: keep both, each with its own sources.",
+  "4. Keep the language the candidates are written in; never translate.",
+  "5. Output JSON only, no explanation.",
 ].join("\n");
 
 /** Structured-output shape for the merge call: sources are mandatory here. */
@@ -519,7 +522,7 @@ export function buildMergePrompt({ candidates }) {
   const lines = candidates.map((candidate, index) =>
     `${index}. entity=${candidate.entity.name} | predicate=${candidate.predicate} | value=${candidate.value} | confidence=${candidate.confidence ?? 0.5}`,
   );
-  return `【候选事实】\n${lines.join("\n")}\n\n合并后请输出 JSON。`;
+  return `[CANDIDATES]\n${lines.join("\n")}\n\nOutput the merged JSON.`;
 }
 
 /**
