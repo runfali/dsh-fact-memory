@@ -205,6 +205,118 @@ test("apply registers the five tools, the context and the routes", () => {
   ctx.__dispose();
 });
 
+test("automatic output language follows the UI status request without persisting configuration", async () => {
+  const { ctx } = boot({ outputLanguage: "auto" });
+  try {
+    assert.match(ctx.__contexts[0].text(), /【事实记忆】/);
+    const status = await callRoute(ctx, "/api/fact-memory/status", { uiLocale: "en-US" });
+    assert.equal(status.body.ok, true);
+    assert.match(ctx.__contexts[0].text(), /\[FACT MEMORY\]/);
+    const receipt = await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "port", value: "8080" });
+    assert.match(receipt.message, /^Saved:/);
+    assert.equal(ctx.config.get().outputLanguage, "auto");
+    ctx.config.get().outputLanguage = "zh";
+    await callRoute(ctx, "/api/fact-memory/status", { uiLocale: "en-US" });
+    assert.match(ctx.__contexts[0].text(), /【事实记忆目录】/);
+    ctx.config.get().outputLanguage = "auto";
+    await callRoute(ctx, "/api/fact-memory/status", { uiLocale: "zh-CN" });
+    assert.match(ctx.__contexts[0].text(), /【事实记忆目录】/);
+  } finally { ctx.__dispose(); }
+});
+
+test("English errands use the to-do sink through the explicit write tool", async () => {
+  const { ctx } = boot({ outputLanguage: "en" });
+  try {
+    const receipt = await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "next steps", value: "Rotate the certificate tomorrow" });
+    assert.match(receipt.message, /^Added to the to-do list:/);
+    const todos = await ctx.__tools.get("memory_todos").execute({ entity: "api" });
+    assert.equal(todos.todos.length, 1);
+    assert.equal(todos.todos[0].text, "Rotate the certificate tomorrow");
+    assert.equal((await ctx.__tools.get("memory_search").execute({ query: "api" })).count, 0);
+  } finally { ctx.__dispose(); }
+});
+
+test("English tool rendering includes localized search evidence labels", async () => {
+  const { ctx } = boot({ outputLanguage: "en" });
+  try {
+    const write = ctx.__tools.get("memory_write");
+    const receipt = await write.execute({ entity: "api", predicate: "port", value: "8080", cardinality: "single" });
+    assert.match(receipt.message, /^Saved:/);
+    const search = ctx.__tools.get("memory_search");
+    const result = await search.execute({ query: "api port" });
+    assert.equal(result.count, 1);
+    assert.doesNotMatch(result.rendered, /[\u4e00-\u9fff]/);
+    assert.doesNotMatch(search.output.render({}, result)[0].text, /[\u4e00-\u9fff]/);
+  } finally { ctx.__dispose(); }
+});
+
+test("an idempotent replay uses the current output language without rewriting the fact", async () => {
+  const { ctx } = boot({ outputLanguage: "zh" });
+  try {
+    const write = ctx.__tools.get("memory_write");
+    const args = { entity: "api", predicate: "port", value: "8080", cardinality: "single" };
+    const first = await write.execute(args);
+    const same = await write.execute(args);
+    assert.equal(same.message, first.message);
+    ctx.config.get().outputLanguage = "en";
+    const replay = await write.execute(args);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.factId, first.factId);
+    assert.ok(Object.keys(replay).every((key) => key in write.output.schema.properties));
+    assert.doesNotMatch(replay.message, /[\u4e00-\u9fff]/);
+    assert.equal((await ctx.__tools.get("memory_search").execute({ query: "api port" })).count, 1);
+    ctx.config.get().outputLanguage = "zh";
+    assert.equal((await write.execute(args)).message, first.message);
+  } finally { ctx.__dispose(); }
+});
+
+test("legacy English receipts without locale metadata re-render in Chinese", async () => {
+  for (const duplicate of [false, true]) {
+    const { ctx, dataDir } = boot({ outputLanguage: "en" });
+    try {
+      const write = ctx.__tools.get("memory_write");
+      const args = { entity: "api", predicate: "port", value: "8080", cardinality: "single" };
+      const first = await write.execute(args);
+      const legacy = { ...first };
+      if (duplicate) legacy.message = "Already in memory (not written twice): api · port = 8080";
+      const side = MemoryStore.open({ dataDir });
+      try {
+        side.db.prepare("UPDATE operations SET receipt = ? WHERE action = 'memory.write'").run(JSON.stringify(legacy));
+      } finally { side.close(); }
+      ctx.config.get().outputLanguage = "zh";
+      const replay = await write.execute(args);
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.factId, first.factId);
+      assert.match(replay.message, duplicate ? /^这条事实已在记忆中/ : /^已记住：/);
+      ctx.config.get().outputLanguage = "en";
+      assert.equal((await write.execute(args)).message, legacy.message);
+      assert.equal((await ctx.__tools.get("memory_search").execute({ query: "api port" })).count, 1);
+    } finally { ctx.__dispose(); }
+  }
+});
+
+test("all six tools render English empty and disabled receipts", async () => {
+  for (const enabled of [true, false]) {
+    const { ctx } = boot({ enabled, outputLanguage: "en" });
+    try {
+      for (const [name, args] of [
+        ["memory_search", { query: "missing" }],
+        ["memory_write", { entity: "api", predicate: "port", value: "8080" }],
+        ["memory_forget", { entity: "missing" }],
+        ["memory_timeline", { entity: "missing" }],
+        ["memory_todos", { entity: "missing" }],
+        ["dream_read", { query: "missing" }],
+      ]) {
+        const tool = ctx.__tools.get(name);
+        const result = await tool.execute(args);
+        assert.doesNotMatch(result.message, /[\u4e00-\u9fff]/, name);
+        assert.doesNotMatch(tool.output.render({}, result)[0].text, /[\u4e00-\u9fff]/, name);
+        assert.ok(Object.keys(result).every((key) => key in tool.output.schema.properties), name + " exposes only declared fields");
+      }
+    } finally { ctx.__dispose(); }
+  }
+});
+
 test("the master switch silences the tools and the directory, and writes nothing", async () => {
   const { ctx } = boot({ enabled: false });
   const search = ctx.__tools.get("memory_search");
@@ -1193,5 +1305,33 @@ test("the dream layer is off by default, and its routes answer without touching 
   assert.equal((await callRoute(ctx, "/api/fact-memory/dream-edit", {})).body.ok, false);
   assert.equal((await callRoute(ctx, "/api/fact-memory/status", {})).body.stats.facts, 0);
   ctx.__dispose();
+});
+
+test("legacy receipts re-render with the sink their own message recorded", async () => {
+  // A receipt written before _i18n existed carries its table only in the
+  // message. The classifier later moved English intents and events, so a
+  // replay must not dress the old row up as today's answer.
+  for (const [legacyMessage, expected] of [
+    ["已记住：api · next steps = v1", /^已记住：/],
+    ["Saved: api · next steps = v1", /^已记住：/],
+    ["已记入待办：api · next steps = v1", /^已记入待办：/],
+    ["Added to the to-do list: api · next steps = v1", /^已记入待办：/],
+    ["Recorded in the event log (append-only, not in the fact library): api · next steps = v1", /^已记入事件记录/],
+  ]) {
+    const { ctx, dataDir } = boot({ outputLanguage: "zh" });
+    try {
+      const write = ctx.__tools.get("memory_write");
+      const args = { entity: "api", predicate: "next steps", value: "v1", cardinality: "single" };
+      const first = await write.execute(args);
+      const legacy = { ...first, message: legacyMessage };
+      const side = MemoryStore.open({ dataDir });
+      try {
+        side.db.prepare("UPDATE operations SET receipt = ? WHERE action = 'memory.write'").run(JSON.stringify(legacy));
+      } finally { side.close(); }
+      const replay = await write.execute(args);
+      assert.equal(replay.replayed, true);
+      assert.match(replay.message, expected, legacyMessage);
+    } finally { ctx.__dispose(); }
+  }
 });
 

@@ -27,14 +27,16 @@ window.__ModuleLoader__.load({
     const NS = "dsh-fact-memory";
     const WIRE_VERSION = 1;
     const NET_TIMEOUT_MS = 8000;
+    let dateLocale = () => "zh-CN";
     // A credential is the user's data, but the library is also a screen that gets
     // shared: show it masked until asked for.
     const MASKED = "••••••••";
     const INJECT_SERVICES = ["slots", "locale", "configForms"];
 
     const zh = {
+      "date.locale": "zh-CN",
       "card.title": "事实记忆",
-      "card.description": "跨会话事实记忆：SQLite 权威事实库 + 检索/写入/遗忘三工具 + 常驻目录。只记「下次会话仍成立」的事实。",
+      "card.description": "跨会话事实记忆：SQLite 权威事实库 + 按需检索 + 常驻目录。只记「下次会话仍成立」的事实。",
       "card.statusUnavailable": "不可用",
       "card.statusFacts": "{n} 条事实",
       "card.statusPending": "待处理 {n}",
@@ -73,7 +75,8 @@ window.__ModuleLoader__.load({
       "field.directoryBudget": "目录预算（tokens）",
       "hint.directoryBudget": "100–4000，按 2 字符/token 折算成字符预算；超出后截断并提示剩余条数。",
       "field.outputLanguage": "模型侧语言",
-      "hint.outputLanguage": "常驻目录、每轮提醒、工具回执与错误都用这种语言。自动抽取的事实语言始终跟随素材本身，不受这个键影响。",
+      "hint.outputLanguage": "默认跟随界面，也可固定为中文或英文。自动抽取的事实始终跟随素材语言。",
+      "option.outputLanguage.auto": "跟随界面",
       "option.outputLanguage.zh": "中文",
       "option.outputLanguage.en": "English",
       "field.directoryMaxPredicates": "每个主体显示属性数",
@@ -325,8 +328,9 @@ window.__ModuleLoader__.load({
     };
 
     const en = {
+      "date.locale": "en-US",
       "card.title": "Fact memory",
-      "card.description": "Cross-session fact memory: a SQLite truth source, search/write/forget tools, and a resident directory. Only facts that still hold next session.",
+      "card.description": "Cross-session fact memory: a SQLite truth source, on-demand search, and a resident directory. Only facts that still hold next session.",
       "card.statusUnavailable": "Unavailable",
       "card.statusFacts": "{n} facts",
       "card.statusPending": "{n} pending",
@@ -365,7 +369,8 @@ window.__ModuleLoader__.load({
       "field.directoryBudget": "Directory budget (tokens)",
       "hint.directoryBudget": "100–4000, converted at 2 characters per token; overflow is truncated with a count of what was left out.",
       "field.outputLanguage": "Language the model reads",
-      "hint.outputLanguage": "The directory, the per-turn notice, tool receipts and errors use this language. Extracted facts always follow the source text, whatever this is set to.",
+      "hint.outputLanguage": "Follow the UI by default, or choose Chinese or English. Extracted facts always follow the source text.",
+      "option.outputLanguage.auto": "Follow the UI",
       "option.outputLanguage.zh": "中文",
       "option.outputLanguage.en": "English",
       "field.directoryMaxPredicates": "Predicates per subject",
@@ -629,7 +634,7 @@ window.__ModuleLoader__.load({
       { key: "directoryFooterNames", type: "number", min: 0, max: 10, step: 1, group: "inject" },
       // The language the model reads (receipts, directory, notice). Facts always
       // follow the source text.
-      { key: "outputLanguage", type: "enum", options: ["zh", "en"], group: "inject" },
+      { key: "outputLanguage", type: "enum", options: ["auto", "zh", "en"], group: "inject" },
       { key: "injectReminder", type: "bool", group: "inject" },
       { key: "autoCapture", type: "bool", group: "capture" },
       { key: "searchLimit", type: "number", min: 1, max: 10, step: 1, group: "capture" },
@@ -704,6 +709,7 @@ window.__ModuleLoader__.load({
     ];
     const GROUPS = ["master", "inject", "capture", "safety", "semantic", "extraction", "dream", "data"];
     const DEFAULTS = {
+      outputLanguage: "auto",
       injectDirectory: true,
       directoryBudget: 800,
       directoryMaxPredicates: 4,
@@ -949,7 +955,7 @@ window.__ModuleLoader__.load({
         const init = {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(body || {}),
+          body: JSON.stringify(path === "status" ? { ...body, uiLocale: dateLocale() } : body || {}),
           credentials: "same-origin",
         };
         if (controller) init.signal = controller.signal;
@@ -1770,7 +1776,7 @@ window.__ModuleLoader__.load({
         // Never hold the process open (the test runner and a one-off CLI share this code).
         if (timer && typeof timer.unref === "function") timer.unref();
         return () => clearInterval(timer);
-      }, []);
+      }, [t("date.locale")]);
       if (props.view === "summary") return t("card.description");
       const shell = state.shell;
       const blocked = !shell.dirty || shell.invalid || shell.saving;
@@ -3098,7 +3104,7 @@ window.__ModuleLoader__.load({
       const init = {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body || {}),
+        body: JSON.stringify(path === "status" ? { ...body, uiLocale: dateLocale() } : body || {}),
         credentials: "same-origin",
       };
       if (controller) init.signal = controller.signal;
@@ -3119,7 +3125,7 @@ window.__ModuleLoader__.load({
       try {
         const options = { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" };
         if (zone) options.timeZone = zone;
-        return new Intl.DateTimeFormat("zh-CN", options).format(new Date(iso));
+        return new Intl.DateTimeFormat(dateLocale(), options).format(new Date(iso));
       } catch {
         return String(iso).slice(0, 16).replace("T", " ");
       }
@@ -8304,7 +8310,7 @@ window.__ModuleLoader__.load({
       const badge = useMemoryBadge((snapshot) => snapshot.status);
       useEffect(() => {
         if (typeof refreshBadge === "function") refreshBadge();
-      }, []);
+      }, [t("date.locale")]);
       // Pending proposals and open conflict groups are the two things waiting for a human.
       const count = (badge?.proposals?.pending ?? 0) + (badge?.conflicts?.open ?? 0);
       return jsxs("button", {
@@ -8323,6 +8329,7 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh: { ...zh, ...zhPage }, en: { ...en, ...enPage } }), "dsh-fact-memory: dictionaries");
       const t = ctx.locale.bind(NS);
+      dateLocale = () => t("date.locale");
       const form = createFormController(ctx.configForms.get(NS));
       const page = createPageController(ctx);
       ctx.effect(

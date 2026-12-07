@@ -26,6 +26,20 @@ test("judgePredicate: short property names only", () => {
   assert.equal(judgePredicate("端口/地址").reason, "predicate_has_punctuation");
 });
 
+test("judgePredicate: English property names are capped by words, not characters", () => {
+  // Regression: the model emitted "staging deployment status" for an English
+  // event — 25 characters, 3 words, a name the prompt asks for.
+  assert.equal(judgePredicate("staging deployment status").ok, true);
+  assert.equal(judgePredicate("certificate rotation schedule").ok, true);
+  assert.equal(judgePredicate("deploy status").ok, true);
+  assert.equal(judgePredicate("one two three four").ok, true);
+  assert.equal(judgePredicate("one two three four five").reason, "predicate_too_long");
+  assert.equal(judgePredicate("x".repeat(41)).reason, "predicate_too_long");
+  // Chinese keeps the character cap: 24 passes, 25 does not.
+  assert.equal(judgePredicate("测".repeat(24)).ok, true);
+  assert.equal(judgePredicate("测".repeat(25)).reason, "predicate_too_long");
+});
+
 test("judgeValue: questions, orders and fillers are not values", () => {
   assert.equal(judgeValue("7801").ok, true);
   assert.equal(judgeValue("这个接口是做什么的？").reason, "value_is_question");

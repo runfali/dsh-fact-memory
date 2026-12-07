@@ -8,6 +8,7 @@
  * `vectorUsed:false` and the caller must not claim semantic recall.
  */
 import { ftsMatch, parseIdentifiers } from "./util.js";
+import { pick } from "./i18n.js";
 import { visibleSql } from "./store.js";
 import { embedQuery, vectorChannel, rerank, semanticPaths, embeddingText, loadCalibration, rerankFingerprint, embeddingFingerprint } from "./semantic.js";
 
@@ -278,29 +279,29 @@ function observedDay(iso) {
  * stays untagged (compatibility view), unverified is an inference. The almost
  * 95% legacy `observed` rows therefore stay untagged by design, not by bug.
  */
-function evidenceTag(fact) {
+function evidenceTag(fact, lang = "zh") {
   const kind = String(fact?.evidenceKind ?? "");
-  if (kind === "user_stated") return "[用户]";
-  if (kind === "tool_observed") return "[实测]";
-  if (kind === "assistant_asserted") return "[推断]";
+  if (kind === "user_stated") return pick(lang, "[用户]", "[user]");
+  if (kind === "tool_observed") return pick(lang, "[实测]", "[observed]");
+  if (kind === "assistant_asserted") return pick(lang, "[推断]", "[inferred]");
   const level = String(fact?.evidenceLevel ?? "");
-  if (level === "explicit_user" || level === "confirmed_user") return "[用户]";
-  if (level === "unverified") return "[推断]";
+  if (level === "explicit_user" || level === "confirmed_user") return pick(lang, "[用户]", "[user]");
+  if (level === "unverified") return pick(lang, "[推断]", "[inferred]");
   return "";
 }
 
-export function formatFact(fact, { withId = true, withDate = true, withEvidence = true } = {}) {
+export function formatFact(fact, { withId = true, withDate = true, withEvidence = true, lang = "zh" } = {}) {
   const flags = [];
-  if (fact.status === "conflict") flags.push("待确认冲突");
-  if (fact.status === "scheduled") flags.push("未生效");
-  if (fact.privacyClass === "sensitive") flags.push("敏感");
+  if (fact.status === "conflict") flags.push(pick(lang, "待确认冲突", "unresolved conflict"));
+  if (fact.status === "scheduled") flags.push(pick(lang, "未生效", "not yet effective"));
+  if (fact.privacyClass === "sensitive") flags.push(pick(lang, "敏感", "sensitive"));
   const qualifiers = Object.keys(fact.qualifiers ?? {}).length > 0 ? ` ${JSON.stringify(fact.qualifiers)}` : "";
   const day = withDate ? observedDay(fact.observedAt) : "";
   const when = day === "" ? "" : ` · ${day}`;
-  const folded = Number(fact.foldedCount ?? 0) > 0 ? ` · 共 ${Number(fact.foldedCount) + 1} 次` : "";
+  const folded = Number(fact.foldedCount ?? 0) > 0 ? pick(lang, ` · 共 ${Number(fact.foldedCount) + 1} 次`, ` · ${Number(fact.foldedCount) + 1} occurrences`) : "";
   const tail = withId ? ` 〔${String(fact.id).slice(0, 8)}〕` : "";
-  const tag = withEvidence ? evidenceTag(fact) : "";
-  return `- ${fact.entity} · ${fact.predicate}: ${fact.value}${qualifiers}${tag === "" ? "" : ` ${tag}`}${when}${folded}${flags.length ? `（${flags.join("，")}）` : ""}${tail}`;
+  const tag = withEvidence ? evidenceTag(fact, lang) : "";
+  return `- ${fact.entity} · ${fact.predicate}: ${fact.value}${qualifiers}${tag === "" ? "" : ` ${tag}`}${when}${folded}${flags.length ? pick(lang, `（${flags.join("，")}）`, ` (${flags.join(", ")})`) : ""}${tail}`;
 }
 
 /**
@@ -354,13 +355,13 @@ export function preferNewestPerSlot(store, ids) {
 }
 
 /** Render search hits within a character budget; never split a fact in half. */
-export function renderHits(items, { maxChars = 1200 } = {}) {
+export function renderHits(items, { maxChars = 1200, lang = "zh" } = {}) {
   const lines = [];
   let used = 0;
   for (const fact of items) {
-    const line = formatFact(fact);
+    const line = formatFact(fact, { lang });
     if (used + line.length > maxChars && lines.length > 0) {
-      lines.push(`… 另有 ${items.length - lines.length} 条未列出`);
+      lines.push(pick(lang, `… 另有 ${items.length - lines.length} 条未列出`, `… ${items.length - lines.length} more fact(s) not listed`));
       break;
     }
     lines.push(line);
@@ -452,15 +453,15 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
 }
 
 /** One directory line: entity, scope, predicate names, counts, locator id. */
-export function formatDirectoryEntry(group) {
-  const scope = group.scope && group.scope !== "global" ? `（${group.scope}）` : "";
-  const names = group.predicates.join("、");
-  const more = group.facts > group.predicates.length ? ` 等 ${group.facts} 条` : "";
+export function formatDirectoryEntry(group, { lang = "zh" } = {}) {
+  const scope = group.scope && group.scope !== "global" ? pick(lang, `（${group.scope}）`, ` (${group.scope})`) : "";
+  const names = group.predicates.join(pick(lang, "、", ", "));
+  const more = group.facts > group.predicates.length ? pick(lang, ` 等 ${group.facts} 条`, ` (${group.facts} facts)`) : "";
   const flags = [];
-  if (group.conflicts > 0) flags.push(`${group.conflicts} 处待裁决`);
-  if (group.scheduled > 0) flags.push(`${group.scheduled} 条未生效`);
+  if (group.conflicts > 0) flags.push(pick(lang, `${group.conflicts} 处待裁决`, `${group.conflicts} unresolved`));
+  if (group.scheduled > 0) flags.push(pick(lang, `${group.scheduled} 条未生效`, `${group.scheduled} not yet effective`));
   const tail = `〔#${String(group.entityId).slice(0, 6)}${flags.length ? ` · ${flags.join(" · ")}` : ""}〕`;
-  return `- ${group.entity}${scope}：${names}${more} ${tail}`;
+  return `- ${group.entity}${scope}${pick(lang, "：", ": ")}${names}${more} ${tail}`;
 }
 
 /** Back-compat shim for callers that still ask for a flat fact list. */

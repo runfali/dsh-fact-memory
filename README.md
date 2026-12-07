@@ -147,7 +147,7 @@ Every key is live: the settings card writes through the host's config service an
 | `directoryMaxPredicates` | `4` | Predicate names shown per subject (1–10); the rest stay reachable through `memory_search`. Ranking prefers local reuse, then global reuse, then recency. |
 | `directoryFooterNames` | `5` | Hidden subjects named in the footer (0–10). Only subjects with conflicts, scheduled facts or high-trust evidence are named; otherwise the footer reports the count alone. |
 | `injectReminder` | `true` | One notice per turn (exactly once per turn). |
-| `outputLanguage` | `zh` | Language of the directory, the per-turn notice, tool receipts and errors: `zh` or `en`. The host exposes no UI locale to server-side plugins, so this is chosen rather than auto-detected. Extracted facts follow the source text instead. |
+| `outputLanguage` | `auto` | Language of the directory, notice, tool receipts and errors: follow the UI (`auto`), or choose `zh` / `en`. Without a UI, auto defaults to Chinese. Extracted facts retain their source language. |
 | `autoCapture` | `false` | Rule-based capture of user statements. Credentials and personal data are still skipped. |
 | `refuseCredentials` | `true` | Refuse writes that look like a credential. Turn it off and such a value is stored as a sensitive fact instead — still never model-visible. |
 | `sensitiveModelVisible` | `false` | Let sensitive facts (phone, ID, email) enter the directory and model-facing search results. Off by default: they are stored but never shown to the model. It governs **model context only** — the library and graph pages always show your own data (a credential stays masked everywhere). |
@@ -230,9 +230,9 @@ Override example (a profile patch layer):
 
 Two languages are in play, and they are decided separately.
 
-The model-facing text — the resident directory, the per-turn notice, tool receipts and error messages — follows `outputLanguage` (`zh` or `en`). It is a deliberate setting rather than an auto-detected one: the host exposes no UI locale to server-side plugins, so there is nothing reliable to follow.
+The model-facing text — the resident directory, the per-turn notice, tool receipts and error messages — follows `outputLanguage`: `auto` follows the UI, while `zh` and `en` pin an explicit choice. The client reports its translated locale through the existing status request on mount and language changes; the next request uses it without a restart. Before a UI connects, auto defaults to Chinese. The last connected UI determines the profile locale; pin a language when browsers differ. Dates follow the UI locale too.
 
-Extracted facts are different: they follow the **source text**. Chinese material yields Chinese predicates, English material yields English ones, and mixed material is decided by the user's question line rather than by a pasted log dump — a Chinese question answered with an English phrase predicate is dropped as drift. The extractor's system prompt is English (models follow English rules more reliably and it costs fewer tokens), while the answer is written in the declared source language.
+Extracted facts follow the **source text**. Chinese material yields Chinese predicates, English material yields English ones, and mixed material is decided by the user's question rather than by a pasted log dump. Translated predicates are rejected in either direction; technical names copied verbatim from the source are preserved, including names containing spaces. Extraction, merge, repair and dream control prompts are English; their output follows the supporting material's language. Stored facts are never translated when the UI language changes.
 
 ## The dream layer
 

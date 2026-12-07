@@ -87,11 +87,16 @@ test("the directory and the notice render in English on demand", () => {
   assert.match(reminderText({}), /【事实记忆】/);
 });
 
-test("the language setting is a deliberate two-way choice", () => {
+test("automatic language follows the UI while explicit choices take priority", () => {
   assert.equal(resolveLanguage({}), "zh");
   assert.equal(resolveLanguage({ outputLanguage: "en" }), "en");
   assert.equal(resolveLanguage({ outputLanguage: "EN" }), "en");
   assert.equal(resolveLanguage({ outputLanguage: "auto" }), "zh");
+  assert.equal(resolveLanguage({}, "en-US"), "en");
+  assert.equal(resolveLanguage({ outputLanguage: "auto" }, "en-US"), "en");
+  assert.equal(resolveLanguage({ outputLanguage: "zh" }, "en-US"), "zh");
+  assert.equal(resolveLanguage({ outputLanguage: "en" }, "zh-CN"), "en");
+  assert.equal(resolveLanguage({ outputLanguage: "unsupported" }, "en-US"), "zh");
   assert.equal(pick("en", "中文", "English"), "English");
   assert.equal(pick("zh", "中文", "English"), "中文");
 });

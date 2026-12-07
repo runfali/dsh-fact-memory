@@ -96,6 +96,19 @@ test("low confidence becomes a proposal candidate, not a fact", () => {
   assert.equal(candidates[0].evidenceLevel, "inferred");
 });
 
+test("four English words are a property name, not a length violation", () => {
+  // Regression: an English event produced "staging deployment status" (3 words)
+  // and the character gate rejected it before the fact was ever stored.
+  const source = "The dsh-fact-memory staging deployment status is deployed.";
+  const { candidates, rejected } = normalizeCandidates(
+    [{ entity: "dsh-fact-memory", predicate: "staging deployment status", value: "deployed", quote: "staging deployment status is deployed", confidence: 0.9 }],
+    source,
+  );
+  assert.deepEqual(rejected, []);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].predicate, "staging deployment status");
+});
+
 test("chunks keep whole messages and split on the budget", () => {
   const chunks = packChunks(
     [
@@ -1901,6 +1914,31 @@ test("a failed pass can be read again by hand once the model answers", async () 
   } finally {
     gateway.close();
   }
+});
+
+test("manual retries retain language drift counts in the persisted run log", async () => {
+  const content = JSON.stringify({ facts: [{
+    entity: "certd", predicate: "listening port", value: "7001", cardinality: "single", confidence: 0.9,
+    quote: "certd 服务的监听端口是 7001",
+  }, {
+    entity: "certd", predicate: "监听端口", value: "7001", cardinality: "single", confidence: 0.9,
+    quote: "certd 服务的监听端口是 7001",
+  }] });
+  const gateway = await serveReplies([{ status: 200, text: JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }) }]);
+  const { ctx, dataDir } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: "manual-model", llmApiKeyEnv: "" } });
+  try {
+    const seed = MemoryStore.open({ dataDir });
+    let pendingId;
+    try { pendingId = seed.addPending({ rawText: "记住：certd 服务的监听端口是 7001。", reason: "previous model failure" }); }
+    finally { seed.close(); }
+    const result = await postRoute(ctx, "/api/fact-memory/extract-retry", { pendingId });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.rejected, 1);
+    assert.equal(result.saved, 1);
+    const queue = await postRoute(ctx, "/api/fact-memory/queue", {});
+    const detail = await postRoute(ctx, "/api/fact-memory/extract-run", { id: queue.recent[0].id });
+    assert.deepEqual(detail.run.rejected, [{ reason: "language_drift", count: 1 }]);
+  } finally { ctx.__dispose(); gateway.close(); }
 });
 
 test("a parked batch is retried from its stored text and then marked done", async () => {

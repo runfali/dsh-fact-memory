@@ -35,7 +35,7 @@ export function sourceLanguage(text) {
  * when the turn markers are absent (single-chunk calls, hand-built prompts).
  */
 export function languageSample(text) {
-  const lines = String(text ?? "").split("\n").filter((line) => line.startsWith("问："));
+  const lines = String(text ?? "").split("\n").filter((line) => line.startsWith("问：")).map((line) => line.slice(2));
   return lines.length > 0 ? lines.join("\n") : String(text ?? "");
 }
 

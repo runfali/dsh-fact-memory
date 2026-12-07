@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import {
   DREAM_SCHEMA,
+  DREAM_SYSTEM,
   buildDreamPrompt,
   buildTopicIndex,
   clipTitle,
@@ -231,18 +232,50 @@ test("a title past the limit is cut at a break and says so", () => {
   assert.ok(!cut.includes("否则"), "the cut falls at the break, not mid-clause");
 });
 
-test("the prompt names the known topics and the source ranges", () => {
+test("the dream system uses English controls and retains its evidence rules", () => {
+  assert.doesNotMatch(DREAM_SYSTEM, /\p{Script=Han}/u);
+  assert.match(DREAM_SYSTEM, /JSON only/i);
+  assert.match(DREAM_SYSTEM, /later.*corrections.*earlier/i);
+  assert.match(DREAM_SYSTEM, /relative dates.*absolute dates/i);
+  assert.match(DREAM_SYSTEM, /8 lines.*120 characters/i);
+  assert.match(DREAM_SYSTEM, /title.*35 characters/i);
+  assert.match(DREAM_SYSTEM, /duplicate.*op=noop/i);
+  assert.match(DREAM_SYSTEM, /speculative/i);
+  assert.match(DREAM_SYSTEM, /5.*\{"dreams":\[\]\}/i);
+  assert.match(DREAM_SYSTEM, /topic_key.*lowercase English or pinyin.*2-40/i);
+  assert.match(DREAM_SYSTEM, /sources.*session labels and sequence numbers/i);
+});
+
+test("dream prose follows each note's source language rather than the UI language", () => {
+  assert.match(DREAM_SYSTEM, /title, lines, topics, and novelty_reason.*language of the source material/i);
+  assert.match(DREAM_SYSTEM, /Chinese stays Chinese, English stays English/i);
+  assert.match(DREAM_SYSTEM, /mixed-language material.*each note.*supporting evidence/i);
+  assert.match(DREAM_SYSTEM, /technical terms verbatim/i);
+  assert.match(DREAM_SYSTEM, /never.*output language.*UI language/i);
+});
+
+test("the prompt uses English sections and preserves source-language inputs", () => {
+  const material = "[S1 2026-11-14] 用户：部署用 pnpm\n[S2 2026-11-15] user: Keep resolver enabled";
   const prompt = buildDreamPrompt({
-    material: "素材",
+    material,
     sessions: [{ label: "S1", sessionId: "s1", fromSeq: 1, toSeq: 9, messages: 9 }],
     existing: [{ topicKey: "k1", title: "旧主题" }],
     rejects: [{ topicKey: "k2", reason: "不想要" }],
-    focus: "只看部署",
+    focus: "只看部署 / deployment",
   });
-  assert.match(prompt, /k1：旧主题/);
-  assert.match(prompt, /k2（不想要）/);
-  assert.match(prompt, /S1：s1，序号 1-9/);
-  assert.match(prompt, /只看部署/);
+  assert.match(prompt, /\[KNOWN TOPICS\].*op=noop/);
+  assert.match(prompt, /k1: 旧主题/);
+  assert.match(prompt, /\[REJECTED TOPICS\].*do not propose/i);
+  assert.match(prompt, /k2 \(不想要\)/);
+  assert.match(prompt, /\[FOCUS\]\n只看部署 \/ deployment/);
+  assert.match(prompt, /\[SESSION RANGES\].*sources.*S labels.*sequence ranges/);
+  assert.match(prompt, /S1: s1, sequences 1-9, 9 messages/);
+  assert.ok(prompt.includes("[MATERIAL]\n" + material), "source prose is preserved verbatim");
+  const controls = prompt.replace(material, "").replace("旧主题", "").replace("不想要", "").replace("只看部署", "");
+  assert.doesNotMatch(controls, /\p{Script=Han}/u);
+  const empty = buildDreamPrompt({ material: "" });
+  assert.match(empty, /\[KNOWN TOPICS\]\nNone/);
+  assert.doesNotMatch(empty, /\[REJECTED TOPICS\]|\[FOCUS\]/);
 });
 
 const answer = JSON.stringify({

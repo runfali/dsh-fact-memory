@@ -28,6 +28,19 @@ function liftDreamPanel() {
   return factory(jsx, jsxs, () => null, (value) => String(value ?? ""));
 }
 
+test("dates follow the live UI translation locale", () => {
+  const start = source.indexOf("function shortTime(");
+  const end = source.indexOf("function timeAgo(", start);
+  assert.ok(start > 0 && end > start);
+  let locale = "en-US";
+  const shortTime = new Function("dateLocale", source.slice(start, end) + "\nreturn shortTime;")(() => locale);
+  const date = "2026-12-07T08:30:00.000Z";
+  const options = { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "UTC" };
+  assert.equal(shortTime(date, "UTC"), new Intl.DateTimeFormat(locale, options).format(new Date(date)));
+  locale = "zh-CN";
+  assert.equal(shortTime(date, "UTC"), new Intl.DateTimeFormat(locale, options).format(new Date(date)));
+});
+
 const DreamPanel = liftDreamPanel();
 const t = (key) => key;
 const noop = () => {};

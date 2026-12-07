@@ -47,6 +47,40 @@ function loadCard() {
   return import(`${pathToFileURL(join(here, "..", "client.js")).href}?v=${loadCount}`).then(() => loaded);
 }
 
+test("the client reports its translated UI locale through the existing status request", async () => {
+  const previous = globalThis.fetch;
+  const statuses = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/status")) statuses.push(JSON.parse(init.body));
+    return { status: 200, json: async () => ({ ok: true, stats: {}, conflicts: {} }) };
+  };
+  let ctx;
+  try {
+    const client = await loadCard();
+    ctx = fakeClientContext();
+    const bind = ctx.locale.bind;
+    let locale = "en-US";
+    ctx.locale.bind = (ns) => {
+      const t = bind(ns);
+      return (key, params) => key === "date.locale" ? locale : t(key, params);
+    };
+    client.apply(ctx);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(statuses.length > 0);
+    assert.equal(statuses[0].uiLocale, "en-US");
+    const entry = ctx.__slots.find((slot) => slot.spec.name === "conversation.session.header.utilities");
+    await entry.spec.inject().refreshBadge();
+    assert.ok(statuses.length >= 2, "both form and page status paths ran");
+    assert.ok(statuses.every((body) => body.uiLocale === "en-US"));
+    locale = "zh-CN";
+    await entry.spec.inject().refreshBadge();
+    assert.equal(statuses.at(-1).uiLocale, "zh-CN");
+  } finally {
+    for (const dispose of ctx?.__effects ?? []) if (typeof dispose === "function") dispose();
+    globalThis.fetch = previous;
+  }
+});
+
 function fakeClientContext() {
   const slots = [];
   const dictionaries = {};

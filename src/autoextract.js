@@ -10,7 +10,7 @@
 
 import { judgeFact, judgePredicate } from "./quality.js";
 import { canonicalEntityKey } from "./dedup.js";
-import { englishProsePredicate, languageSample, sourceLanguage } from "./lang.js";
+import { englishProsePredicate, hasCjk, languageSample, sourceLanguage } from "./lang.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
 import { casefold, normValue } from "./util.js";
 
@@ -316,9 +316,10 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
     // A verified quote proves the words were said, not that they form a fact. The
     // same shape gate the rule path uses runs here, which is what stops
     // "上面 · 记录格式说明" or "结论先说：核心闭环能 · 使用" from being stored.
-    // T3: English prose where the material is Chinese means the model followed the
-    // English system prompt instead of the source language declared for this turn.
-    if (sourceLang === "zh" && englishProsePredicate(predicate)) {
+    // T3: reject translated predicates in either direction, but preserve names
+    // copied verbatim from the source, including multiword technical terms.
+    const predicateDrift = sourceLang === "zh" ? englishProsePredicate(predicate) : hasCjk(predicate);
+    if (predicateDrift && !String(sourceText ?? "").includes(predicate)) {
       rejected.push({ index, reason: "language_drift" });
       continue;
     }

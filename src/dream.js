@@ -335,20 +335,21 @@ export function collectMaterial(rows, { maxChars = 40000, maxPerMessage = DREAM_
 }
 
 export const DREAM_SYSTEM = [
-  "你是记忆整理器。你只输出 JSON，不解释、不加前言。",
-  "你会收到：最近若干轮对话的摘录（标了会话 S1/S2 与日期），以及用户已有的主题标题、他拒绝过的主题。",
-  "任务：只提取「下次会话仍然成立、且现有主题没有覆盖」的知识，写成短叙述。",
-  "硬性规则：",
-  "1. 只写源文本里出现过的事实；不得编造数字、版本、路径、端口、日期。",
-  "2. 用户后续的纠正胜过先前的说法；矛盾时取后说的。",
-  "3. 相对日期一律换算成绝对日期（源里每条消息带日期）。",
-  "4. 每条 dream 最多 8 行，每行 <=120 字；写成「做了什么 / 为什么 / 结论」，不写心路历程。",
-  "5. title 是这条笔记的名字，最多 35 字：概括主题、能当索引，不照抄整句，结尾不加句号。",
-  "6. 与「已有主题」重复的，op 用 noop，不要改写措辞再提一遍。",
-  "7. 猜测性内容一律不写。",
-  '8. 最多 5 条；没有值得记的就输出 {"dreams":[]}。',
-  "topic_key 用小写英文或拼音加连字符，2-40 字符，例如 dsh-plugin-migration、postgres-backup。",
-  "sources 必须指向素材里真实存在的会话标签与序号；没有来源的条目会被丢弃。",
+  "You are a memory organizer. Output JSON only, without explanations or a preamble.",
+  "You receive excerpts from recent conversations (with session labels S1/S2 and dates), existing topic titles, and topics the user has rejected.",
+  "Task: extract only knowledge that remains valid in the next conversation and is not covered by existing topics; write short narratives.",
+  "Hard rules:",
+  "1. Write only facts present in the source text; never invent numbers, versions, paths, ports, or dates.",
+  "2. The user's later corrections override earlier statements; when they conflict, use the later statement.",
+  "3. Convert all relative dates to absolute dates using the date attached to each source message.",
+  "4. Each dream has at most 8 lines, each <=120 characters; describe what was done / why / the conclusion, without narrating a thought process.",
+  "5. title names the note in at most 35 characters: summarize the topic for an index, do not copy a whole sentence, and omit the final period.",
+  "6. For duplicate existing topics, use op=noop; do not rephrase and propose them again.",
+  "7. Omit all speculative content.",
+  '8. Return at most 5 dreams; if nothing is worth recording, output {"dreams":[]}.',
+  "Write title, lines, topics, and novelty_reason in the language of the source material: Chinese stays Chinese, English stays English. For mixed-language material, choose each note's language from its supporting evidence. Preserve technical terms verbatim; never choose the output language from the UI language or these English instructions.",
+  "topic_key uses lowercase English or pinyin with hyphens, 2-40 characters, e.g. dsh-plugin-migration or postgres-backup.",
+  "sources must point to session labels and sequence numbers that actually exist in the material; entries without sources are discarded.",
 ].join("\n");
 
 /** Shape handed to endpoints that honour structured output. */
@@ -393,24 +394,24 @@ export const DREAM_SCHEMA = {
 export function buildDreamPrompt({ material, sessions = [], existing = [], rejects = [], focus = "" }) {
   const known = existing
     .slice(0, 40)
-    .map((row) => "- " + String(row.topicKey ?? row.topic_key ?? "") + "：" + String(row.title ?? ""))
+    .map((row) => "- " + String(row.topicKey ?? row.topic_key ?? "") + ": " + String(row.title ?? ""))
     .join("\n");
   const refused = rejects
     .slice(0, 10)
-    .map((row) => "- " + String(row.topicKey ?? row.topic_key ?? "") + (row.reason ? "（" + row.reason + "）" : ""))
+    .map((row) => "- " + String(row.topicKey ?? row.topic_key ?? "") + (row.reason ? " (" + row.reason + ")" : ""))
     .join("\n");
   const ranges = sessions
-    .map((session) => "- " + session.label + "：" + session.sessionId + "，序号 " + session.fromSeq + "-" + session.toSeq + "，" + session.messages + " 条消息")
+    .map((session) => "- " + session.label + ": " + session.sessionId + ", sequences " + session.fromSeq + "-" + session.toSeq + ", " + session.messages + " messages")
     .join("\n");
   return [
-    known === "" ? "【已有主题】无" : "【已有主题，重复就输出 op=noop】\n" + known,
-    refused === "" ? "" : "【用户拒绝过的主题，不要再提】\n" + refused,
-    String(focus ?? "").trim() === "" ? "" : "【本次聚焦】\n" + String(focus).slice(0, 400),
-    "【会话区间（sources 只能引用这里的 S 标签与序号范围）】\n" + ranges,
-    "【素材】",
+    known === "" ? "[KNOWN TOPICS]\nNone" : "[KNOWN TOPICS] Use op=noop for duplicates.\n" + known,
+    refused === "" ? "" : "[REJECTED TOPICS] Do not propose these again.\n" + refused,
+    String(focus ?? "").trim() === "" ? "" : "[FOCUS]\n" + String(focus).slice(0, 400),
+    "[SESSION RANGES] sources may only use these S labels and sequence ranges.\n" + ranges,
+    "[MATERIAL]",
     String(material ?? ""),
     "",
-    '只输出一个 JSON 对象，形如 {"dreams":[{"op":"add","topic_key":"...","title":"...","lines":["..."],"topics":["..."],"sources":[{"session":"S1","from":12,"to":40}],"novelty":"high","novelty_reason":"..."}]}；没有就输出 {"dreams":[]}。',
+    'Output only one JSON object, e.g. {"dreams":[{"op":"add","topic_key":"...","title":"...","lines":["..."],"topics":["..."],"sources":[{"session":"S1","from":12,"to":40}],"novelty":"high","novelty_reason":"..."}]}; if there is nothing to record, output {"dreams":[]}.',
   ]
     .filter((part) => part !== "")
     .join("\n");

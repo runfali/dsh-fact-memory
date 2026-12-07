@@ -198,17 +198,16 @@ export function classifyFact(entity, predicate, value) {
   const state = name.match(STATE_RE);
   if (state) return { category: CATEGORY.STATE, reason: "state_keyword", matched: state[0] };
 
-  // English rules, only after every Chinese rule missed. Order differs on
-  // purpose: "deploy status" / "latest commit" are STATE, and the English event
-  // vocabulary also carries deploy and commit.
-  const stateEn = name.match(STATE_RE_EN);
-  if (stateEn) return { category: CATEGORY.STATE, reason: "state_keyword_en", matched: stateEn[0] };
-
+  // English rules follow the same precedence; exact state names already win
+  // through the whitelist ("deploy status", "latest commit").
   const intentEn = name.match(INTENT_RE_EN);
   if (intentEn) return { category: CATEGORY.INTENT, reason: "intent_keyword_en", matched: intentEn[0] };
 
   const eventEn = name.match(EVENT_RE_EN);
   if (eventEn) return { category: CATEGORY.EVENT, reason: "event_keyword_en", matched: eventEn[0] };
+
+  const stateEn = name.match(STATE_RE_EN);
+  if (stateEn) return { category: CATEGORY.STATE, reason: "state_keyword_en", matched: stateEn[0] };
 
   const shaped = valueEventShape(value);
   if (shaped) return { category: CATEGORY.EVENT, reason: "value_event", matched: shaped };

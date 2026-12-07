@@ -66,8 +66,8 @@ import { backfillSessions } from "./src/backfill.js";
 import { applyProposal, createProposal, getProposal, listProposals, pruneProposal, rejectProposal, reviseProposal } from "./src/proposals.js";
 import { edgeFacts, graphNeighborhood, graphNebula, graphStats } from "./src/graph.js";
 import { calibrate, embeddingFingerprint, indexVectors, rerankFingerprint, saveCalibration } from "./src/semantic.js";
-import { languageDirective, languageSample, sourceLanguage } from "./src/lang.js";
-import { pick, resolveLanguage } from "./src/i18n.js";
+import { hasCjk, languageDirective, languageSample, sourceLanguage } from "./src/lang.js";
+import { pick, resolveLanguage as configuredLanguage } from "./src/i18n.js";
 import {
   EXTRACT_SCHEMA,
   EXTRACT_SYSTEM,
@@ -143,11 +143,10 @@ const Config = z
     dataDir: z.string().default(""),
     /**
      * Language of everything the model reads: directory, reminder, receipts and
-     * errors. The host exposes no UI locale to server-side plugins, so this is a
-     * deliberate choice rather than an automatic one; extracted facts always
-     * follow the source text and ignore this key.
+     * errors. Auto follows the UI language reported by the existing status call.
+     * Without a UI it defaults to Chinese. Facts always follow the source text.
      */
-    outputLanguage: z.string().default("zh"),
+    outputLanguage: z.string().default("auto"),
     /** Inject the budgeted directory into every request's dynamic context. */
     injectDirectory: z.boolean().default(true),
     /** Directory budget in tokens (converted to characters conservatively). */
@@ -542,6 +541,9 @@ function classifyValue(value, safety) {
 }
 
 function apply(ctx, config) {
+  // ponytail: one UI locale per host profile; explicit zh/en wins when browsers differ.
+  let uiLocale = "zh";
+  const resolveLanguage = (cfg) => configuredLanguage(cfg, uiLocale);
   const live = () => {
     const value = config && typeof config.get === "function" ? config.get() : config;
     return value && typeof value === "object" ? value : {};
@@ -1244,7 +1246,8 @@ function apply(ctx, config) {
    * own intent rule is not enough here: memory_write forces route:"fact".
    */
   const explicitRoute = (predicate, text) =>
-    /待办|待确认项|TODO/i.test(String(predicate ?? "")) || /待办|TODO/i.test(String(text ?? ""))
+    /待办|待确认项|TODO/i.test(String(predicate ?? "")) || /待办|TODO|\bto[- ]do\b/i.test(String(text ?? ""))
+      || (!hasCjk(predicate) && classifyFact("", predicate, "").category === "intent")
       ? "intent"
       : "fact";
 
@@ -1315,8 +1318,31 @@ function apply(ctx, config) {
       };
     }
     if (begun.status === "replay") {
-      const stored = begun.receipt && typeof begun.receipt === "object" ? begun.receipt : {};
-      if (stored.outcome) return { ...stored, replayed: true, operationId: begun.operationId };
+      const { _i18n, ...stored } = begun.receipt && typeof begun.receipt === "object" ? begun.receipt : {};
+      if (stored.outcome) {
+        // Operation identity is independent of presentation. Re-render only the
+        // message when the language changes; never execute the write again.
+        const sameLanguage = _i18n?.lang === lang;
+        const legacyStatus = stored.outcome === "conflict" ? "conflict"
+          : stored.replacedFactId ? "superseded"
+          : /^(?:Already in memory|这条事实已在记忆中)/.test(stored.message) ? "duplicate" : "created";
+        // A receipt written before _i18n existed records its sink only in the
+        // message. The classifier moved English intents and events since then,
+        // so today's `sink` is not evidence of where the row actually lives.
+        const legacyCategory = /^(?:Added to the to-do list|已记入待办)/.test(stored.message ?? "")
+          ? "intent"
+          : /^(?:Recorded in the event log|已记入事件记录)/.test(stored.message ?? "")
+            ? "event"
+            : "fact";
+        const message = sameLanguage ? stored.message : buildWriteReceipt({
+          fact: { ...stored, id: stored.factId },
+          category: _i18n?.category ?? legacyCategory,
+          status: _i18n?.status ?? legacyStatus,
+          previous: { id: stored.replacedFactId, value: stored.previousValue },
+          conflictGroupId: stored.conflictGroupId,
+        }, lang).message;
+        return { ...stored, message, replayed: true, operationId: begun.operationId };
+      }
       // The earlier attempt opened the operation and died before committing its
       // receipt. The write itself is idempotent, so drop the stale row and redo it
       // instead of answering "receipt lost" forever.
@@ -1366,7 +1392,7 @@ function apply(ctx, config) {
         operationId: begun.operationId,
         operationKey,
         fingerprint,
-        receipt,
+        receipt: { ...receipt, _i18n: { lang, category: sink, status: result.status } },
         targetIds: [fact.id],
       });
       // Only the tool path arms this: the automatic path *is* the model that would
@@ -1499,10 +1525,6 @@ function apply(ctx, config) {
     const text = String(value);
     return text.length <= 4 ? "\u2022\u2022\u2022\u2022" : `${text.slice(0, 3)}\u2022\u2022\u2022\u2022${text.slice(-2)}`;
   };
-
-  function beginOperationReceipt(receipt) {
-    return receipt && typeof receipt === "object" && receipt.outcome ? receipt : { outcome: "pending", message: "上一次相同写入的回执已丢失。" };
-  }
 
   // ── tools ──────────────────────────────────────────────────────────────
   ctx.effect(() => {
@@ -1644,7 +1666,7 @@ function apply(ctx, config) {
             paths: result.paths,
           };
         }
-        const rendered = renderHits(result.items, { maxChars: budgetChars(Number(cfg.searchBudgetTokens ?? 1200)) });
+        const rendered = renderHits(result.items, { maxChars: budgetChars(Number(cfg.searchBudgetTokens ?? 1200)), lang });
         const conflictsOnly = result.items.every((fact) => fact.status === "conflict");
         const uncalibrated = result.paths.rerankUsed && !result.paths.rerankCalibrated;
         // A configured-but-unused channel must be stated, not implied: otherwise
@@ -1734,6 +1756,7 @@ function apply(ctx, config) {
             previousValue: { type: "string" },
             conflictGroupId: { type: "string" },
             replayed: { type: "boolean" },
+            operationId: { type: "string" },
             storeGeneration: { type: "number" },
             proposalId: { type: "string" },
           },
@@ -3181,7 +3204,7 @@ function apply(ctx, config) {
     const knownAliases = store ? knownEntityAliases(store) : [];
     const sessionSubject = sessionSubjectName(store, sessionId);
     const collected = [];
-    let result = { status: "skipped", reason: "no_signal", rejected: 0 };
+    let result = { status: "skipped", reason: "no_signal", rejected: 0, rejectedDetails: [] };
     for (let index = 0; index < parts.length; index += 1) {
       const one = await extractCandidates({
         sessionId,
@@ -3194,21 +3217,26 @@ function apply(ctx, config) {
         knownAliases,
         sessionSubject,
       });
+      const rejected = (result.rejected ?? 0) + (one.rejected ?? one.rejectedDetails?.length ?? 0);
+      const rejectedDetails = [...(result.rejectedDetails ?? []), ...(one.rejectedDetails ?? [])];
       if (one.status === "unconfigured" || one.status === "error" || one.status === "invalid") {
-        result = one;
+        result = { ...one, rejected, rejectedDetails };
         break;
       }
       if (one.status !== "ok") {
         // Keep the chunk's own reason ("no_signal") unless another chunk already
         // produced candidates.
         if (collected.length === 0) {
-          result = { status: "skipped", reason: one.reason ?? "no_candidates", rejected: result.rejected ?? 0 };
+          result = { status: "skipped", reason: one.reason ?? "no_candidates", rejected, rejectedDetails };
+        } else {
+          result = { ...result, rejected, rejectedDetails };
         }
         continue;
       }
       result = {
         status: "ok",
-        rejected: (result.rejected ?? 0) + one.rejected,
+        rejected,
+        rejectedDetails,
         provider: one.provider,
         model: one.model,
       };
@@ -4424,7 +4452,7 @@ function apply(ctx, config) {
             ? handle.store.dreams({ status: ["active"], limit: 12, order: "heat" })
             : [];
         const cueHits = cueDreams.length > 0 ? dreamCueHits(cueDreams, text) : [];
-        const cue = dreamCueText(cueHits);
+        const cue = dreamCueText(cueHits, { lang: resolveLanguage(cfg) });
         // Heat is only worth recording when a real message matched, and only once
         // per message: the same text reaches pre-step again on a later step.
         if (cueHits.length > 0 && cueTouch.get(sessionId) !== text) {
@@ -4437,7 +4465,7 @@ function apply(ctx, config) {
           }
         }
         const withCue = (value) =>
-          cue === "" ? value : { ...value, messages: [...value.messages, noticeMessage(cue, "梦见相关记录")] };
+          cue === "" ? value : { ...value, messages: [...value.messages, noticeMessage(cue, pick(resolveLanguage(cfg), "梦见相关记录", "Related memory note"))] };
         if (cfg.autoCapture === true && text !== "") {
           // Decide the single-writer handoff from a provider that actually
           // exists. A switch with no model behind it must not silence the rules.
@@ -4483,7 +4511,7 @@ function apply(ctx, config) {
         ).text;
         return withCue({
           kind: "enter",
-          messages: [...decision.messages, noticeMessage(body, empty ? "记忆已就绪（当前为空）" : "记忆已就绪")],
+          messages: [...decision.messages, noticeMessage(body, empty ? pick(resolveLanguage(cfg), "记忆已就绪（当前为空）", "Memory ready (empty)") : pick(resolveLanguage(cfg), "记忆已就绪", "Memory ready"))],
         });
       } catch (error) {
         warn(ctx, `dsh-fact-memory: injection failed: ${oneLine(error)}`);
@@ -4512,7 +4540,10 @@ function apply(ctx, config) {
   // ── routes (settings card) ─────────────────────────────────────────────
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/status",
-    build: () => statusPayload(),
+    build: (body) => {
+      if (/^(?:zh|en)(?:-[A-Za-z0-9]+)*$/i.test(String(body?.uiLocale ?? ""))) uiLocale = body.uiLocale;
+      return statusPayload();
+    },
   });
 
   // Model picker data for the extraction section. Listing is one host call per

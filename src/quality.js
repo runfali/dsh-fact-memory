@@ -16,6 +16,14 @@ import { isCjk } from "./util.js";
 
 const MAX_ENTITY = 40;
 const MAX_PREDICATE = 24;
+/**
+ * Latin-script predicates are capped by words, not characters. The extraction
+ * prompt asks for "1-4 English words"; a three-word label such as
+ * "staging deployment status" is a name, and a 24-character cap tuned for
+ * Chinese refused it at 25 characters. Chinese keeps the character cap.
+ */
+const MAX_PREDICATE_WORDS = 4;
+const MAX_PREDICATE_LATIN = 40;
 const MAX_VALUE = 240;
 
 /** Punctuation that can only occur inside a sentence, never inside a name. */
@@ -61,6 +69,7 @@ const META = new Set([
 ]);
 
 const chars = (text) => Array.from(text).length;
+const words = (text) => text.split(/\s+/).filter(Boolean).length;
 const fold = (text) => String(text ?? "").normalize("NFKC").toLowerCase().trim();
 
 /** A subject name: short, noun-ish, not punctuation-bearing, not discourse. */
@@ -86,7 +95,11 @@ export function judgeEntity(raw) {
 export function judgePredicate(raw) {
   const text = String(raw ?? "").trim();
   if (text === "") return { ok: false, reason: "predicate_empty" };
-  if (chars(text) > MAX_PREDICATE) return { ok: false, reason: "predicate_too_long" };
+  if (isCjk(text)) {
+    if (chars(text) > MAX_PREDICATE) return { ok: false, reason: "predicate_too_long" };
+  } else if (chars(text) > MAX_PREDICATE_LATIN || words(text) > MAX_PREDICATE_WORDS) {
+    return { ok: false, reason: "predicate_too_long" };
+  }
   if (chars(text) < 2) return { ok: false, reason: "predicate_too_short" };
   if (CHANGE_HEAD.test(text) && !CHANGE_STATE.test(text)) return { ok: false, reason: "predicate_is_change_event" };
   // A property name is one label: a separator such as "/" means two names were
@@ -158,4 +171,4 @@ export function isQuestion(text) {
   return /[？?]\s*$/.test(value) || /(?:吗|呢|么)\s*$/.test(value);
 }
 
-export const QUALITY_LIMITS = { MAX_ENTITY, MAX_PREDICATE, MAX_VALUE };
+export const QUALITY_LIMITS = { MAX_ENTITY, MAX_PREDICATE, MAX_PREDICATE_LATIN, MAX_PREDICATE_WORDS, MAX_VALUE };
