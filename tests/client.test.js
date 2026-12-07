@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 const here = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]):/, "$1:");
 
@@ -33,7 +34,7 @@ function loadCard() {
   globalThis.window = {
     __ModuleLoader__: {
       load: (spec) => {
-        assert.equal(spec.id, "dsh-fact-memory");
+        assert.equal(spec.id, JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")).name);
         loaded = spec.factory((id) => {
           if (id === "react") return react;
           if (id === "react/jsx-runtime") return runtime;

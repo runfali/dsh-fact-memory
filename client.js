@@ -14,7 +14,7 @@
  * executed by the host's client module loader, not by the host bundle pipeline.
  */
 window.__ModuleLoader__.load({
-  id: "dsh-fact-memory",
+  id: "@runfa.li/dsh-fact-memory",
   factory: (require) => {
     const module = { exports: {} };
     const exports = module.exports;
