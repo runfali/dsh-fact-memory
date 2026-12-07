@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { MemoryStore } from "../src/store.js";
 import { commitImport, exportFile, previewImport } from "../src/jsonl.js";
-import { deriveAutoScope, runGateBackfill } from "../index.js";
+import { deriveAutoScope, liftStaleSessionFacts, runGateBackfill } from "../index.js";
 import { directoryEntries, search } from "../src/retrieve.js";
 
 const dirs = [];
@@ -248,5 +248,38 @@ test("a sensitive fact is never moved into a sink", () => {
   const direct = store.moveFactToSink({ factId: privateFact.fact.id, sink: "event" });
   assert.equal(direct.status, "skipped");
   assert.equal(direct.reason, "private");
+  store.close();
+});
+
+test("a subject that crosses sessions lifts the earlier session's rows", () => {
+  const { store } = fresh();
+  const entity = { name: "orders", type: "project" };
+  store.writeFact({ entity, predicate: "端口", value: "8123", cardinality: "single", scope: "session:s1" });
+  const entityId = store.entityIdOf("orders");
+  const scopeOf = (predicate) =>
+    store.db.prepare("SELECT scope FROM facts WHERE entity_id = ? AND predicate = ?").get(entityId, predicate)?.scope;
+  assert.equal(scopeOf("端口"), "session:s1");
+
+  // The session that owns the rows keeps them: lifting is for earlier sessions.
+  assert.equal(liftStaleSessionFacts(store, "orders", "s1"), 0);
+  assert.equal(scopeOf("端口"), "session:s1");
+
+  // A second session writing the subject makes it long-term.
+  assert.equal(liftStaleSessionFacts(store, "orders", "s2"), 1);
+  assert.equal(scopeOf("端口"), "global");
+  store.close();
+});
+
+test("lifting skips a slot a global row already owns", () => {
+  const { store } = fresh();
+  const entity = { name: "api", type: "service" };
+  store.writeFact({ entity, predicate: "端口", value: "8123", cardinality: "single", scope: "session:s1" });
+  store.writeFact({ entity, predicate: "端口", value: "9000", cardinality: "single", scope: "global" });
+  assert.equal(liftStaleSessionFacts(store, "api", "s2"), 0, "the global single slot must not be duplicated");
+  const scopes = store.db
+    .prepare("SELECT scope FROM facts WHERE entity_id = ? AND predicate = '端口' ORDER BY scope")
+    .all(store.entityIdOf("api"))
+    .map((row) => row.scope);
+  assert.deepEqual(scopes, ["global", "session:s1"]);
   store.close();
 });

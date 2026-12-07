@@ -1242,6 +1242,17 @@ function apply(ctx, config) {
     // M-28: automatic extraction derives the scope from the subject's existing
     // fact scopes; a tool write stays global unless the caller passed one.
     const scope = explicitScope ?? (actor === "auto" ? deriveAutoScope(store, entityName, source?.sessionId) : "global");
+    // A2: a global scope here means the subject already lived outside this
+    // session, so the rows its first session kept private are long-term now.
+    // Lift them before the write so old and new facts share one scope.
+    if (actor === "auto" && scope === "global" && source?.sessionId) {
+      try {
+        const lifted = liftStaleSessionFacts(store, entityName, source.sessionId);
+        if (lifted > 0) warn(ctx, `dsh-fact-memory: lifted ${lifted} session fact(s) of ${entityName} to global`);
+      } catch (error) {
+        warn(ctx, `dsh-fact-memory: session lift failed: ${oneLine(error)}`);
+      }
+    }
     const qualifiers = input.qualifiers && typeof input.qualifiers === "object" ? input.qualifiers : {};
     const cardinality = ["single", "multi", "unknown"].includes(input.cardinality) ? input.cardinality : "unknown";
 
@@ -5590,6 +5601,21 @@ function apply(ctx, config) {
 }
 
 
+
+/**
+ * A2 companion: lift the rows an earlier session wrote for this subject once the
+ * subject is known outside it. The current session keeps its own rows.
+ *
+ * Exported so the migration script and the scope test exercise the same code
+ * path the automatic write uses.
+ */
+export function liftStaleSessionFacts(store, entityName, sessionId) {
+  const session = String(sessionId ?? "").trim();
+  if (!store || session === "") return 0;
+  const entityId = store.entityIdOf(entityName);
+  if (!entityId) return 0;
+  return store.liftSessionScope(entityId, `session:${session}`);
+}
 
 /**
  * M-28: the scope an automatic extraction writes under. The decision uses the

@@ -2032,6 +2032,45 @@ export class MemoryStore {
     return row?.id ?? null;
   }
 
+  /**
+   * A2: once a subject is known outside one session, the rows that session kept
+   * private are no longer private. Lift them to global while the current session
+   * keeps its own isolation (it is passed as keepScope).
+   *
+   * A row is skipped when a global row already occupies its single-value slot:
+   * the partial unique index is (entity_id, predicate, scope, qualifiers_key)
+   * over active single rows, so lifting into an occupied slot would fail the
+   * write instead of losing one of the two values.
+   */
+  liftSessionScope(entityId, keepScope) {
+    const scope = String(keepScope ?? "");
+    if (!entityId || !scope.startsWith("session:")) return 0;
+    const result = this.db
+      .prepare(
+        `UPDATE facts AS f SET scope = 'global', updated_at = ?
+          WHERE f.entity_id = ?
+            AND f.status IN ('active', 'scheduled')
+            AND f.scope LIKE 'session:%'
+            AND f.scope <> ?
+            AND NOT EXISTS (
+              SELECT 1 FROM facts g
+               WHERE g.entity_id = f.entity_id
+                 AND g.predicate = f.predicate
+                 AND g.qualifiers_key = f.qualifiers_key
+                 AND g.scope = 'global'
+                 AND g.status = 'active'
+                 AND f.cardinality = 'single'
+                 AND f.status = 'active'
+            )`,
+      )
+      .run(new Date().toISOString(), String(entityId), scope);
+    const changes = Number(result.changes ?? 0);
+    // Readers key their caches on the store generation; a scope change is a
+    // visibility change, so it must invalidate them just like a write does.
+    if (changes > 0) this.bumpGeneration();
+    return changes;
+  }
+
   /** One entity plus its live facts, for the detail drawer. */
   entityDetail({ entity, limit = 100 } = {}) {
     const row = this.db
