@@ -8,4 +8,4 @@
 # end up under a namespace nothing reads.
 - insert:
     - id: dsh-fact-memory
-      name: 'dsh-fact-memory'
+      name: '@runfa.li/dsh-fact-memory'
