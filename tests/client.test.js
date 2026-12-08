@@ -1025,7 +1025,7 @@ test("the card mounts, renders, and drives config writes and actions", async () 
     "a wipe must not leave the queue tab loading forever",
   );
   const turnSlot = ctx.__slots.find((slot) => slot.spec.name === "conversation.chat.turnTail");
-  assert.deepEqual(turnSlot.spec.inject("session-1").hooks.turn.getSnapshot().bySession, {});
+  assert.deepEqual(turnSlot.spec.inject("session-1").hooks.turn.getSnapshot().byTurn, {});
 
   // A host that refuses the write must not leave the card looking saved.
   props.resetField("searchLimit"); // the out-of-range draft still blocks saving
@@ -1235,7 +1235,7 @@ test("a slow extraction still lands its card: the probe polls until the pass set
   assert.equal(await props.refreshTurn("session-slow", 7), null);
   // The old implementation gave up here; the card has to keep asking.
   await new Promise((resolve) => setTimeout(resolve, 4200));
-  const entry = props.hooks.turn.getSnapshot().bySession["session-slow"];
+  const entry = props.hooks.turn.getSnapshot().byTurn["session-slow\u00007"];
   assert.equal(entry?.run?.saved, 2);
   assert.equal(entry?.run?.toSeq, 7);
 });
@@ -1278,7 +1278,7 @@ test("the turn card survives the debounce window instead of giving up before the
   assert.equal(await props.refreshTurn("session-debounce", 7), null);
   // Two probes inside the debounce window, then the finished pass.
   await new Promise((resolve) => setTimeout(resolve, 12_600));
-  const entry = props.hooks.turn.getSnapshot().bySession["session-debounce"];
+  const entry = props.hooks.turn.getSnapshot().byTurn["session-debounce\u00007"];
   assert.equal(entry?.run?.saved, 1, "the card lands once the debounced pass finishes");
   assert.equal(entry?.run?.toSeq, 7);
   props.cancelTurn("session-debounce", 7);
@@ -1293,8 +1293,9 @@ test("one turn card's unmount does not cancel another turn's poll", async () => 
   globalThis.fetch = async (url, init) => {
     if (url.endsWith("/activity")) {
       const target = Number(JSON.parse(init.body)?.seq ?? 0) || 0;
-      // The first probe of every turn finds nothing, so both cards keep polling.
-      const first = !seen.has(target);
+      // The older turn answers at once; the newer one is still in flight on its
+      // first probe, so its card has to keep polling.
+      const first = target === 20 && !seen.has(target);
       seen.add(target);
       return {
         status: 200,
@@ -1323,8 +1324,12 @@ test("one turn card's unmount does not cancel another turn's poll", async () => 
   // The older card scrolls away: only its own poll may stop.
   props.cancelTurn("session-two", 12);
   await new Promise((resolve) => setTimeout(resolve, 4300));
-  const entry = props.hooks.turn.getSnapshot().bySession["session-two"];
-  assert.equal(entry?.run?.toSeq, 20, "the newest turn keeps polling after an older card unmounts");
+  const byTurn = props.hooks.turn.getSnapshot().byTurn;
+  assert.equal(byTurn["session-two\u000020"]?.run?.toSeq, 20, "the newest turn keeps polling after an older card unmounts");
+  // Both turns keep their own card: a shared per-session slot used to let the
+  // newest poll erase the older card, which the user saw as a card that showed
+  // and then vanished until the conversation was re-entered.
+  assert.equal(byTurn["session-two\u000012"]?.run?.toSeq, 12, "an older turn's card survives a newer turn");
   props.cancelTurn("session-two", 20);
 });
 

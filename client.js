@@ -6471,6 +6471,13 @@ window.__ModuleLoader__.load({
     const DRAWER_KIND = "factMemory";
     const DRAWER_TAB_ID = "dsh-fact-memory/fact";
 
+    /**
+     * One card state per turn, not per session: the host renders a turn tail for
+     * every turn, so a single slot let one card's poll overwrite another's — the
+     * card showed, then vanished until the conversation was re-entered.
+     */
+    const turnEntryKey = (sessionId, seq) => `${String(sessionId ?? "")}\u0000${Number(seq ?? 0) || 0}`;
+
     function createSurfaceController(ctx, page) {
       const drawer = createStore({
         sessionId: "",
@@ -6483,7 +6490,7 @@ window.__ModuleLoader__.load({
       const sessions = createStore({ items: {}, at: 0, loading: false });
       // One activity lookup per session, shared by every turn card: the card only
       // says what the latest pass wrote, so N cards must not mean N requests.
-      const turn = createStore({ bySession: {} });
+      const turn = createStore({ byTurn: {} });
       // The host restores a tab's layout record but not the parameters its opener
       // passed, so the last request is kept here and replayed when the body mounts.
       let lastRequest = null;
@@ -6579,7 +6586,7 @@ window.__ModuleLoader__.load({
             const run = payload.lastRun ?? null;
             if (!run || Math.abs((run.toSeq ?? 0) - target) > 4) return null;
             found = true;
-            turn.set((current) => ({ bySession: { ...current.bySession, [id]: { seq: target, run } } }));
+            turn.set((current) => ({ byTurn: { ...current.byTurn, [key]: { seq: target, run } } }));
             // A fresh summary means this conversation just wrote facts: the sidebar
             // mark is cached for a minute, so ask for it again right away.
             refreshSessions(true);
@@ -6685,7 +6692,7 @@ window.__ModuleLoader__.load({
           drawerPlaceTimer = null;
           drawer.patch({ sessionId: "", sinceSeq: 0, facts: [], lastRun: null, loading: false, error: null });
           sessions.patch({ items: {}, at: 0, loading: false });
-          turn.set({ bySession: {} });
+          turn.set({ byTurn: {} });
           fetchedAt = 0;
         },
       };
@@ -6779,7 +6786,7 @@ window.__ModuleLoader__.load({
 
     function TurnMemoryCard(props) {
       const { t, sessionId, seq, openDrawer, useTurn, refreshTurn, cancelTurn } = props;
-      const entry = useTurn((snapshot) => (sessionId ? snapshot.bySession[sessionId] : null));
+      const entry = useTurn((snapshot) => (sessionId ? snapshot.byTurn[turnEntryKey(sessionId, seq)] : null));
       useEffect(() => {
         if (typeof refreshTurn === "function") refreshTurn(sessionId, seq);
         // A card that scrolled away must not keep polling for two minutes.
