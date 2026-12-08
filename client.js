@@ -5200,11 +5200,13 @@ window.__ModuleLoader__.load({
           const dz = b.z - a.z;
           const length = Math.hypot(dx, dy, dz) + 0.001;
           const seed = ((index * 2654435761) >>> 0) / 4294967296;
-          // A consistent bend direction makes the web swirl instead of firing
-          // straight spokes out of every hub.
-          const bend = Math.min(86, length * 0.3);
+          // A small bend alternating sides reads as a filament web. A big one in
+          // one shared direction read as a pinwheel: every long edge swung the
+          // same way, so the graph looked like spokes rather than a network.
+          // (-dz, dx) is the perpendicular of (dx, dz) in the x/z plane.
+          const bend = Math.min(24, length * 0.08) * (seed < 0.5 ? -1 : 1);
           const qx = (a.x + b.x) / 2 - (dz / length) * bend;
-          const qy = (a.y + b.y) / 2 + (seed - 0.5) * 14;
+          const qy = (a.y + b.y) / 2 + (seed - 0.5) * 10;
           const qz = (a.z + b.z) / 2 + (dx / length) * bend;
           const conflict = edge.status === "conflict";
           const scheduled = edge.status === "scheduled";
