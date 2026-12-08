@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.0 — Unreleased
+
+- Add an optional fallback extraction model: attempts 4-6 go to it after three consecutive primary failures, attempts 7-9 return to the primary, and only then is the range parked for a manual retry.
+- Keep the previous four-call budget when no fallback model is picked, so existing installs behave exactly as before.
+
 ## 0.12.0 — Unreleased
 
 - Follow the UI language for directory text, reminders, tool receipts and dates, with explicit Chinese / English overrides and a Chinese fallback before a UI connects.

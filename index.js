@@ -214,6 +214,11 @@ const Config = z
      */
     extractModelRef: z.string().default(""),
     /**
+     * Second host model, used for attempts 4-6 when the primary failed three
+     * times in a row. Empty disables the rotation and keeps the old budget.
+     */
+    extractFallbackModelRef: z.string().default(""),
+    /**
      * Exact host reasoning effort ("off"/"low"/"high"/"max" — whatever that
      * model advertises). Empty keeps the old rule: `extractThinking` decides.
      */
@@ -2667,6 +2672,11 @@ function apply(ctx, config) {
    */
   const EXTRACT_NAMESPACE = "session";
   const RETRY_DELAYS_MS = [60_000, 300_000, 1_800_000];
+  // One model gets three consecutive attempts. A second model buys the next
+  // three before the range is parked for a human: primary 1-3, fallback 4-6,
+  // primary 7-9.
+  const ATTEMPTS_PER_MODEL = 3;
+  const MAX_EXTRACT_ATTEMPTS = ATTEMPTS_PER_MODEL * 3;
   const modelSelections = new Map(); // sessionId -> modelSelection from pre-step
   let lastModelSelection = null; // fallback for the manual route (no session)
   const extractTimers = new Map(); // sessionId -> timer
@@ -2692,8 +2702,20 @@ function apply(ctx, config) {
   /** Fallback cursor key for the manual route, which has no Session object. */
   let modelSessionId = "";
 
-  const extractionProvider = async (sessionId, cfg = live()) => {
-    if (String(cfg.llmSource ?? "host") === "custom") {
+  const extractionProvider = async (sessionId, cfg = live(), attempt = 1) => {
+    // Attempts 4-6 go to the fallback model when one is picked: three failures in
+    // a row point at the endpoint, not at the prompt, and the range is still
+    // unread. Attempts 7-9 return to the primary so one unlucky fallback call
+    // cannot park the range on its own. With no fallback picked the primary keeps
+    // every attempt, which is the behaviour this hook existed with before.
+    // The fallback is a host model, so it only applies when the primary is one:
+    // in custom-endpoint mode every attempt has to stay on that endpoint.
+    const custom = String(cfg.llmSource ?? "host") === "custom";
+    if (!custom && attempt > ATTEMPTS_PER_MODEL && attempt <= ATTEMPTS_PER_MODEL * 2) {
+      const fallback = modelRefOf(cfg.extractFallbackModelRef);
+      if (fallback) return { kind: "host", ...fallback };
+    }
+    if (custom) {
       const baseUrl = String(cfg.llmBaseUrl ?? "").trim();
       const model = String(cfg.llmModel ?? "").trim();
       if (baseUrl === "" || model === "") return null;
@@ -3035,11 +3057,12 @@ function apply(ctx, config) {
     knownEntities: suppliedKnownEntities = null,
     knownAliases: suppliedKnownAliases = null,
     sessionSubject: suppliedSessionSubject = null,
+    attempt = 1,
   }) => {
     // `force` bypasses the per-chunk gate because the caller already decided for
     // the whole range (a signal anywhere, or the fallback budget ran out).
     if (!force && !shouldExtract(text)) return { status: "skipped", reason: "no_signal" };
-    const provider = await extractionProvider(sessionId, cfg);
+    const provider = await extractionProvider(sessionId, cfg, attempt);
     if (!provider) return { status: "unconfigured" };
     const knownEntities = Array.isArray(suppliedKnownEntities)
       ? suppliedKnownEntities
@@ -3404,6 +3427,9 @@ function apply(ctx, config) {
 
     const collected = [];
     let result = { status: "skipped", reason: "no_candidates", rejected: 0, rejectedDetails: [] };
+    // 1-based attempt number: the failures already recorded for this session are
+    // exactly the attempts that did not read this range.
+    const attempt = (extractAttempts.get(sessionId) ?? 0) + 1;
     for (let index = 0; index < batch.length; index += 1) {
       const one = await extractCandidates({
         sessionId,
@@ -3412,6 +3438,7 @@ function apply(ctx, config) {
         chunk: index,
         store,
         force: forced,
+        attempt,
         knownEntities,
         knownAliases,
         sessionSubject,
@@ -3589,11 +3616,23 @@ function apply(ctx, config) {
         inputText,
         rejected: sumRejected(result.rejectedDetails),
       });
-      if (attempts > RETRY_DELAYS_MS.length) {
+      // A fallback model triples the budget (3 + 3 + 3); without one the old
+      // four-call ceiling applies, so an unconfigured install behaves as before.
+      const fallbackApplies = String(cfg.llmSource ?? "host") !== "custom" && modelRefOf(cfg.extractFallbackModelRef);
+      const maxAttempts = fallbackApplies ? MAX_EXTRACT_ATTEMPTS : RETRY_DELAYS_MS.length + 1;
+      if (attempts >= maxAttempts) {
         extractAttempts.delete(sessionId);
         extractRetries.delete(sessionId);
+        // Parking ends the automatic story: the cursor moves now, so a timer
+        // scheduled by attempt 8 would only wake up later to log an empty
+        // "no_user_text" run against a range that is already consumed.
+        const parkedTimer = retryTimers.get(sessionId);
+        if (parkedTimer) {
+          clearTimeout(parkedTimer);
+          retryTimers.delete(sessionId);
+        }
         store.addPending({
-          rawText: batchText.slice(0, 2000),
+          rawText: batchText,
           sourceRefs: refs,
           reason: `auto_extract_failed: ${result.error ?? result.status}`,
           privacyClass: "standard",
@@ -3601,7 +3640,7 @@ function apply(ctx, config) {
         store.setCursor({ namespace: EXTRACT_NAMESPACE, sessionId, nextSeq, lastOperationKey: null });
         return { status: "pending", error: result.error ?? result.status };
       }
-      const retryInMs = RETRY_DELAYS_MS[attempts - 1];
+      const retryInMs = RETRY_DELAYS_MS[(attempts - 1) % RETRY_DELAYS_MS.length];
       scheduleRetry(session, sessionId, toSeq, retryInMs);
       return { ...result, attempt: attempts, retryInMs };
     }

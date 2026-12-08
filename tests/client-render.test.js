@@ -335,11 +335,38 @@ test("host mode greys the custom-endpoint rows and custom mode greys the host ro
     assert.equal(locked(key, true), true, key + " is inert while the host model is used");
     assert.equal(locked(key, false), false, key + " is live for a custom endpoint");
   }
-  for (const key of ["extractModelRef", "extractReasoningEffort"]) {
+  for (const key of ["extractModelRef", "extractFallbackModelRef", "extractReasoningEffort"]) {
     assert.equal(locked(key, true), false, key + " is live while the host model is used");
     assert.equal(locked(key, false), true, key + " is inert for a custom endpoint");
   }
   assert.equal(locked("extractMaxChars", true), false, "unrelated rows are never locked");
+});
+
+function liftModelChoices() {
+  const start = source.indexOf("function modelChoices(");
+  assert.ok(start > 0, "modelChoices exists");
+  const end = source.indexOf("\n    function ", start + 20);
+  assert.ok(end > start, "modelChoices has an end");
+  const factory = new Function(source.slice(start, end).trim() + "\nreturn modelChoices;");
+  return factory();
+}
+
+test("the fallback model is a real select with its own empty option", () => {
+  const modelChoices = liftModelChoices();
+  const catalog = { providers: [{ id: "p", name: "P", models: [{ id: "m", name: "M" }] }] };
+  const key = (k) => `t:${k}`;
+  assert.equal(modelChoices(catalog, key, "")[0].label, "t:option.extractModelRef.session");
+  // The fallback's empty value means "off", not "follow the session".
+  assert.equal(modelChoices(catalog, key, "", "none")[0].label, "none");
+  assert.deepEqual(modelChoices(catalog, key, "gone/model").map((choice) => choice.value), ["", "p/m", "gone/model"]);
+
+  // Wired end to end: the field exists, the card hands it its own options, and
+  // both dictionaries plus the defaults know the key.
+  assert.ok(source.includes('{ key: "extractFallbackModelRef", type: "select", group: "extraction" }'));
+  assert.ok(source.includes('field.key === "extractFallbackModelRef"'));
+  assert.ok(source.includes("fallbackOptions"));
+  assert.equal(source.split('"field.extractFallbackModelRef"').length - 1, 2, "both dictionaries carry the label");
+  assert.ok(source.includes('extractFallbackModelRef: ""'), "the default is off");
 });
 
 test("the card wires the lock table and the key row to the live source mode", () => {

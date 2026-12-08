@@ -158,6 +158,9 @@ window.__ModuleLoader__.load({
       "hint.llmSource": "host = 用宿主已配置的模型（默认跟随当前会话，可在下面另选；不新增凭据、不新增出网目标）；自定义端点 = 单独的 OpenAI 兼容端点，意味着这一轮对话文本会发到那个地址。",
       "field.extractModelRef": "宿主抽取模型",
       "hint.extractModelRef": "留空 = 跟随当前会话的模型。也可以挑任意已配置的宿主模型，抽取就用它，不需要额外凭据。",
+      "field.extractFallbackModelRef": "备用抽取模型",
+      "hint.extractFallbackModelRef": "主模型连续失败 3 次后，第 4-6 次改用它；它再失败 3 次会自动回到主模型再试 3 次，全都失败才搁置、等你在队列里点重试。留空 = 不启用。",
+      "option.extractFallbackModelRef.none": "不启用备用模型",
       "field.extractReasoningEffort": "宿主思考档位",
       "hint.extractReasoningEffort": "仅宿主模式生效：自动 = 让抽取尽量不思考（依次尝试模型支持的关闭档）。选了档位就按它发；模型不支持时会退回不思考，不会让抽取整轮失败。自定义端点下由下面的「让模型先思考」决定。",
       "field.llmBaseUrl": "llm 基址",
@@ -452,6 +455,9 @@ window.__ModuleLoader__.load({
       "hint.llmSource": "host uses a model the host already has configured (the session's own by default, or one picked below; no new credential, no new outbound destination); the custom endpoint is a separate OpenAI-compatible address, which means the turn's text leaves the machine for it.",
       "field.extractModelRef": "Host extraction model",
       "hint.extractModelRef": "Empty follows the session's own model. Any configured host model can be picked instead; extraction uses it without a second credential.",
+      "field.extractFallbackModelRef": "Fallback extraction model",
+      "hint.extractFallbackModelRef": "After three failures in a row the next three attempts use this model; then the primary gets three more, and only if both stay broken is the range parked for you to retry from the queue. Empty disables it.",
+      "option.extractFallbackModelRef.none": "No fallback model",
       "field.extractReasoningEffort": "Host reasoning effort",
       "hint.extractReasoningEffort": "Host mode only: Auto asks the model not to think, trying the supported off-effort ids in order. A picked effort is sent as-is and falls back to not thinking when the model cannot advertise it. The custom endpoint uses the thinking switch below instead.",
       "field.llmBaseUrl": "LLM base URL",
@@ -655,6 +661,7 @@ window.__ModuleLoader__.load({
       // Host mode: which model, and how hard it thinks. Both are selects filled
       // from the host catalog; the custom rows below stay raw text.
       { key: "extractModelRef", type: "select", group: "extraction" },
+      { key: "extractFallbackModelRef", type: "select", group: "extraction" },
       { key: "extractReasoningEffort", type: "select", group: "extraction" },
       { key: "llmBaseUrl", type: "text", group: "extraction" },
       { key: "llmModel", type: "text", group: "extraction" },
@@ -732,6 +739,7 @@ window.__ModuleLoader__.load({
       autoExtract: false,
       llmSource: "host",
       extractModelRef: "",
+      extractFallbackModelRef: "",
       extractReasoningEffort: "",
       llmBaseUrl: "",
       llmModel: "",
@@ -857,8 +865,8 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function modelChoices(catalog, t, current) {
-      const choices = [{ value: "", label: t("option.extractModelRef.session") }];
+    function modelChoices(catalog, t, current, emptyLabel) {
+      const choices = [{ value: "", label: emptyLabel || t("option.extractModelRef.session") }];
       for (const provider of (catalog && catalog.providers) || []) {
         for (const model of provider.models || []) {
           choices.push({ value: `${provider.id}/${model.id}`, label: `${provider.name} · ${model.name}` });
@@ -1727,7 +1735,7 @@ window.__ModuleLoader__.load({
     const lockedBySource = (key, hostSource) =>
       key === "extractThinking" || key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv"
         ? hostSource
-        : key === "extractModelRef" || key === "extractReasoningEffort"
+        : key === "extractModelRef" || key === "extractFallbackModelRef" || key === "extractReasoningEffort"
           ? !hostSource
           : false;
 
@@ -1845,6 +1853,14 @@ window.__ModuleLoader__.load({
       // legacy switch only applies to a custom endpoint and is greyed out here.
       const hostSource = String((state.fields.llmSource && state.fields.llmSource.value) || "host") === "host";
       const modelOptions = modelChoices(catalog, t, modelRef);
+      // The fallback is opt-in, so its empty value means "off" — not "follow the
+      // session" the way the primary's empty value does.
+      const fallbackOptions = modelChoices(
+        catalog,
+        t,
+        String((state.fields.extractFallbackModelRef && state.fields.extractFallbackModelRef.value) || ""),
+        t("option.extractFallbackModelRef.none"),
+      );
       const effortOptions = effortChoices(modelRef, efforts, catalog, t, String((state.fields.extractReasoningEffort && state.fields.extractReasoningEffort.value) || ""));
       return jsxs("div", {
         className: shell.dirty ? "FM_card FM_cardOpen" : "FM_card",
@@ -1897,9 +1913,11 @@ window.__ModuleLoader__.load({
                             options:
                               field.key === "extractModelRef"
                                 ? modelOptions
-                                : field.key === "extractReasoningEffort"
-                                  ? effortOptions
-                                  : undefined,
+                                : field.key === "extractFallbackModelRef"
+                                  ? fallbackOptions
+                                  : field.key === "extractReasoningEffort"
+                                    ? effortOptions
+                                    : undefined,
                             locked: lockedBySource(field.key, hostSource),
                           },
                           field.key,

@@ -949,6 +949,60 @@ test("after three failures the range becomes a pending item and the cursor advan
   store.close();
 });
 
+test("a fallback model takes attempts 4-6 before the range is parked", async () => {
+  const models = [];
+  const failing = {
+    stream(options) {
+      models.push(`${options.provider}/${options.model}`);
+      return (async function* broken() {
+        yield { type: "finish", reason: { kind: "error", failure: { message: "connection reset" } } };
+      })();
+    },
+  };
+  const { ctx, dataDir } = boot({
+    llm: failing,
+    // Only the fallback pick changes; the primary stays the session's own model.
+    overrides: { extractFallbackModelRef: "alt/backup-model" },
+  });
+  const events = [userEvent("m1", "记住：e2e 服务的端口是 9911"), assistantEvent("好")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  // Each turn boundary is a new attempt on the same unread range.
+  for (let attempt = 1; attempt <= 9; attempt += 1) {
+    ctx.__sessionEvent(session, turnEnd(attempt, session.seq));
+    await until(async () => {
+      const run = (await status(ctx)).extraction.lastRun;
+      return models.length >= attempt && (run?.attempt === attempt || run?.status === "pending");
+    });
+  }
+  assert.deepEqual(models, [
+    "fake/fake-model",
+    "fake/fake-model",
+    "fake/fake-model",
+    "alt/backup-model",
+    "alt/backup-model",
+    "alt/backup-model",
+    "fake/fake-model",
+    "fake/fake-model",
+    "fake/fake-model",
+  ]);
+  // Nine calls is the whole budget: only now does the range wait for a human.
+  const store = MemoryStore.open({ dataDir });
+  try {
+    const waiting = store.pending({ status: "waiting" });
+    assert.equal(waiting.length, 1);
+    assert.match(waiting[0].reason, /auto_extract_failed/);
+    assert.equal(store.cursor("session", session.id).next_seq, 2);
+  } finally {
+    store.close();
+    ctx.__dispose();
+  }
+});
+
 test("the manual route extracts a pasted text through the same validation", async () => {
   const llm = scriptedLlm([
     JSON.stringify({
@@ -1939,6 +1993,65 @@ test("manual retries retain language drift counts in the persisted run log", asy
     const detail = await postRoute(ctx, "/api/fact-memory/extract-run", { id: queue.recent[0].id });
     assert.deepEqual(detail.run.rejected, [{ reason: "language_drift", count: 1 }]);
   } finally { ctx.__dispose(); gateway.close(); }
+});
+
+test("a parked range keeps its whole text, so the retry still reads the tail", async () => {
+  const tail = "尾部标记-Zx9";
+  // Longer than the 2000-character cap this used to store, shorter than one chunk
+  // (extractMaxChars defaults to 12000), so the tail lands in the same pass.
+  const longText = "记住：svc 服务的端口是 9911。" + "补充说明。".repeat(800) + tail;
+  assert.ok(longText.length > 4000);
+  let failing = true;
+  const prompts = [];
+  const llm = {
+    stream(options) {
+      prompts.push(options.messages[0].content[0].text);
+      return (async function* streamed() {
+        if (failing) {
+          yield { type: "finish", reason: { kind: "error", failure: { message: "upstream exploded" } } };
+          return;
+        }
+        yield {
+          type: "text-delta",
+          text: JSON.stringify({
+            facts: [{ entity: "svc", entityType: "service", predicate: "端口", value: "9911", cardinality: "single", confidence: 0.9, quote: "svc 服务的端口是 9911" }],
+          }),
+        };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    },
+  };
+  const { ctx, dataDir } = boot({ llm });
+  try {
+    const events = [userEvent("m1", longText), assistantEvent("好")];
+    const session = fakeSession(events);
+    ctx.__agent(session.id);
+    await ctx.__preStep()[0](
+      { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+      async () => ({ kind: "enter", messages: [] }),
+    );
+    // No fallback model: the fourth failure parks the range.
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      ctx.__sessionEvent(session, turnEnd(attempt, session.seq));
+      await until(async () => {
+        const run = (await status(ctx)).extraction.lastRun;
+        return run?.attempt === attempt || run?.status === "pending";
+      });
+    }
+    const store = MemoryStore.open({ dataDir });
+    const parked = store.pending({ status: "waiting" })[0];
+    store.close();
+    assert.ok(parked, "the failed range was parked");
+    assert.ok(parked.raw_text.length > 4000, "the parked row kept the whole range, not a 2000-char prefix");
+    assert.ok(parked.raw_text.includes(tail), "the tail is inside the stored text");
+
+    failing = false;
+    const retried = await postRoute(ctx, "/api/fact-memory/extract-retry", { pendingId: parked.id });
+    assert.equal(retried.ok, true, JSON.stringify(retried));
+    assert.ok(prompts[prompts.length - 1].includes(tail), "the retry asked the model about the tail");
+  } finally {
+    ctx.__dispose();
+  }
 });
 
 test("a parked batch is retried from its stored text and then marked done", async () => {

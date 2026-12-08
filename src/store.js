@@ -1692,7 +1692,10 @@ export class MemoryStore {
       )
       // A personal sentence is stored but not model-visible; the column used to be
       // hardcoded to 0, which marked even an ordinary sentence as withheld.
-      .run(id, rawText ? String(rawText).slice(0, 2000) : null, json(sourceRefs), reason, privacyClass, privacyClass === "sensitive" ? 0 : 1, operationKey, at, at);
+      // Kept whole: the queue preview cuts to 140 characters at render time, but a
+      // retry has to re-read everything the failed pass read, or a parked range
+      // silently loses its tail. A pass is already bounded by the chunk budget.
+      .run(id, rawText ? String(rawText) : null, json(sourceRefs), reason, privacyClass, privacyClass === "sensitive" ? 0 : 1, operationKey, at, at);
     return id;
   }
 
