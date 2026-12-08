@@ -329,17 +329,28 @@ function liftKeyRow() {
   return factory(jsx, jsx, react);
 }
 
-test("host mode greys the custom-endpoint rows and custom mode greys the host rows", () => {
+test("each provider half goes inert on its own", () => {
   const locked = liftLockedBySource();
+  const host = { hostSource: true, fallbackSource: "host" };
+  const custom = { hostSource: false, fallbackSource: "custom" };
+  const off = { hostSource: true, fallbackSource: "none" };
   for (const key of ["extractThinking", "llmBaseUrl", "llmModel", "llmApiKeyEnv"]) {
-    assert.equal(locked(key, true), true, key + " is inert while the host model is used");
-    assert.equal(locked(key, false), false, key + " is live for a custom endpoint");
+    assert.equal(locked(key, host), true, key + " is inert while the host model is used");
+    assert.equal(locked(key, custom), false, key + " is live for a custom endpoint");
   }
-  for (const key of ["extractModelRef", "extractFallbackModelRef", "extractReasoningEffort"]) {
-    assert.equal(locked(key, true), false, key + " is live while the host model is used");
-    assert.equal(locked(key, false), true, key + " is inert for a custom endpoint");
+  for (const key of ["extractModelRef", "extractReasoningEffort"]) {
+    assert.equal(locked(key, host), false, key + " is live while the host model is used");
+    assert.equal(locked(key, custom), true, key + " is inert for a custom endpoint");
   }
-  assert.equal(locked("extractMaxChars", true), false, "unrelated rows are never locked");
+  // The spare's rows follow the spare's own source, not the primary's.
+  assert.equal(locked("extractFallbackModelRef", host), false, "live for a host spare");
+  assert.equal(locked("extractFallbackModelRef", custom), true, "inert when the spare is a custom endpoint");
+  assert.equal(locked("extractFallbackModelRef", off), true, "inert with no spare");
+  for (const key of ["fallbackBaseUrl", "fallbackModel", "fallbackApiKeyEnv"]) {
+    assert.equal(locked(key, custom), false, key + " is live for a custom spare");
+    assert.equal(locked(key, host), true, key + " is inert when the spare is a host model");
+  }
+  assert.equal(locked("extractMaxChars", host), false, "unrelated rows are never locked");
 });
 
 function liftModelChoices() {
@@ -373,8 +384,10 @@ test("the card wires the lock table and the key row to the live source mode", ()
   // No behavioural harness renders the whole card (it needs the host controller),
   // so the two call sites that decide which rows go inert are pinned directly:
   // swap either back to a constant and the panel silently stops greying.
-  assert.ok(source.includes("locked: lockedBySource(field.key, hostSource)"), "field rows follow the live source mode");
-  assert.ok(source.includes('locked: slot === "llm" ? hostSource : false'), "only the llm key row follows it");
+  assert.ok(source.includes("locked: lockedBySource(field.key, { hostSource, fallbackSource })"), "field rows follow both live source modes");
+  assert.ok(source.includes("const fallbackSource = String((state.fields.extractFallbackSource"), "the spare's source is read from the form");
+  assert.ok(source.includes('locked: slot === "llm" ? hostSource : slot === "fallback" ? fallbackSource !== "custom" : false'), "the llm and fallback key rows follow their own provider");
+  assert.ok(source.includes('field.key === "fallbackApiKeyEnv" ? "fallback"'), "the spare key row maps to the fallback slot");
 });
 
 function liftCatalogLoader() {

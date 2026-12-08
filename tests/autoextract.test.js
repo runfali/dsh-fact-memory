@@ -1003,6 +1003,46 @@ test("a fallback model takes attempts 4-6 before the range is parked", async () 
   }
 });
 
+test("a host ref left in an old config does not rotate once the switch says none", async () => {
+  const models = [];
+  const failing = {
+    stream(options) {
+      models.push(`${options.provider}/${options.model}`);
+      return (async function* broken() {
+        yield { type: "finish", reason: { kind: "error", failure: { message: "connection reset" } } };
+      })();
+    },
+  };
+  const { ctx, dataDir } = boot({
+    llm: failing,
+    // Upgraded configs keep the ref; the switch is what decides, and the card
+    // greys the ref row out in this mode, so it cannot be what runs.
+    overrides: { extractFallbackModelRef: "alt/backup-model", extractFallbackSource: "none" },
+  });
+  const events = [userEvent("m1", "记住：e2e 服务的端口是 9911"), assistantEvent("好")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    ctx.__sessionEvent(session, turnEnd(attempt, session.seq));
+    await until(async () => {
+      const run = (await status(ctx)).extraction.lastRun;
+      return models.length >= attempt && (run?.attempt === attempt || run?.status === "pending");
+    });
+  }
+  assert.deepEqual(models, ["fake/fake-model", "fake/fake-model", "fake/fake-model", "fake/fake-model"]);
+  const store = MemoryStore.open({ dataDir });
+  try {
+    assert.equal(store.pending({ status: "waiting" }).length, 1, "the old four-call budget parks the range");
+  } finally {
+    store.close();
+    ctx.__dispose();
+  }
+});
+
 test("the manual route extracts a pasted text through the same validation", async () => {
   const llm = scriptedLlm([
     JSON.stringify({
@@ -1905,14 +1945,17 @@ test("a fact written by the tool still gets its turn card", async () => {
 
 // ── manual retry ────────────────────────────────────────────────────────
 /** A gateway that answers each request from a list, and records what it got. */
-async function serveReplies(replies) {
+async function serveReplies(replies, trail = null, tag = "primary") {
   const seen = [];
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
       const index = seen.length;
-      seen.push(JSON.parse(body));
+      if (trail) trail.push(tag);
+      // The authorization header rides along so a test can prove each endpoint
+      // got its own key; it is an extra key on the body, never a new shape.
+      seen.push({ ...JSON.parse(body), __auth: String(request.headers.authorization ?? "") });
       const reply = replies[Math.min(index, replies.length - 1)];
       response.writeHead(reply.status ?? 200, { "content-type": "application/json" });
       response.end(reply.text);
@@ -1933,6 +1976,122 @@ const ACCEPTED = JSON.stringify({
 });
 const ANSWERED = { status: 200, text: JSON.stringify({ choices: [{ message: { content: ACCEPTED }, finish_reason: "stop" }] }) };
 const BROKEN = { status: 500, text: JSON.stringify({ error: { message: "upstream exploded" } }) };
+
+test("a custom endpoint hands over to a different fallback endpoint before parking", async () => {
+  // A spare is its own provider: another address, its own model, its own key.
+  const trail = [];
+  const gateway = await serveReplies([BROKEN], trail, "primary");
+  const spare = await serveReplies([BROKEN], trail, "spare");
+  process.env.FACT_MEMORY_LLM_KEY = "sk-primary-key";
+  process.env.FACT_MEMORY_FALLBACK_KEY = "sk-spare-key";
+  try {
+    const { ctx, dataDir } = boot({
+      overrides: {
+        llmSource: "custom",
+        llmBaseUrl: gateway.url,
+        llmModel: "primary-model",
+        llmApiKeyEnv: "FACT_MEMORY_LLM_KEY",
+        extractFallbackSource: "custom",
+        fallbackBaseUrl: spare.url,
+        fallbackModel: "spare-model",
+        fallbackApiKeyEnv: "FACT_MEMORY_FALLBACK_KEY",
+      },
+    });
+    const events = [userEvent("m1", "记住：spare 服务的端口是 9933"), assistantEvent("好")];
+    const session = fakeSession(events);
+    ctx.__agent(session.id);
+    await ctx.__preStep()[0](
+      { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+      async () => ({ kind: "enter", messages: [] }),
+    );
+    for (let attempt = 1; attempt <= 9; attempt += 1) {
+      ctx.__sessionEvent(session, turnEnd(attempt, session.seq));
+      await until(async () => {
+        const run = (await status(ctx)).extraction.lastRun;
+        return trail.length >= attempt && (run?.attempt === attempt || run?.status === "pending");
+      });
+    }
+    assert.deepEqual(trail, [
+      "primary", "primary", "primary",
+      "spare", "spare", "spare",
+      "primary", "primary", "primary",
+    ]);
+    assert.deepEqual(gateway.seen.map((body) => body.model), ["primary-model", "primary-model", "primary-model", "primary-model", "primary-model", "primary-model"]);
+    assert.deepEqual(spare.seen.map((body) => body.model), ["spare-model", "spare-model", "spare-model"]);
+    // Independent provider means independent credentials: the spare must carry
+    // its own key, and must never be handed the primary's.
+    assert.deepEqual(new Set(gateway.seen.map((body) => body.__auth)), new Set(["Bearer sk-primary-key"]));
+    assert.deepEqual(new Set(spare.seen.map((body) => body.__auth)), new Set(["Bearer sk-spare-key"]));
+    const store = MemoryStore.open({ dataDir });
+    try {
+      const waiting = store.pending({ status: "waiting" });
+      assert.equal(waiting.length, 1, "nine failures park one range for a human");
+      assert.match(waiting[0].reason, /auto_extract_failed/);
+      assert.equal(store.cursor("session", session.id).next_seq, 2);
+    } finally {
+      store.close();
+      ctx.__dispose();
+    }
+  } finally {
+    delete process.env.FACT_MEMORY_LLM_KEY;
+    delete process.env.FACT_MEMORY_FALLBACK_KEY;
+    gateway.close();
+    spare.close();
+  }
+});
+
+test("a host primary hands over to a custom fallback endpoint", async () => {
+  // The primary is the session's host model; the spare is an unrelated service,
+  // so the two halves of the card can be different kinds.
+  const spare = await serveReplies([ANSWERED]);
+  const calls = [];
+  const failing = {
+    stream(options) {
+      calls.push(`${options.provider}/${options.model}`);
+      return (async function* broken() {
+        yield { type: "finish", reason: { kind: "error", failure: { message: "connection reset" } } };
+      })();
+    },
+  };
+  try {
+    const { ctx, dataDir } = boot({
+      llm: failing,
+      overrides: {
+        extractFallbackSource: "custom",
+        fallbackBaseUrl: spare.url,
+        fallbackModel: "rescue-model",
+        fallbackApiKeyEnv: "",
+      },
+    });
+    const events = [userEvent("m1", "记住：spare 服务的端口是 9933"), assistantEvent("好")];
+    const session = fakeSession(events);
+    ctx.__agent(session.id);
+    await ctx.__preStep()[0](
+      { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+      async () => ({ kind: "enter", messages: [] }),
+    );
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      ctx.__sessionEvent(session, turnEnd(attempt, session.seq));
+      await until(async () => {
+        const run = (await status(ctx)).extraction.lastRun;
+        return run?.status === "ok" || run?.status === "pending" || run?.attempt === attempt;
+      });
+      await wait(20);
+    }
+    assert.deepEqual(calls, ["fake/fake-model", "fake/fake-model", "fake/fake-model"], "three host failures first");
+    assert.ok(spare.seen.length >= 1, "the spare answered");
+    assert.ok(spare.seen.every((body) => body.model === "rescue-model"), "every spare call names the spare model");
+    const store = MemoryStore.open({ dataDir });
+    try {
+      assert.equal(store.pending({ status: "waiting" }).length, 0, "a spare that answers leaves nothing parked");
+    } finally {
+      store.close();
+      ctx.__dispose();
+    }
+  } finally {
+    spare.close();
+  }
+});
 
 test("a failed pass can be read again by hand once the model answers", async () => {
   const gateway = await serveReplies([BROKEN, ANSWERED]);

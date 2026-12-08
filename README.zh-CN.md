@@ -182,7 +182,11 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `extractMaxFacts` | `16` | 一段文字最多产出几条事实。模型按文本顺序取、抽满即停，所以比这更密的段会丢尾部；密集日志可调高，只想留重点就调低。 |
 | `extractThinking` | `false` | 仅自定义端点：是否让抽取模型先思考。宿主模式下由 `extractReasoningEffort` 决定。默认关：思考会吃掉输出预算，而抽取不需要推理。 |
 | `extractModelRef` | `""` | 宿主模式：用哪个模型抽取，写成 `provider/model`。留空 = 跟随当前会话的模型；设置卡从宿主模型目录里选。 |
-| `extractFallbackModelRef` | `""` | 宿主模式：备用抽取模型，写成 `provider/model`。主模型连续失败 3 次后，第 4-6 次改用它；它再失败 3 次会回到主模型再试 3 次，全都失败才搁置、等你手动重试。留空 = 所有尝试都用主模型。 |
+| `extractFallbackSource` | `"host"` | 备用抽取走哪一类：`host`（宿主模型）/ `custom`（下方独立端点）/ `none`（即使填了宿主备用也关闭）。备用与主模型可以分属不同类型，所以主模型坏掉时能整家换掉。 |
+| `extractFallbackModelRef` | `""` | `host` 备用的模型，写成 `provider/model`。主模型连续失败 3 次后，第 4-6 次改用它；它再失败 3 次会回到主模型再试 3 次，全都失败才搁置。留空 = 不启用宿主备用。 |
+| `fallbackBaseUrl` | `""` | `custom` 备用：另一家服务的基址，可以与 `llmBaseUrl` 不同（例如另一台机器）。 |
+| `fallbackModel` | `""` | `custom` 备用：发给该端点的模型标识。 |
+| `fallbackApiKeyEnv` | `"FACT_MEMORY_FALLBACK_KEY"` | `custom` 备用：密钥环境变量名。与主密钥分开保存，设置卡里单独填写。 |
 | `extractReasoningEffort` | `""` | 宿主模式：直接发送的思考档位（`off` / `low` / `high` / `max`，以该模型声明的为准）。留空时由 `extractThinking` 决定；选了档位但模型不支持时会退回不思考，不会让整轮抽取失败。 |
 | `extractMerge` | `true` | 多段之间出现重复或同一属性两个值时，额外调一次模型归并。模型只能重排给定候选，编造值即整份作废。 |
 | `extractChunksPerPass` | `2` | 一轮最多处理几段（1–4）。 |

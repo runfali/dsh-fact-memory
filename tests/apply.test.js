@@ -1022,6 +1022,35 @@ test("a key typed in the card is stored in the host credential store and never e
   assert.equal(saved.has("FACT_MEMORY_EMBEDDING_KEY"), false);
 });
 
+test("the spare endpoint's key has its own slot and its own default name", async () => {
+  const saved = new Map();
+  const credentials = {
+    describe: (ref) => ({ configured: saved.has(ref), source: saved.has(ref) ? "file" : undefined, writable: true }),
+    resolve: (ref) => (saved.has(ref) ? { value: saved.get(ref), source: "file" } : undefined),
+    set: (ref, value) => {
+      saved.set(ref, value);
+    },
+    unset: (ref) => {
+      saved.delete(ref);
+    },
+  };
+  // The schema default name, as the card and READMEs declare it: an empty name
+  // would leave the fallback key row unwritable.
+  const ctx = fakeContext({ dataDir: tempDir(), fallbackApiKeyEnv: "FACT_MEMORY_FALLBACK_KEY" }, credentials);
+  plugin.apply(ctx, ctx.config);
+  const before = await callRoute(ctx, "/api/fact-memory/status");
+  assert.equal(before.body.keys.fallback.ref, "FACT_MEMORY_FALLBACK_KEY");
+  assert.equal(before.body.keys.fallback.writable, true, "an empty name would make the row unwritable");
+
+  const savedRes = await callRoute(ctx, "/api/fact-memory/key", { slot: "fallback", value: "sk-spare" });
+  assert.equal(savedRes.body.ok, true);
+  assert.equal(saved.get("FACT_MEMORY_FALLBACK_KEY"), "sk-spare");
+  const after = await callRoute(ctx, "/api/fact-memory/status");
+  assert.equal(after.body.keys.fallback.configured, true);
+  assert.equal(after.body.keys.llm.configured, false, "the primary key is a different slot");
+  assert.equal(JSON.stringify(after.body).includes("sk-spare"), false, "status never carries the secret");
+});
+
 test("saving a key without a credential store or with a bad slot says why", async () => {
   const noStore = fakeContext({ dataDir: tempDir(), embeddingApiKeyEnv: "FACT_MEMORY_EMBEDDING_KEY" });
   plugin.apply(noStore, noStore.config);

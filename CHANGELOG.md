@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2 — Unreleased
+
+- Make the fallback extraction model a provider of its own (`extractFallbackSource`): a host model or a custom endpoint with its own base URL, model and key, so a spare may use a different address and credential from the primary. Primary and spare may be different kinds; the 3-3-3 budget and the park-for-retry ending are unchanged.
+
 ## 0.13.1 — 2026-12-08
 
 - Add an optional fallback extraction model: attempts 4-6 go to it after three consecutive primary failures, attempts 7-9 return to the primary, and only then is the range parked for a manual retry.

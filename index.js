@@ -214,10 +214,24 @@ const Config = z
      */
     extractModelRef: z.string().default(""),
     /**
-     * Second host model, used for attempts 4-6 when the primary failed three
-     * times in a row. Empty disables the rotation and keeps the old budget.
+     * Where attempts 4-6 go: "host" uses `extractFallbackModelRef` (empty keeps
+     * every attempt on the primary), "custom" uses the endpoint below — a
+     * different address and key are allowed, so a broken provider can hand over
+     * to another one entirely — and "none" switches the rotation off even when a
+     * host ref is still filled in.
+     */
+    extractFallbackSource: z.string().default("host"),
+    /**
+     * Second host model for attempts 4-6. Empty disables the host half; an empty
+     * `extractFallbackSource` with this set still rotates, so old configs work.
      */
     extractFallbackModelRef: z.string().default(""),
+    /** Custom fallback endpoint: base URL, model, and the env var holding its key. */
+    fallbackBaseUrl: z.string().default(""),
+    fallbackModel: z.string().default(""),
+    // Defaulted, not empty: an empty name makes the key row unwritable and the
+    // card could show a name it refuses to save under.
+    fallbackApiKeyEnv: z.string().default("FACT_MEMORY_FALLBACK_KEY"),
     /**
      * Exact host reasoning effort ("off"/"low"/"high"/"max" — whatever that
      * model advertises). Empty keeps the old rule: `extractThinking` decides.
@@ -580,7 +594,7 @@ function apply(ctx, config) {
    * The environment stays supported and still wins when the store has nothing.
    */
   const credentialsOf = () => (typeof ctx.get === "function" ? ctx.get("credentials") : undefined);
-  const KEY_SLOTS = { embedding: "embeddingApiKeyEnv", rerank: "rerankApiKeyEnv", llm: "llmApiKeyEnv" };
+  const KEY_SLOTS = { embedding: "embeddingApiKeyEnv", rerank: "rerankApiKeyEnv", llm: "llmApiKeyEnv", fallback: "fallbackApiKeyEnv" };
 
   const describeKey = async (ref) => {
     const name = String(ref ?? "").trim();
@@ -1044,6 +1058,7 @@ function apply(ctx, config) {
         embedding: await describeKey(cfg.embeddingApiKeyEnv),
         rerank: await describeKey(cfg.rerankApiKeyEnv),
         llm: await describeKey(cfg.llmApiKeyEnv),
+        fallback: await describeKey(cfg.fallbackApiKeyEnv),
       },
       extraction: {
         enabled: cfg.autoExtract === true,
@@ -2702,19 +2717,48 @@ function apply(ctx, config) {
   /** Fallback cursor key for the manual route, which has no Session object. */
   let modelSessionId = "";
 
-  const extractionProvider = async (sessionId, cfg = live(), attempt = 1) => {
-    // Attempts 4-6 go to the fallback model when one is picked: three failures in
-    // a row point at the endpoint, not at the prompt, and the range is still
-    // unread. Attempts 7-9 return to the primary so one unlucky fallback call
-    // cannot park the range on its own. With no fallback picked the primary keeps
-    // every attempt, which is the behaviour this hook existed with before.
-    // The fallback is a host model, so it only applies when the primary is one:
-    // in custom-endpoint mode every attempt has to stay on that endpoint.
-    const custom = String(cfg.llmSource ?? "host") === "custom";
-    if (!custom && attempt > ATTEMPTS_PER_MODEL && attempt <= ATTEMPTS_PER_MODEL * 2) {
-      const fallback = modelRefOf(cfg.extractFallbackModelRef);
-      if (fallback) return { kind: "host", ...fallback };
+  /**
+   * The spare used for attempts 4-6. It is a host model or a whole custom
+   * endpoint (address, model and key of its own), so the primary can be either
+   * kind and the spare the other one. A host ref picked before the source
+   * switch existed still rotates, which keeps old configs working.
+   */
+  const fallbackSource = (cfg) => String(cfg.extractFallbackSource ?? "host").trim().toLowerCase() || "host";
+
+  const fallbackProvider = async (cfg) => {
+    const source = fallbackSource(cfg);
+    if (source === "custom") {
+      const baseUrl = String(cfg.fallbackBaseUrl ?? "").trim();
+      const model = String(cfg.fallbackModel ?? "").trim();
+      if (baseUrl === "" || model === "") return null;
+      return withKey({ kind: "custom", baseUrl, model, apiKeyEnv: String(cfg.fallbackApiKeyEnv ?? "").trim() });
     }
+    if (source === "none") return null;
+    const ref = modelRefOf(cfg.extractFallbackModelRef);
+    return ref ? { kind: "host", ...ref } : null;
+  };
+
+  /** The same question without touching the key store: does rotating buy a model? */
+  const hasFallback = (cfg) => {
+    const source = fallbackSource(cfg);
+    if (source === "none") return false;
+    if (source === "custom") {
+      return String(cfg.fallbackBaseUrl ?? "").trim() !== "" && String(cfg.fallbackModel ?? "").trim() !== "";
+    }
+    return Boolean(modelRefOf(cfg.extractFallbackModelRef));
+  };
+
+  const extractionProvider = async (sessionId, cfg = live(), attempt = 1) => {
+    // Attempts 4-6 go to the spare when one is configured: three failures in a
+    // row point at the endpoint, not at the prompt, and the range is still
+    // unread. Attempts 7-9 return to the primary so one unlucky spare call
+    // cannot park the range on its own. With no spare the primary keeps every
+    // attempt, which is the behaviour this hook existed with before.
+    if (attempt > ATTEMPTS_PER_MODEL && attempt <= ATTEMPTS_PER_MODEL * 2) {
+      const fallback = await fallbackProvider(cfg);
+      if (fallback) return fallback;
+    }
+    const custom = String(cfg.llmSource ?? "host") === "custom";
     if (custom) {
       const baseUrl = String(cfg.llmBaseUrl ?? "").trim();
       const model = String(cfg.llmModel ?? "").trim();
@@ -3618,7 +3662,7 @@ function apply(ctx, config) {
       });
       // A fallback model triples the budget (3 + 3 + 3); without one the old
       // four-call ceiling applies, so an unconfigured install behaves as before.
-      const fallbackApplies = String(cfg.llmSource ?? "host") !== "custom" && modelRefOf(cfg.extractFallbackModelRef);
+      const fallbackApplies = hasFallback(cfg);
       const maxAttempts = fallbackApplies ? MAX_EXTRACT_ATTEMPTS : RETRY_DELAYS_MS.length + 1;
       if (attempts >= maxAttempts) {
         extractAttempts.delete(sessionId);
@@ -5857,7 +5901,7 @@ function apply(ctx, config) {
       const cfg = live();
       const slot = String(body?.slot ?? "").trim();
       const key = KEY_SLOTS[slot];
-      if (!key) return { ok: false, error: "slot 只能是 embedding / rerank / llm" };
+      if (!key) return { ok: false, error: "slot 只能是 embedding / rerank / llm / fallback" };
       const ref = String(cfg[key] ?? "").trim();
       if (ref === "") return { ok: false, error: `先填写 ${key}（密钥名），再保存密钥。` };
       const store = credentialsOf();

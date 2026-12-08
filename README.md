@@ -182,7 +182,11 @@ Every key is live: the settings card writes through the host's config service an
 | `extractMaxFacts` | `16` | Facts one segment may yield. The model takes them in text order and stops when full, so a segment denser than this loses its tail; raise it for dense logs, lower it to keep only the headline facts. |
 | `extractThinking` | `false` | Custom endpoint only: let the extraction model think before answering. In host mode `extractReasoningEffort` decides. Off by default: reasoning consumes the output budget and extraction needs none. |
 | `extractModelRef` | `""` | Host mode: which model extracts, as `provider/model`. Empty follows the session's own model; the settings card fills it from the host catalog. |
-| `extractFallbackModelRef` | `""` | Host mode: a second model for attempts 4-6, as `provider/model`. After three failures in a row the next three attempts go here, then the primary gets three more; only when both stay broken is the range parked for a manual retry. Empty keeps every attempt on the primary. |
+| `extractFallbackSource` | `"host"` | Which kind of spare: `host` (a host model), `custom` (the endpoint below) or `none` (off even when a host ref is still filled in). The spare may differ in kind from the primary, so a broken provider can hand over to an unrelated service. |
+| `extractFallbackModelRef` | `""` | The `host` spare, as `provider/model`. After three failures in a row the next three attempts go here, then the primary gets three more; only when both stay broken is the range parked. Empty disables the host spare. |
+| `fallbackBaseUrl` | `""` | `custom` spare: base URL of another service, which may differ from `llmBaseUrl` (say, a different machine). |
+| `fallbackModel` | `""` | `custom` spare: model id sent to that endpoint. |
+| `fallbackApiKeyEnv` | `"FACT_MEMORY_FALLBACK_KEY"` | `custom` spare: name of the key's environment variable. Stored apart from the primary key and filled in separately in the settings card. |
 | `extractReasoningEffort` | `""` | Host mode: the exact reasoning effort to send (`off`, `low`, `high`, `max` — whatever that model advertises). Empty keeps `extractThinking` in charge; an effort the model rejects falls back to not thinking instead of failing the pass. |
 | `extractMerge` | `true` | When segments repeat or disagree, make one extra model call to consolidate them. The answer may only recombine the given candidates; an invented value discards it. |
 | `extractChunksPerPass` | `2` | How many segments one pass covers (1–4). |

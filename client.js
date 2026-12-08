@@ -129,6 +129,7 @@ window.__ModuleLoader__.load({
       "key.title.embedding": "嵌入密钥",
       "key.title.rerank": "重排密钥",
       "key.title.llm": "抽取模型密钥",
+      "key.title.fallback": "备用端点密钥",
       "key.sourceFile": "已保存",
       "key.sourceEnv": "来自环境变量",
       "key.sourceDotenv": "来自 .env",
@@ -158,9 +159,20 @@ window.__ModuleLoader__.load({
       "hint.llmSource": "host = 用宿主已配置的模型（默认跟随当前会话，可在下面另选；不新增凭据、不新增出网目标）；自定义端点 = 单独的 OpenAI 兼容端点，意味着这一轮对话文本会发到那个地址。",
       "field.extractModelRef": "宿主抽取模型",
       "hint.extractModelRef": "留空 = 跟随当前会话的模型。也可以挑任意已配置的宿主模型，抽取就用它，不需要额外凭据。",
-      "field.extractFallbackModelRef": "备用抽取模型",
-      "hint.extractFallbackModelRef": "主模型连续失败 3 次后，第 4-6 次改用它；它再失败 3 次会自动回到主模型再试 3 次，全都失败才搁置、等你在队列里点重试。留空 = 不启用。",
+      "field.extractFallbackSource": "备用抽取提供方",
+      "hint.extractFallbackSource": "主模型连续失败 3 次后，第 4-6 次改走备用；备用再失败 3 次自动回到主模型再试 3 次，全都失败才搁置、等你在队列里点重试。备用可以换一家完全不同的服务（地址和密钥都不同），也可以只用宿主里的另一个模型。选「自定义端点」时，地址和模型都填好才会生效。",
+      "option.extractFallbackSource.none": "不启用备用",
+      "option.extractFallbackSource.host": "宿主模型",
+      "option.extractFallbackSource.custom": "自定义端点",
+      "field.extractFallbackModelRef": "备用宿主模型",
+      "hint.extractFallbackModelRef": "宿主目录里的模型，与主模型用什么无关。留空 = 不启用。",
       "option.extractFallbackModelRef.none": "不启用备用模型",
+      "field.fallbackBaseUrl": "备用端点地址",
+      "hint.fallbackBaseUrl": "独立于主端点的地址，例如另一台机器上的服务。注意：对话文本会发到这个地址。",
+      "field.fallbackModel": "备用端点模型",
+      "hint.fallbackModel": "发给备用端点的模型名。",
+      "field.fallbackApiKeyEnv": "备用密钥环境变量",
+      "hint.fallbackApiKeyEnv": "存放备用端点密钥的环境变量名。密钥与主密钥分开保存，下面单独填写。",
       "field.extractReasoningEffort": "宿主思考档位",
       "hint.extractReasoningEffort": "仅宿主模式生效：自动 = 让抽取尽量不思考（依次尝试模型支持的关闭档）。选了档位就按它发；模型不支持时会退回不思考，不会让抽取整轮失败。自定义端点下由下面的「让模型先思考」决定。",
       "field.llmBaseUrl": "llm 基址",
@@ -426,6 +438,7 @@ window.__ModuleLoader__.load({
       "key.title.embedding": "Embedding key",
       "key.title.rerank": "Rerank key",
       "key.title.llm": "Extraction model key",
+      "key.title.fallback": "Fallback endpoint key",
       "key.sourceFile": "Saved",
       "key.sourceEnv": "From environment",
       "key.sourceDotenv": "From .env",
@@ -455,9 +468,20 @@ window.__ModuleLoader__.load({
       "hint.llmSource": "host uses a model the host already has configured (the session's own by default, or one picked below; no new credential, no new outbound destination); the custom endpoint is a separate OpenAI-compatible address, which means the turn's text leaves the machine for it.",
       "field.extractModelRef": "Host extraction model",
       "hint.extractModelRef": "Empty follows the session's own model. Any configured host model can be picked instead; extraction uses it without a second credential.",
-      "field.extractFallbackModelRef": "Fallback extraction model",
-      "hint.extractFallbackModelRef": "After three failures in a row the next three attempts use this model; then the primary gets three more, and only if both stay broken is the range parked for you to retry from the queue. Empty disables it.",
+      "field.extractFallbackSource": "Fallback provider",
+      "hint.extractFallbackSource": "After three failures in a row the next three attempts go to the fallback; if it fails three times the primary gets three more, and only then is the range parked for you to retry from the queue. The fallback may be a completely different service — its own address and key — or just another host model. A custom endpoint only engages once both its address and its model are filled in.",
+      "option.extractFallbackSource.none": "No fallback",
+      "option.extractFallbackSource.host": "Host model",
+      "option.extractFallbackSource.custom": "Custom endpoint",
+      "field.extractFallbackModelRef": "Fallback host model",
+      "hint.extractFallbackModelRef": "A model from the host catalog, independent of which one the primary uses. Empty disables it.",
       "option.extractFallbackModelRef.none": "No fallback model",
+      "field.fallbackBaseUrl": "Fallback endpoint URL",
+      "hint.fallbackBaseUrl": "An address independent of the primary, such as a service on another machine. Note: the turn's text is sent to this address.",
+      "field.fallbackModel": "Fallback endpoint model",
+      "hint.fallbackModel": "The model name sent to the fallback endpoint.",
+      "field.fallbackApiKeyEnv": "Fallback key env var",
+      "hint.fallbackApiKeyEnv": "The environment variable holding the fallback key. It is stored separately from the primary key, so fill it in below.",
       "field.extractReasoningEffort": "Host reasoning effort",
       "hint.extractReasoningEffort": "Host mode only: Auto asks the model not to think, trying the supported off-effort ids in order. A picked effort is sent as-is and falls back to not thinking when the model cannot advertise it. The custom endpoint uses the thinking switch below instead.",
       "field.llmBaseUrl": "LLM base URL",
@@ -661,11 +685,17 @@ window.__ModuleLoader__.load({
       // Host mode: which model, and how hard it thinks. Both are selects filled
       // from the host catalog; the custom rows below stay raw text.
       { key: "extractModelRef", type: "select", group: "extraction" },
-      { key: "extractFallbackModelRef", type: "select", group: "extraction" },
       { key: "extractReasoningEffort", type: "select", group: "extraction" },
       { key: "llmBaseUrl", type: "text", group: "extraction" },
       { key: "llmModel", type: "text", group: "extraction" },
       { key: "llmApiKeyEnv", type: "text", group: "extraction" },
+      // The spare is a provider of its own, not a second name on the primary's
+      // endpoint: a host model, or an unrelated address with its own key.
+      { key: "extractFallbackSource", type: "enum", options: ["none", "host", "custom"], group: "extraction" },
+      { key: "extractFallbackModelRef", type: "select", group: "extraction" },
+      { key: "fallbackBaseUrl", type: "text", group: "extraction" },
+      { key: "fallbackModel", type: "text", group: "extraction" },
+      { key: "fallbackApiKeyEnv", type: "text", group: "extraction" },
       { key: "extractDelayMs", type: "number", min: 0, max: 600000, step: 100, unit: "ms", group: "extraction" },
       { key: "extractConfidenceMin", type: "number", min: 0, max: 1, step: 0.05, group: "extraction" },
       { key: "extractMaxChars", type: "number", min: 500, max: 200000, step: 500, group: "extraction" },
@@ -739,7 +769,11 @@ window.__ModuleLoader__.load({
       autoExtract: false,
       llmSource: "host",
       extractModelRef: "",
+      extractFallbackSource: "host",
       extractFallbackModelRef: "",
+      fallbackBaseUrl: "",
+      fallbackModel: "",
+      fallbackApiKeyEnv: "FACT_MEMORY_FALLBACK_KEY",
       extractReasoningEffort: "",
       llmBaseUrl: "",
       llmModel: "",
@@ -1732,12 +1766,15 @@ window.__ModuleLoader__.load({
     // Rows that only work in one source mode. The other mode keeps them visible
     // but inert, so the card always shows one workable half instead of settings
     // that are silently ignored.
-    const lockedBySource = (key, hostSource) =>
-      key === "extractThinking" || key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv"
-        ? hostSource
-        : key === "extractModelRef" || key === "extractFallbackModelRef" || key === "extractReasoningEffort"
-          ? !hostSource
-          : false;
+    // Each provider keeps its own half of the card live: the primary's rows
+    // follow llmSource, the spare's follow extractFallbackSource.
+    const lockedBySource = (key, { hostSource, fallbackSource }) => {
+      if (key === "extractFallbackModelRef") return fallbackSource !== "host";
+      if (key === "fallbackBaseUrl" || key === "fallbackModel" || key === "fallbackApiKeyEnv") return fallbackSource !== "custom";
+      if (key === "extractThinking" || key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv") return hostSource;
+      if (key === "extractModelRef" || key === "extractReasoningEffort") return !hostSource;
+      return false;
+    };
 
     function FactMemoryCard(props) {
       const t = props.t;
@@ -1852,6 +1889,7 @@ window.__ModuleLoader__.load({
       // In host mode the effort dropdown decides whether the model thinks, so the
       // legacy switch only applies to a custom endpoint and is greyed out here.
       const hostSource = String((state.fields.llmSource && state.fields.llmSource.value) || "host") === "host";
+      const fallbackSource = String((state.fields.extractFallbackSource && state.fields.extractFallbackSource.value) || "none");
       const modelOptions = modelChoices(catalog, t, modelRef);
       // The fallback is opt-in, so its empty value means "off" — not "follow the
       // session" the way the primary's empty value does.
@@ -1918,11 +1956,16 @@ window.__ModuleLoader__.load({
                                   : field.key === "extractReasoningEffort"
                                     ? effortOptions
                                     : undefined,
-                            locked: lockedBySource(field.key, hostSource),
+                            locked: lockedBySource(field.key, { hostSource, fallbackSource }),
                           },
                           field.key,
                         );
-                        const slot = field.key === "embeddingApiKeyEnv" ? "embedding" : field.key === "rerankApiKeyEnv" ? "rerank" : field.key === "llmApiKeyEnv" ? "llm" : null;
+                        const slot =
+                          field.key === "embeddingApiKeyEnv" ? "embedding"
+                            : field.key === "rerankApiKeyEnv" ? "rerank"
+                              : field.key === "llmApiKeyEnv" ? "llm"
+                                : field.key === "fallbackApiKeyEnv" ? "fallback"
+                                  : null;
                         if (!slot) return [row];
                         return [
                           row,
@@ -1935,7 +1978,7 @@ window.__ModuleLoader__.load({
                               info: state.status.keys ? state.status.keys[slot] : null,
                               t,
                               writable: shell.writable,
-                              locked: slot === "llm" ? hostSource : false,
+                              locked: slot === "llm" ? hostSource : slot === "fallback" ? fallbackSource !== "custom" : false,
                               saveKey: props.saveKey,
                               clearKey: props.clearKey,
                             },

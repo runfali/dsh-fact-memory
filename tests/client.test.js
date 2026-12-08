@@ -840,7 +840,8 @@ test("the card mounts, renders, and drives config writes and actions", async () 
     if (node.props && node.props.children) collectKeys(node.props.children);
   };
   collectKeys(tree);
-  assert.equal(keyRows.length, 3, "one key row per provider slot");
+  assert.equal(keyRows.length, 4, "one key row per provider slot, including the spare");
+  assert.deepEqual(keyRows.map((row) => row.props.slot), ["embedding", "rerank", "llm", "fallback"]);
   const keyTree = JSON.stringify(keyRows[0].type(keyRows[0].props));
   assert.match(keyTree, /嵌入密钥/);
   assert.match(keyTree, /FACT_MEMORY_EMBEDDING_KEY/);
