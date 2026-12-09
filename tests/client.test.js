@@ -351,6 +351,18 @@ const queuePayload = {
       model: "unisound_give/u2-flash",
       at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     },
+    {
+      id: "run-5",
+      hasDetail: true,
+      sessionId: "session-6",
+      title: "格式无效的那次",
+      state: "invalid",
+      seq: 10,
+      reason: "no candidate matched the schema",
+      saved: 0,
+      durationMs: 4500,
+      at: new Date(Date.now() - 1 * 60 * 1000).toISOString(),
+    },
   ],
   pending: [{ id: "p1", reason: "auto_extract_failed: timeout", at: "2026-01-01T00:03:00.000Z", chars: 320, preview: "结论先说：核心闭环能用了" }],
   totals: { running: 1, queued: 0, waiting: 1, retrying: 1, pending: 1, active: 3 },
@@ -425,7 +437,11 @@ test("the card mounts, renders, and drives config writes and actions", async () 
         }),
       };
     }
-    if (url.endsWith("/extract-retry")) return { status: 200, ok: true, json: async () => ({ ok: true, saved: 2, retried: true }) };
+    if (url.endsWith("/extract-retry")) {
+      const body = init && init.body ? JSON.parse(init.body) : {};
+      if (body.runId === "run-5") return { status: 200, ok: false, json: async () => ({ ok: false, error: "no candidate matched the schema" }) };
+      return { status: 200, ok: true, json: async () => ({ ok: true, saved: 2, retried: true }) };
+    }
     if (url.endsWith("/extract-run"))
       return {
         status: 200,
@@ -450,7 +466,7 @@ test("the card mounts, renders, and drives config writes and actions", async () 
               model: listed?.model ?? "fake-model",
               inputText: "USER: 记一下抽取队列要记录最近 10 条记录" + "甲".repeat(9000),
               inputTruncated: false,
-              rejected: [{ reason: "quote_not_in_source", count: 2 }],
+              rejected: listed?.state === "invalid" ? [] : [{ reason: "quote_not_in_source", count: 2 }],
             },
           };
         },
@@ -675,6 +691,41 @@ test("the card mounts, renders, and drives config writes and actions", async () 
   await new Promise((resolve) => setTimeout(resolve, 0));
   const runRetry = calls.filter((call) => call.url === "/api/fact-memory/extract-retry").at(-1);
   assert.deepEqual(JSON.parse(runRetry.body), { runId: "run-4" });
+
+  // An "invalid" run (the model answered unusable twice) used to render the raw
+  // key page.queue.state.invalid; it must read as a translated state, explain
+  // itself, and still offer the manual retry that a parked row needs.
+  const invalidListedText = JSON.stringify(queuePanelTree);
+  assert.match(invalidListedText, /格式无效/, "the invalid pill reads translated zh text, not the raw key");
+  assert.match(invalidListedText, /两次都没给出符合格式的候选/, "the recent list explains the invalid verdict");
+  assert.doesNotMatch(invalidListedText, /page\.queue\.state\.invalid/, "no raw key leaks into the list");
+  pageProps.actions.toggleExtractRun("run-5");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const invalidTree = pageSlot.component({ ...pageProps, t: pageT, useMemoryPage: (selector) => selector(pageProps.hooks.memoryPage.getSnapshot()) });
+  const invalidPanel = findElement(invalidTree, (element) => element?.type?.name === "QueuePanel");
+  const invalidDetail = findElement(invalidPanel.type(invalidPanel.props), (element) => element?.type?.name === "ExtractRunDetail");
+  assert.ok(invalidDetail, "the invalid run opens");
+  const invalidDetailTree = invalidDetail.type(invalidDetail.props);
+  const invalidText = JSON.stringify(invalidDetailTree);
+  assert.match(invalidText, /两次都没给出符合格式的候选/, "the detail explains the invalid verdict");
+  const invalidRetry = findElement(invalidDetailTree, (element) => element?.props?.className === "FM_pgQueueRetry");
+  assert.ok(invalidRetry, "an invalid pass offers a retry");
+  invalidRetry.props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const invalidRetryCall = calls.filter((call) => call.url === "/api/fact-memory/extract-retry").at(-1);
+  assert.deepEqual(JSON.parse(invalidRetryCall.body), { runId: "run-5" });
+  const invalidSnapshot = pageProps.hooks.memoryPage.getSnapshot().queue.retry;
+  assert.equal(invalidSnapshot?.state, "error", "the failed retry settles into the error state");
+  assert.equal(invalidSnapshot?.error, "no candidate matched the schema");
+  // The retry verdict note renders the server reason in the persisted note.
+  const retriedPanel2 = findElement(
+    pageSlot.component({ ...pageProps, t: pageT, useMemoryPage: (selector) => selector(pageProps.hooks.memoryPage.getSnapshot()) }),
+    (element) => element?.type?.name === "QueuePanel",
+  );
+  const retriedText2 = JSON.stringify(retriedPanel2.type(retriedPanel2.props));
+  assert.match(retriedText2, /重试失败：no candidate matched the schema/);
+  assert.doesNotMatch(retriedText2, /没有候选被拒绝/, "an invalid run does not claim nothing was refused — it explains itself");
 
   // ── sinks: timeline and to-dos ──────────────────────────────────────────
   // The two new tables must be reachable from the page, not only from tools.

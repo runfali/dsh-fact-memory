@@ -51,6 +51,7 @@ export const EXTRACT_SYSTEM = [
   'Negation, hypotheticals, past tense and plans must keep their meaning: "used 8080 before" is not "uses 8080".',
   "At most one fact per (entity, predicate).",
   "quote: a span copied verbatim from the source (at most 80 characters) that proves the fact; with no verbatim span there is no row.",
+  "Copy the quote character for character: keep the numbers, punctuation, dashes and percent signs exactly as the source wrote them. When unsure, re-read the source; never rewrite, translate or normalise it.",
   "confidence: how sure you are that this extraction is correct (0 to 1). Give a low score when unsure instead of inventing.",
   "LANGUAGE RULE: write entity, predicate and value in the source language declared in the user message. Never translate. Technical names (nginx, systemd, /etc/certd/config.yml) stay verbatim.",
   'If nothing is worth remembering, output {"facts":[]}.',
@@ -94,7 +95,7 @@ export function buildRepairPrompt({ previous, error, text }) {
     "",
     "Output only an object like this — no array, no explanation, no translated keys:",
     '{"facts":[{"entity":"...","entityType":"project","predicate":"...","value":"...","cardinality":"single","confidence":0.8,"quote":"a span that appears verbatim in the source"}]}',
-    "Drop every row from the previous answer that has no verbatim evidence.",
+    "Check every row against the source text before answering. If the evidence is there but the quote was not copied exactly, replace the quote with the exact span from the source and keep the row. Drop a row only when the source truly does not support it.",
   ].join("\n");
 }
 

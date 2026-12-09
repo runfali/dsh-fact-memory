@@ -2044,6 +2044,11 @@ export class MemoryStore {
    * the partial unique index is (entity_id, predicate, scope, qualifiers_key)
    * over active single rows, so lifting into an occupied slot would fail the
    * write instead of losing one of the two values.
+   *
+   * Status rides along: scheduled rows lift too. They sit outside that index
+   * (it only covers status='active'), so a scheduled lift can enter a slot the
+   * global active row owns; when the scheduled row reaches its valid_from,
+   * advanceTime adjudicates the overlap as a conflict instead of crashing.
    */
   liftSessionScope(entityId, keepScope) {
     const scope = String(keepScope ?? "");

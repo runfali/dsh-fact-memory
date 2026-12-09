@@ -8,6 +8,48 @@ import plugin from "../index.js";
 import { MemoryStore } from "../src/store.js";
 import { MERGE_SCHEMA, buildExtractPrompt, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, pairTranscript, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
 import { callCustomText } from "../src/llm.js";
+import { buildRepairPrompt, EXTRACT_SYSTEM } from "../src/autoextract.js";
+
+test("the extract prompts keep rows instead of teaching the model to drop them", () => {
+  // The old repair line said "Drop every row ... that has no verbatim evidence";
+  // a paraphrasing model obeyed it, answered facts:[] and every retry failed the
+  // same way (measured: six invalid rows with empty rejected_json).
+  assert.match(String(EXTRACT_SYSTEM), /character for character/);
+  const repair = buildRepairPrompt({ previous: "{}", error: "bad json", text: "源文本" });
+  assert.ok(!/Drop every row/.test(repair), "the drop instruction must be gone");
+  assert.match(repair, /keep the row/);
+  assert.match(repair, /exact span/);
+});
+
+test("a fabricated first pass that repairs to an empty list keeps the first reasons and the model", async () => {
+  // First pass invents a quote (rejected quote_not_in_source), the repair pass
+  // answers facts:[]. The invalid report must still say WHY and WHO answered.
+  const bad = JSON.stringify({
+    facts: [{ entity: "e2e", predicate: "端口", value: "9911", confidence: 0.9, quote: "这句原文里根本没有" }],
+  });
+  const llm = scriptedLlm([bad, JSON.stringify({ facts: [] })]);
+  const { ctx } = boot({ llm });
+  const events = [userEvent("m1", "记住：e2e 服务的端口是 9911"), assistantEvent("好的")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, events[1]);
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  const run = await until(async () => {
+    const queue = await postRoute(ctx, "/api/fact-memory/queue", {});
+    return (queue.recent ?? []).find((row) => row.sessionId === session.id && row.seq === events.length) ?? null;
+  });
+  assert.equal(run.state, "invalid");
+  const detail = await postRoute(ctx, "/api/fact-memory/extract-run", { id: run.id });
+  assert.equal(detail.run.reason, "no candidate matched the schema");
+  assert.ok((detail.run.rejected ?? []).some((r) => r.reason === "quote_not_in_source"),
+    "the first pass's quote_not_in_source must survive in rejected_json");
+  assert.notEqual(detail.run.model ?? "", "", "a non-ok run still records the model");
+  ctx.__dispose();
+});
 
 const dirs = [];
 function tempDir() {
@@ -1746,10 +1788,13 @@ test("a candidate the shape gate refuses is consumed, not retried forever", asyn
 
   const detail = await postRoute(ctx, "/api/fact-memory/extract-run", { id: run.id });
   assert.equal(detail.ok, true);
+  // Two passes, one refused row each: the count is the model being refused
+  // twice, not one verdict. Pre-aggregating the rows upstream used to collapse
+  // this to 1 and hide how many candidates were actually thrown away.
   assert.deepEqual(
     detail.run.rejected,
-    [{ reason: "predicate_is_change_event", count: 1 }],
-    "the reason the scope refused it is still readable",
+    [{ reason: "predicate_is_change_event", count: 2 }],
+    "the reason the scope refused it is still readable, and counted per pass",
   );
 
   const store = MemoryStore.open({ dataDir });
@@ -2151,6 +2196,34 @@ test("manual retries retain language drift counts in the persisted run log", asy
     const queue = await postRoute(ctx, "/api/fact-memory/queue", {});
     const detail = await postRoute(ctx, "/api/fact-memory/extract-run", { id: queue.recent[0].id });
     assert.deepEqual(detail.run.rejected, [{ reason: "language_drift", count: 1 }]);
+  } finally { ctx.__dispose(); gateway.close(); }
+});
+
+test("a fully drifted answer is repaired with a plain-language instruction", async () => {
+  const drifted = JSON.stringify({ facts: [{
+    entity: "certd", predicate: "listening port", value: "7001", cardinality: "single", confidence: 0.9,
+    quote: "certd 服务的监听端口是 7001",
+  }] });
+  const fixed = JSON.stringify({ facts: [{
+    entity: "certd", predicate: "监听端口", value: "7001", cardinality: "single", confidence: 0.9,
+    quote: "certd 服务的监听端口是 7001",
+  }] });
+  const gateway = await serveReplies([
+    { status: 200, text: JSON.stringify({ choices: [{ message: { content: drifted }, finish_reason: "stop" }] }) },
+    { status: 200, text: JSON.stringify({ choices: [{ message: { content: fixed }, finish_reason: "stop" }] }) },
+  ]);
+  const { ctx, dataDir } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: "repair-model", llmApiKeyEnv: "" } });
+  try {
+    const seed = MemoryStore.open({ dataDir });
+    let pendingId;
+    try { pendingId = seed.addPending({ rawText: "记住：certd 服务的监听端口是 7001。", reason: "previous model failure" }); }
+    finally { seed.close(); }
+    const result = await postRoute(ctx, "/api/fact-memory/extract-retry", { pendingId });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.saved, 1, "the repair answer is what gets stored");
+    assert.equal(gateway.seen.length, 2, "one repair call, not a retry loop");
+    const repair = JSON.stringify(gateway.seen[1]?.messages ?? []);
+    assert.match(repair, /用原文的语言重写|rewrite them in the source language/, "a bare reason code does not tell the model what to change");
   } finally { ctx.__dispose(); gateway.close(); }
 });
 

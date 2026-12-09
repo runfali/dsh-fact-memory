@@ -3087,6 +3087,23 @@ function apply(ctx, config) {
    * queue badge lit. The distinction is the reason vocabulary, not the count.
    */
   const STRUCTURAL_REJECTS = new Set(["not_an_object", "missing_field", "too_long", "no_quote", "quote_not_in_source", "duplicate_in_batch"]);
+  /**
+   * What the repair call is told. A bare reason code ("language_drift") does not
+   * say what to change, so the model tends to repeat the same answer; a language
+   * refusal needs its own sentence.
+   */
+  const repairErrorText = (lang, rows = []) => {
+    const codes = [...new Set(rows.map((item) => String(item?.reason ?? "")).filter(Boolean))];
+    const base =
+      lang === "zh"
+        ? `每条候选都不符合字段要求：${codes.join(", ")}`
+        : `Every candidate missed the field contract: ${codes.join(", ")}`;
+    if (!codes.includes("language_drift")) return base;
+    return lang === "zh"
+      ? `${base}。有候选的 entity / predicate 用了和原文不同的语言：要用原文的语言重写，不要翻译。`
+      : `${base}. Some entity / predicate entries are in a different language than the source: rewrite them in the source language, do not translate.`;
+  };
+
   const isShapeRefusal = (rows) =>
     Array.isArray(rows) && rows.length > 0 && rows.every((row) => !STRUCTURAL_REJECTS.has(String(row?.reason ?? "")));
 
@@ -3150,7 +3167,9 @@ function apply(ctx, config) {
     }
     // Cheap local guard on the output budget: some adapters drop `maxTokens`, so
     // an oversized answer is refused here instead of being parsed.
-    if (answer.length > 100_000) return { status: "invalid", error: "model answer too long" };
+    if (answer.length > 100_000) {
+      return { status: "invalid", error: "model answer too long", provider: provider.kind, model: provider.model ?? "" };
+    }
     let parsed = parseExtraction(answer);
     if (!parsed.ok) {
       // One repair attempt, as the plan allows: the model gets its own answer
@@ -3168,11 +3187,20 @@ function apply(ctx, config) {
       } catch (error) {
         return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error" };
       }
-      if (!parsed.ok) return { status: "invalid", error: parsed.error, repaired: true };
+      if (!parsed.ok) {
+        return { status: "invalid", error: parsed.error, repaired: true, provider: provider.kind, model: provider.model ?? "" };
+      }
     }
     let { candidates, rejected } = normalizeCandidates(parsed.facts, text, {
       confidenceMin: Number(cfg.extractConfidenceMin ?? 0.6),
     });
+    // The repair pass often answers with an empty list, and its rejection set is
+    // then empty too. The first pass's reasons are the only explanation the queue
+    // can show, so they are carried into the failure report below.
+    // Kept as ROWS, never pre-aggregated: sumRejected already counts them per
+    // reason at the log boundary, and the chunk merges read .length, so an
+    // aggregated array here made every reason read x1.
+    const firstRejected = rejected;
     if (candidates.length === 0 && parsed.facts.length > 0) {
       // The answer parsed but every entry was unusable (wrong field names, no
       // verbatim quote). That is a model failure, not "nothing to remember", so
@@ -3184,11 +3212,7 @@ function apply(ctx, config) {
             "\n\n" +
             buildRepairPrompt({
               previous: answer,
-              error: pick(
-                sourceLanguage(languageSample(text)),
-                `每条候选都不符合字段要求：${rejected.map((item) => item.reason).join(", ")}`,
-                `Every candidate missed the field contract: ${rejected.map((item) => item.reason).join(", ")}`,
-              ),
+              error: repairErrorText(sourceLanguage(languageSample(text)), rejected),
               text,
             }),
           ...effortArgs(cfg),
@@ -3208,9 +3232,23 @@ function apply(ctx, config) {
         // again cannot change a verdict that is a function of the text, so the range
         // is consumed as "nothing storable here" instead of being retried forever.
         if (isShapeRefusal(rejected)) {
-          return { status: "skipped", reason: "policy_rejected", repaired: true, rejectedDetails: rejected };
+          return {
+            status: "skipped",
+            reason: "policy_rejected",
+            repaired: true,
+            rejectedDetails: [...firstRejected, ...(rejected === firstRejected ? [] : rejected)],
+            provider: provider.kind,
+            model: provider.model ?? "",
+          };
         }
-        return { status: "invalid", error: "no candidate matched the schema", repaired: true, rejectedDetails: rejected };
+        return {
+          status: "invalid",
+          error: "no candidate matched the schema",
+          repaired: true,
+          rejectedDetails: [...firstRejected, ...(rejected === firstRejected ? [] : rejected)],
+          provider: provider.kind,
+          model: provider.model ?? "",
+        };
       }
     }
     const anchored = markUnanchoredEntities(candidates, { text, knownEntities, knownAliases, sessionSubject });

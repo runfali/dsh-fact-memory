@@ -2683,6 +2683,7 @@ window.__ModuleLoader__.load({
       "page.queue.reject.not_an_object": "不是对象",
       "page.queue.reject.too_long": "太长",
       "page.queue.reject.duplicate_in_batch": "批内重复",
+      "page.queue.reject.language_drift": "语言和原文不一致",
       "page.queue.state.unconfigured": "未配置",
       "page.queue.rowQueued": "排在第 {n} 位",
       "page.queue.rowDue": "约 {s} 秒后开始",
@@ -2703,6 +2704,8 @@ window.__ModuleLoader__.load({
       "page.queue.state.skipped": "已跳过",
       "page.queue.state.failed": "已挂起",
       "page.queue.state.error": "失败",
+      "page.queue.state.invalid": "格式无效",
+      "page.queue.reason.invalid": "模型两次都没给出符合格式的候选（不改变原文的待处理状态，可再点重试）",
       "page.stat.facts": "事实",
       "page.stat.factsHint": "其中 {n} 条生效中",
       "page.stat.proposals": "待审提案",
@@ -3009,6 +3012,7 @@ window.__ModuleLoader__.load({
       "page.queue.reject.not_an_object": "not an object",
       "page.queue.reject.too_long": "too long",
       "page.queue.reject.duplicate_in_batch": "duplicate in batch",
+      "page.queue.reject.language_drift": "language differs from source",
       "page.queue.state.unconfigured": "unconfigured",
       "page.queue.rowQueued": "#{n} in line",
       "page.queue.rowDue": "starts in ~{s}s",
@@ -3029,6 +3033,8 @@ window.__ModuleLoader__.load({
       "page.queue.state.skipped": "skipped",
       "page.queue.state.failed": "parked",
       "page.queue.state.error": "failed",
+      "page.queue.state.invalid": "invalid answer",
+      "page.queue.reason.invalid": "the model returned unusable candidates twice (the parked text is unchanged and can be retried)",
       "page.stat.facts": "Facts",
       "page.stat.factsHint": "{n} active",
       "page.stat.proposals": "Proposals",
@@ -6843,7 +6849,7 @@ window.__ModuleLoader__.load({
       const tone =
         state === "running"
           ? "ok"
-          : state === "error" || state === "failed"
+          : state === "error" || state === "failed" || state === "invalid"
             ? "danger"
             : state === "waiting" || state === "retrying" || state === "skipped" || state === "unconfigured"
               ? "warn"
@@ -6869,6 +6875,7 @@ window.__ModuleLoader__.load({
         return t("page.queue.reason.noCandidates");
       }
       if (row.state === "unconfigured") return t("page.queue.reason.unconfigured");
+      if (row.state === "invalid") return t("page.queue.reason.invalid");
       if (row.state === "error" || row.state === "failed") {
         const reason = String(row.reason || "").replace(/\s+/g, " ").slice(0, 80);
         return reason ? t("page.queue.reason.failed", { reason }) : t("page.queue.state.error");
@@ -6895,7 +6902,7 @@ window.__ModuleLoader__.load({
     function extractRejectLabel(reason, t) {
       const code = String(reason || "");
       if (/^(entity|predicate|value)_/.test(code)) return t("page.queue.detailShape");
-      const known = ["no_quote", "quote_not_in_source", "missing_field", "not_an_object", "too_long", "duplicate_in_batch"];
+      const known = ["no_quote", "quote_not_in_source", "missing_field", "not_an_object", "too_long", "duplicate_in_batch", "language_drift"];
       return known.includes(code) ? t(`page.queue.reject.${code}`) : code;
     }
 
@@ -6925,7 +6932,12 @@ window.__ModuleLoader__.load({
                 className: "FM_pgQueueNote FM_pgQueueNoteDanger",
                 children: t("page.queue.reason.failed", { reason: String(run.reason || "").replace(/\s+/g, " ") }),
               })
-            : null,
+            : run.status === "invalid"
+              ? jsx("p", {
+                  className: "FM_pgQueueNote FM_pgQueueNoteDanger",
+                  children: t("page.queue.reason.invalid"),
+                })
+              : null,
           jsxs("div", {
             className: "FM_pgQueueDetailHead",
             children: [
@@ -6983,7 +6995,7 @@ window.__ModuleLoader__.load({
             : run.reason === "no_signal"
               ? null
               : jsx("span", { className: "FM_pgQueueMeta", children: t("page.queue.detailRejectedNone") }),
-          (run.status === "error" || run.status === "failed") && typeof onRetry === "function"
+          (run.status === "error" || run.status === "failed" || run.status === "invalid") && typeof onRetry === "function"
             ? jsxs("div", {
                 className: "FM_pgQueueRetryRow",
                 children: [

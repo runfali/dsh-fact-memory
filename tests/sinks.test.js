@@ -283,3 +283,26 @@ test("lifting skips a slot a global row already owns", () => {
   assert.deepEqual(scopes, ["global", "session:s1"]);
   store.close();
 });
+test("a scheduled row lifts even into a slot a global row owns", () => {
+  // Scheduled rows sit outside the partial unique index (status='active' only),
+  // so the lift may move one next to an active global row; advanceTime will
+  // adjudicate the overlap when the scheduled row matures (AUDIT §9 P3-R8).
+  const { store } = fresh();
+  const entity = { name: "gpu", type: "service" };
+  store.writeFact({ entity, predicate: "驱动版本", value: "566.14", cardinality: "single", scope: "session:s1" });
+  const factId = store.db
+    .prepare("SELECT id FROM facts WHERE entity_id = ? AND predicate = '驱动版本'")
+    .get(store.entityIdOf("gpu"))?.id;
+  store.db.prepare("UPDATE facts SET status = 'scheduled', valid_from = ? WHERE id = ?")
+    .run("2030-01-01T00:00:00.000Z", factId);
+  store.writeFact({ entity, predicate: "驱动版本", value: "580.00", cardinality: "single", scope: "global" });
+  assert.equal(liftStaleSessionFacts(store, "gpu", "s2"), 1, "the scheduled row lifts");
+  const scopes = store.db
+    .prepare("SELECT scope, status FROM facts WHERE entity_id = ? AND predicate = '驱动版本' ORDER BY scope")
+    .all(store.entityIdOf("gpu"));
+  assert.deepEqual(
+    scopes.map((row) => `${row.scope}:${row.status}`),
+    ["global:active", "global:scheduled"],
+  );
+  store.close();
+});

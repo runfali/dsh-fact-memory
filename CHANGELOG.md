@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.3 — 2026-12-09
+
+- Teach the repair pass to keep rows it can re-anchor: a row whose quote was paraphrased is repaired by replacing the quote with the exact source span instead of dropping the row; drop only rows the source truly does not support.
+- Add a quote-discipline line to the extraction system prompt: copy quotes character for character (numbers, punctuation, dashes, percent signs); never rewrite, translate or normalise them.
+- Record the provider and model on every non-ok extraction run (invalid, skipped, parse-fail, oversized answers), and keep the first pass's rejection reasons on the final verdict so rejected_json is never empty; merge rejection rows from both passes so counts read ×N per reason.
+- Strip URLs and absolute paths out of the language-sample scoring, so a link-only or path-heavy ask no longer flips a Chinese batch to English predicates; widen the whole-text rescue.
+- Document scheduled-row scope lifting in store.js and cover it with a regression test.
+- Fix the queue panel: the invalid state now renders its own translated label, reason line, danger tone and retry row instead of a bare i18n key.
+
 ## 0.13.2 — Unreleased
 
 - Make the fallback extraction model a provider of its own (`extractFallbackSource`): a host model or a custom endpoint with its own base URL, model and key, so a spare may use a different address and credential from the primary. Primary and spare may be different kinds; the 3-3-3 budget and the park-for-retry ending are unchanged.

@@ -67,6 +67,36 @@ test("translated Chinese predicates on English material are rejected as drift", 
   assert.deepEqual(result.rejected.map((entry) => entry.reason), ["language_drift"]);
 });
 
+test("a link-only ask reads the answer's language, not the link's alphabet", () => {
+  // Measured: three asks that were mostly one GitHub link scored 0.130 and told
+  // a Chinese batch to answer in English; eleven English predicates got past
+  // the drift gate. Locators name a place, not a language (AUDIT §11 F4).
+  const input = pairedInput(
+    "https://github.com/Zagitta/gpu-unlock\n请继续",
+    "答：这个项目对现有量化负载增益只有 0~3%，不安装。",
+  );
+  assert.equal(input.lang, "zh");
+  assert.match(input.prompt, /^Source language: Chinese/);
+});
+
+test("a pasted log as the question reads the answer's language", () => {
+  // The question is machine output; the answer around it is Chinese prose. Reading
+  // the ask alone told the model to answer in English, and every Chinese predicate
+  // was then rejected as language drift (measured: sd-server log paste, 5 of 5).
+  const input = pairedInput(
+    "[I] loading tensors completed, taking 1.00s (read: 0.74s, memcpy: 0.00s, convert: 0.13s) --- model_loader.cpp:1471",
+    "答：这个 Q4_K_M 模型能用，但不建议当默认；显存占用 12 GiB。",
+  );
+  assert.equal(input.lang, "zh");
+  assert.match(input.prompt, /^Source language: Chinese/);
+  const result = normalizeCandidates([{
+    entity: "qwen-image-2.1-omni", predicate: "显存占用", value: "12 GiB",
+    quote: "[I] loading tensors completed", confidence: 0.9,
+  }], input.text);
+  assert.deepEqual(result.rejected, []);
+  assert.equal(result.candidates.length, 1);
+});
+
 test("question language survives opposite-language answer logs", () => {
   for (const [ask, answer, expected] of [
     ["证书同步多久一次？", "retry attempt failed with ECONNRESET while reading peer\n".repeat(18), "zh"],
