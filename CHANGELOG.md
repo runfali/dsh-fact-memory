@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.4 — 2026-12-10
+
+- Keep the write fence on the proposal panel current: every mutating action (accept, reject, prune, resolve, edit, restore, expire, index, close a to-do, retry extraction) re-reads status, proposals, facts and conflicts afterwards, so the next click is fenced with the generation the store actually has. Rejecting was the visible offender — it advanced the store generation but refreshed only the list, so the following click was refused as stale.
+- Heal an out-of-date panel instead of sending the user to another page: a guarded write refused with `stale` refreshes and repeats once with a fresh operation id. The refused attempt writes nothing, so the retry is exactly "refresh, then click again" without losing the panel.
+- Refresh the page when the tab or window becomes visible again, so a panel left open while other sessions or background sweeps wrote no longer starts from a stale generation.
+
 ## 0.13.3 — 2026-12-09
 
 - Teach the repair pass to keep rows it can re-anchor: a row whose quote was paraphrased is repaired by replacing the quote with the exact source span instead of dropping the row; drop only rows the source truly does not support.
