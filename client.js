@@ -3518,10 +3518,41 @@ window.__ModuleLoader__.load({
         return body;
       };
 
+      /**
+       * Re-read everything a write can invalidate, including the generation the
+       * next click will fence with. Every mutating action ends here: a panel that
+       * keeps the generation its own click has already moved past refuses the next
+       * click with "changed elsewhere" and makes the user switch pages to recover.
+       */
+      const refreshAfterWrite = () =>
+        Promise.all([refreshStatus(), loadProposals(), loadFacts(), loadConflicts()]).then(() => undefined);
+
+      /**
+       * A guarded click carries the generation the page is showing. When another
+       * session — or a background sweep — moved it while the panel sat open, the
+       * host refuses with `stale` and writes nothing. That is an out-of-date page,
+       * not a failure to hand to the user: re-read the generation and repeat once
+       * with a fresh operation id. The first attempt wrote nothing, so the retry
+       * is exactly the manual "refresh, then click again", minus the page switch
+       * that used to be the only way out.
+       */
+      const postGuarded = (path, body, options) => {
+        const retry = (payload) => {
+          const next = { ...payload };
+          delete next.operationId;
+          delete next.expectedGeneration;
+          return postJson(path, { ...next, ...fence() }, options);
+        };
+        return postJson(path, body, options).then((payload) => {
+          if (!payload || payload.stale !== true) return payload;
+          return refreshAfterWrite().then(() => retry(body));
+        });
+      };
+
       const updateValue = (factId, value, expectedRevision, options = {}) => {
         const previous = store.getSnapshot().detail?.data?.fact;
         patch({ op: { status: "running", kind: "update" } });
-        return postJson("fact-update", { factId, value, expectedRevision, ...fence() }).then((payload) => {
+        return postGuarded("fact-update", { factId, value, expectedRevision, ...fence() }).then((payload) => {
           if (!payload.ok) {
             patch({ op: { status: "failed", kind: "update", message: payload.error || "" } });
             // Silent means "don't announce the success", not "hide a refusal":
@@ -3545,7 +3576,7 @@ window.__ModuleLoader__.load({
 
       const restoreFact = (factId, expectedRevision) => {
         patch({ op: { status: "running", kind: "restore" } });
-        return postJson("fact-restore", { factId, expectedRevision, ...fence() }).then((payload) => {
+        return postGuarded("fact-restore", { factId, expectedRevision, ...fence() }).then((payload) => {
           if (!payload.ok) {
             patch({ op: { status: "failed", kind: "restore", message: payload.error || "" } });
             showToast({
@@ -3564,7 +3595,7 @@ window.__ModuleLoader__.load({
 
       const expireFact = (factId, expectedRevision, options = {}) => {
         patch({ op: { status: "running", kind: "expire" } });
-        return postJson("fact-expire", { factId, expectedRevision, ...fence() }).then((payload) => {
+        return postGuarded("fact-expire", { factId, expectedRevision, ...fence() }).then((payload) => {
           if (!payload.ok) {
             patch({ op: { status: "failed", kind: "expire", message: payload.error || "" } });
             showToast({ tone: "error", message: payload.error || "" });
@@ -3580,7 +3611,7 @@ window.__ModuleLoader__.load({
 
       const acceptProposal = (proposalId) => {
         patch({ op: { status: "running", kind: "proposal" } });
-        return postJson("proposal-apply", { proposalId, ...fence() }).then((payload) => {
+        return postGuarded("proposal-apply", { proposalId, ...fence() }).then((payload) => {
           patch({
             op: payload.ok
               ? {
@@ -3632,25 +3663,25 @@ window.__ModuleLoader__.load({
           } else {
             showToast({ tone: "error", message: payload.error || "" });
           }
-          return Promise.all([loadProposals(), loadFacts(), refreshStatus()]).then(() => payload);
+          return refreshAfterWrite().then(() => payload);
         });
       };
 
       // Striking one row out of an aggregated card: the card stays, one detail
       // goes. Quiet on purpose — it is an edit to a draft, not a decision.
       const pruneProposal = (proposalId, dropFactIds) => {
-        return postJson("proposal-prune", { proposalId, dropFactIds, ...fence() }).then((payload) => {
+        return postGuarded("proposal-prune", { proposalId, dropFactIds, ...fence() }).then((payload) => {
           if (!payload.ok) {
             showToast({ tone: "error", message: payload.error || "" });
             return payload;
           }
-          return Promise.all([loadProposals(), refreshStatus()]).then(() => payload);
+          return refreshAfterWrite().then(() => payload);
         });
       };
 
       const rejectProposal = (proposalId) => {
         patch({ op: { status: "running", kind: "proposalReject" } });
-        return postJson("proposal-reject", { proposalId, ...fence() }).then((payload) => {
+        return postGuarded("proposal-reject", { proposalId, ...fence() }).then((payload) => {
           patch({
             op: payload.ok
               ? { status: "done", kind: "proposalReject" }
@@ -3658,13 +3689,16 @@ window.__ModuleLoader__.load({
           });
           if (payload.ok) showToast({ key: "page.toast.proposalRejected" });
           else showToast({ tone: "error", message: payload.error || "" });
-          return loadProposals().then(() => payload);
+          // Rejecting a proposal still advances the store generation, so the page
+          // must re-read it here; otherwise the NEXT click is refused as stale and
+          // only a page switch recovers.
+          return refreshAfterWrite().then(() => payload);
         });
       };
 
       const resolveConflict = (factId, decision) => {
         patch({ op: { status: "running", kind: "resolve" } });
-        return postJson("resolve", { factId, decision, ...fence() }).then((payload) => {
+        return postGuarded("resolve", { factId, decision, ...fence() }).then((payload) => {
           patch({
             op: payload.ok
               ? { status: "done", kind: "resolve" }
@@ -3672,7 +3706,7 @@ window.__ModuleLoader__.load({
           });
           if (payload.ok) showToast({ key: "page.toast.resolved" });
           else showToast({ tone: "error", message: payload.error || "" });
-          return Promise.all([loadConflicts(), loadFacts(), refreshStatus()]).then(() => payload);
+          return refreshAfterWrite().then(() => payload);
         });
       };
 
@@ -3809,7 +3843,9 @@ window.__ModuleLoader__.load({
               saved: Math.max(0, Number(payload?.saved ?? 0) || 0),
               error: payload?.ok ? "" : String(payload?.error || payload?.reason || "failed"),
             });
-            if (payload?.ok) loadQueue({ force: true });
+            // A manual retry writes facts and can file proposals: the panels and the
+            // fence generation move with it.
+            if (payload?.ok) Promise.all([loadQueue({ force: true }), refreshAfterWrite()]);
           })
           .catch((error) => settle({ state: "error", saved: 0, error: String(error?.message ?? error ?? "failed") }));
       };
@@ -3900,7 +3936,9 @@ window.__ModuleLoader__.load({
               return payload;
             }
             showToast({ tone: "ok", key: "page.todos.closed" });
-            return loadTodos({ force: true }).then(() => payload);
+            // Closing an errand changes a count the header shows, so the status is
+            // part of the refresh, not an optional extra.
+            return Promise.all([loadTodos({ force: true }), refreshStatus()]).then(() => payload);
           })
           .catch((error) => {
             patch({ todos: { ...store.getSnapshot().todos, busy: "" } });
@@ -4059,7 +4097,7 @@ window.__ModuleLoader__.load({
       };
       const indexVectors = () => {
         patch({ op: { status: "running", kind: "vectors" } });
-        return postJson("index-vectors", { ...fence() }, { timeoutMs: 120000 }).then((payload) => {
+        return postGuarded("index-vectors", { ...fence() }, { timeoutMs: 120000 }).then((payload) => {
           patch({
             op: payload.ok
               ? { status: "done", kind: "vectors", message: payload.indexed === undefined ? "" : `${payload.indexed}` }
@@ -7858,6 +7896,25 @@ window.__ModuleLoader__.load({
         if (typeof actions.resumeQueuePolling === "function") actions.resumeQueuePolling();
         return () => {
           if (typeof actions.stopQueuePolling === "function") actions.stopQueuePolling();
+        };
+      }, []);
+      // The panel can sit open for hours while other sessions and background
+      // sweeps write. Coming back to it must start from current truth, otherwise
+      // the first click is judged against a generation nobody is looking at.
+      useEffect(() => {
+        if (typeof document === "undefined" || typeof document.addEventListener !== "function") return undefined;
+        const onVisible = () => {
+          if (document.visibilityState === "visible") actions.refreshAll();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+          window.addEventListener("focus", onVisible);
+        }
+        return () => {
+          document.removeEventListener("visibilitychange", onVisible);
+          if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            window.removeEventListener("focus", onVisible);
+          }
         };
       }, []);
       // "/" focuses the search from anywhere on the page, and never steals a

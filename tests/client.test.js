@@ -1766,3 +1766,85 @@ test("undoing a proposal that replaced an older value puts the old value back", 
   assert.match(update.body, /"value":"8080"/);
   assert.match(update.body, /"expectedRevision":5/);
 });
+
+// The proposal queue is the one place where several write buttons sit side by
+// side. A panel that keeps the generation its own click just moved past refuses
+// every following click with "changed elsewhere" and strands the user until they
+// switch pages — the reported symptom. The host refuses a fenced write BEFORE it
+// runs, so the page may refresh and repeat the click safely.
+test("one processed proposal refreshes the fence, so the next click is never refused", async () => {
+  let generation = 11;
+  let pending = ["p1", "p2", "p3"].map((id) => ({
+    id,
+    kind: "low_confidence",
+    action: "replace",
+    entity: "unknown",
+    predicate: "功能状态",
+    value: "抽卡 x3 功能缺失",
+    current: null,
+    confidence: 0.99,
+    reason: "置信度低于 0.6，待用户确认",
+    revision: 1,
+    status: "pending",
+    targets: [],
+  }));
+  const calls = [];
+  globalThis.fetch = (url, options = {}) => {
+    const target = String(url);
+    const body = options.body ? JSON.parse(String(options.body)) : {};
+    calls.push({ url: target, body });
+    const reply = (payload) => Promise.resolve({ status: 200, ok: true, json: async () => payload });
+    if (target.endsWith("/status")) return reply({ ...statusPayload, generation, meta: { generation } });
+    if (target.endsWith("/proposals")) return reply({ ok: true, count: pending.length, items: pending });
+    if (target.endsWith("/facts")) return reply({ ok: true, status: "live", count: 0, items: [], generation });
+    if (target.endsWith("/conflicts")) return reply({ ok: true, groups: [] });
+    if (target.endsWith("/proposal-apply") || target.endsWith("/proposal-reject")) {
+      // The guard in index.js guardFor, in full: a stale generation writes nothing.
+      if (body.expectedGeneration !== undefined && Number(body.expectedGeneration) !== generation) {
+        return reply({ ok: false, stale: true, generation, error: "数据已被其他地方改动，请刷新后再试。" });
+      }
+      pending = pending.filter((item) => item.id !== body.proposalId);
+      generation += 1;
+      return reply({ ok: true, proposalId: body.proposalId, factId: "f-" + body.proposalId, written: true, generation });
+    }
+    if (target.endsWith("/review-seen")) return reply({ ok: true });
+    return reply({ ok: true });
+  };
+
+  const loaded = await loadCard();
+  const ctx = fakeClientContext();
+  loaded.apply(ctx);
+  const pageSlot = ctx.__slots.find((slot) => slot.spec.name === "main");
+  const props = pageSlot.spec.inject();
+  const snap = () => props.hooks.memoryPage.getSnapshot();
+  const t = ctx.locale.bind("dsh-fact-memory");
+  const render = () => pageSlot.component({ ...props, t, useMemoryPage: (selector) => selector(snap()) });
+  render();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await props.actions.setTab("proposals");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(snap().proposals.items.length, 3);
+
+  // Rejecting is a write too: the generation moves, and the panel has to see the
+  // new value instead of fencing the next click with the one it started from.
+  await props.actions.rejectProposal("p1");
+  assert.equal(snap().status?.generation, generation, "the panel re-read the generation its own click produced");
+  assert.equal(snap().proposals.items.length, 2);
+
+  await props.actions.acceptProposal("p2");
+  assert.equal(snap().op?.status, "done", "the proposal after a reject is accepted, not refused");
+  assert.notEqual(snap().toast?.tone, "error", "no stale error is surfaced");
+  assert.equal(snap().proposals.items.length, 1);
+
+  // A panel that sat open while another session wrote: the refused click must
+  // refresh and repeat by itself, not demand a page switch.
+  generation += 4;
+  const processed = await props.actions.rejectProposal("p3");
+  assert.equal(processed.ok, true, "the click lands after healing itself");
+  const rejectCalls = calls.filter((call) => call.url.endsWith("/proposal-reject") && call.body.proposalId === "p3");
+  assert.equal(rejectCalls.length, 2, "the stale attempt is repeated once");
+  assert.notEqual(rejectCalls[0].body.expectedGeneration, rejectCalls[1].body.expectedGeneration, "the retry fences with the fresh generation");
+  assert.notEqual(rejectCalls[0].body.operationId, rejectCalls[1].body.operationId, "the retry is a new operation, not a replay");
+  assert.equal(snap().proposals.items.length, 0);
+  assert.notEqual(snap().toast?.tone, "error", "an out-of-date page is not an error the user must fix");
+});
