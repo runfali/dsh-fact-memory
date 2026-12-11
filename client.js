@@ -316,6 +316,8 @@ window.__ModuleLoader__.load({
       "op.auditReason.busy": "上一轮体检还没结束",
       "op.auditReason.no_store": "数据库没有打开",
       "op.auditReason.unknown": "未知原因",
+      "op.auditReason.disposed": "插件正在关闭，体检已取消",
+      "op.dedupReason.disposed": "插件正在关闭，查重已取消",
       "page.proposalKind.audit": "体检整理",
       "page.review.digest": "自你上次查看后新增 {n} 条提案",
       "page.review.kind": "{kind} {n}",
@@ -625,6 +627,8 @@ window.__ModuleLoader__.load({
       "op.auditReason.busy": "the previous run is still going",
       "op.auditReason.no_store": "the store is not open",
       "op.auditReason.unknown": "unknown reason",
+      "op.auditReason.disposed": "the plugin is shutting down; the health check was cancelled",
+      "op.dedupReason.disposed": "the plugin is shutting down; the duplicate sweep was cancelled",
       "page.proposalKind.audit": "health check",
       "page.review.digest": "{n} new proposals since you last looked",
       "page.review.kind": "{kind} {n}",
@@ -1866,7 +1870,7 @@ window.__ModuleLoader__.load({
                     : op.kind === "wipe"
                       ? t("op.wipeDone", { n: op.count })
                       : op.kind === "dedup"
-                        ? op.detail && op.detail.result === "skipped"
+                        ? op.detail && (op.detail.result === "skipped" || op.detail.result === "deferred")
                           ? t("op.dedupSkipped", { reason: t(`op.dedupReason.${op.detail.reason || "unknown"}`) })
                           : t("op.dedupDone", {
                               pairs: op.detail?.pairs ?? 0,
@@ -1876,8 +1880,8 @@ window.__ModuleLoader__.load({
                               n: op.count,
                             })
                         : op.kind === "audit"
-                          ? op.detail && op.detail.result === "skipped"
-                            ? t("op.auditSkipped", { reason: t(`op.auditReason.${op.detail.reason || "unknown"}`) })
+                          ? op.detail && (op.detail.result === "skipped" || op.detail.result === "busy")
+                            ? t("op.auditSkipped", { reason: t(`op.auditReason.${op.detail?.reason || "unknown"}`) })
                             : (op.detail?.findings ?? 0) > 0
                               ? t("op.auditDone", { findings: op.detail?.findings ?? 0, n: op.count })
                               : t("op.auditClean")
@@ -2778,6 +2782,7 @@ window.__ModuleLoader__.load({
       "page.proposalKind.alias": "主体别名",
       "page.proposalKind.conflict": "冲突处理",
       "page.proposalKind.expiry": "过期清理",
+      "page.proposalKind.merge": "近重复合并",
       "page.running.update": "正在改值…",
       "page.running.expire": "正在标记失效…",
       "page.running.proposal": "正在采纳…",
@@ -3107,6 +3112,7 @@ window.__ModuleLoader__.load({
       "page.proposalKind.alias": "alias merge",
       "page.proposalKind.conflict": "conflict fix",
       "page.proposalKind.expiry": "expiry",
+      "page.proposalKind.merge": "near-duplicate merge",
       "page.running.update": "Saving the new value…",
       "page.running.expire": "Marking expired…",
       "page.running.proposal": "Accepting…",

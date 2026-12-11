@@ -1089,6 +1089,68 @@ test("the card mounts, renders, and drives config writes and actions", async () 
   assert.equal(refused.shell.dirty, true, "a refused write keeps the staged value on screen");
 });
 
+test("a deferred dedupe sweep names its reason instead of a raw confirmation line", async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/status")) return { status: 200, ok: true, json: async () => ({ ...statusPayload, generation: 7 }) };
+    if (String(url).endsWith("/consolidate"))
+      return { status: 200, ok: true, json: async () => ({ ok: true, status: "deferred", reason: "no_model", pairs: 4, judged: 0, proposals: 0 }) };
+    return { status: 404, ok: false, json: async () => ({ ok: false }) };
+  };
+  try {
+    const loaded = await loadCard();
+    const ctx = fakeClientContext();
+    loaded.apply(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const slot = cardSlot(ctx);
+    const props = slot.spec.inject();
+    await props.dedupNow();
+    const op = props.hooks.factMemory.getSnapshot().op;
+    assert.equal(op.kind, "dedup");
+    assert.equal(op.status, "done");
+    assert.equal(op.detail.result, "deferred");
+    assert.equal(op.detail.reason, "no_model");
+    const base = { ...props, t: ctx.locale.bind("dsh-fact-memory"), useFactMemory: (selector) => selector(props.hooks.factMemory.getSnapshot()) };
+    const text = JSON.stringify(slot.component({ ...base, view: "detail" }));
+    assert.match(text, /没有需要比对的候选/);
+    assert.match(text, /没有可用的模型/);
+    assert.doesNotMatch(text, /op\.dedupReason/);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
+test("a busy health check names its reason instead of reporting a clean library", async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/status")) return { status: 200, ok: true, json: async () => ({ ...statusPayload, generation: 7 }) };
+    if (String(url).endsWith("/audit"))
+      return { status: 200, ok: true, json: async () => ({ ok: true, status: "busy", reason: "busy", findings: 0 }) };
+    return { status: 404, ok: false, json: async () => ({ ok: false }) };
+  };
+  try {
+    const loaded = await loadCard();
+    const ctx = fakeClientContext();
+    loaded.apply(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const slot = cardSlot(ctx);
+    const props = slot.spec.inject();
+    await props.auditNow();
+    const op = props.hooks.factMemory.getSnapshot().op;
+    assert.equal(op.kind, "audit");
+    assert.equal(op.status, "done");
+    assert.equal(op.detail.result, "busy");
+    const base = { ...props, t: ctx.locale.bind("dsh-fact-memory"), useFactMemory: (selector) => selector(props.hooks.factMemory.getSnapshot()) };
+    const text = JSON.stringify(slot.component({ ...base, view: "detail" }));
+    assert.match(text, /没有跑体检/);
+    assert.match(text, /还没结束/);
+    assert.doesNotMatch(text, /体检通过/);
+    assert.doesNotMatch(text, /op\.auditReason/);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
 test("an unavailable backend leaves the card readable instead of throwing", async () => {
   globalThis.fetch = async () => ({ status: 404, ok: false, json: async () => ({ ok: false }) });
   const loaded = await loadCard();
