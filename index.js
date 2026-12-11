@@ -749,18 +749,31 @@ function apply(ctx, config) {
       }
     }
     if (!begun) return run();
-    try {
-      const result = run();
+    const settle = (result) => {
       if (result && result.ok === false) {
         store.abortOperation(begun.operationId);
         return result;
       }
       const committed = store.commitOperation({ operationId: begun.operationId, operationKey, fingerprint, receipt: result });
       return { ...result, generation: committed.generation, operationId: begun.operationId };
+    };
+    let result;
+    try {
+      result = run();
     } catch (error) {
       store.abortOperation(begun.operationId);
       throw error;
     }
+    // A build may be async (a vector rebuild waits on the embedding provider):
+    // settle only once it resolves, so the receipt is the real result and a
+    // refused build aborts instead of committing an empty shell.
+    if (result && typeof result.then === "function") {
+      return result.then(settle, (error) => {
+        store.abortOperation(begun.operationId);
+        throw error;
+      });
+    }
+    return settle(result);
   };
 
   ctx.effect(() => () => closeAll(), "dsh-fact-memory: store lifecycle");
@@ -5839,6 +5852,7 @@ function apply(ctx, config) {
   // ── semantic index: build vectors, calibrate the reranker ──────────────
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/index-vectors",
+    guard: guardFor("index-vectors"),
     build: async () => {
       const cfg = live();
       const handle = handleFor(cfg);

@@ -923,6 +923,39 @@ test("a configured provider that did not run is stated in the receipt", async ()
   ctx.__dispose();
 });
 
+test("a guarded vector rebuild returns the async build result instead of an empty receipt", async () => {
+  const { ctx } = boot();
+  try {
+    const generation = (await callRoute(ctx, "/api/fact-memory/status", {})).body.generation;
+    // boot() configures no embedding provider, so the async build settles as
+    // ok:false. If the guard commits the pending promise sight-unseen it
+    // answers { generation, operationId } and bumps the generation instead.
+    const result = await callRoute(ctx, "/api/fact-memory/index-vectors", { operationId: "ui-vectors-async-1", expectedGeneration: generation });
+    assert.equal(result.body.ok, false, "the build result reaches the caller intact");
+    assert.equal(result.body.configured, false, "no embedding provider in the test config");
+    const after = await callRoute(ctx, "/api/fact-memory/status", {});
+    assert.equal(after.body.generation, generation, "a refused build aborts the operation and does not bump the generation");
+  } finally {
+    ctx.__dispose();
+  }
+});
+
+test("a stale page cannot rebuild the vector index over newer facts", async () => {
+  const { ctx } = boot();
+  try {
+    const status = await callRoute(ctx, "/api/fact-memory/status", {});
+    const generation = status.body.generation;
+    // Someone else writes first, so the page's generation is dead.
+    await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "端口", value: "18080" });
+    const stale = await callRoute(ctx, "/api/fact-memory/index-vectors", { expectedGeneration: generation });
+    assert.equal(stale.body.ok, false);
+    assert.equal(stale.body.stale, true);
+    assert.ok(stale.body.generation > generation);
+  } finally {
+    ctx.__dispose();
+  }
+});
+
 test("a page write carries the generation it saw, so a stale page cannot overwrite", async () => {
   const { ctx } = boot();
   const write = ctx.__tools.get("memory_write");
