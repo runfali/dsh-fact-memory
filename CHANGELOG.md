@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.5 — 2026-12-11
+
+- Name the near-duplicate merge proposal kind: the host files `merge` proposals and the card prints the kind pill through a dynamic key, so a missing dictionary entry showed the raw key `page.proposalKind.merge` instead of a word.
+- Never report a sweep as a clean result when it did not run: a health check that finds the auditor busy and a duplicate sweep deferred for lack of a model now render the skipped line with their reason, instead of "health check passed" and "0 pairs judged".
+- Label the shutdown reason: a health check or duplicate sweep cancelled because the plugin is unloading now says so, in both dictionaries.
+- Fence the vector rebuild and settle it before the guard commits: `guardFor` committed the build's Promise as the receipt, so the caller received only `generation`/`operationId` (with `ok` undefined) and a build that threw still advanced the store generation. The guard now waits for the build (it can be async — the rebuild waits on the embedding provider) and commits or aborts on the settled result. `index-vectors` was the one page-driven write route missing the fence; it now carries it like every other mutation.
+- Guard the new coverage with tests: sweep-reason rendering (busy / deferred), the async rebuild receipt and a stale page's rebuild refusal, plus a dictionary scan that fails when a proposal kind or sweep reason has no label in either language.
+
 ## 0.13.4 — 2026-12-10
 
 - Keep the write fence on the proposal panel current: every mutating action (accept, reject, prune, resolve, edit, restore, expire, index, close a to-do, retry extraction) re-reads status, proposals, facts and conflicts afterwards, so the next click is fenced with the generation the store actually has. Rejecting was the visible offender — it advanced the store generation but refreshed only the list, so the following click was refused as stale.
