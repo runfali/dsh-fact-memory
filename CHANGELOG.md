@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.13.7 — 2026-12-14
+
+Code audit follow-up (33 findings: 1 P0, 2 P1, 18 P2, 9 P3 — full report in `docs/reports/2026-12-14-code-audit.md`).
+
+- Never hand back an interrupted write as done: an operation row that was recorded but never committed (`committed_generation = 0`, empty receipt) is now resumed by its replay instead of being replayed as an empty receipt — before this, a crash between "begin" and "commit" made the retry believe the work had landed and write nothing at all.
+- Put the fence and the write in one transaction: the revision/status check for `updateFact`, `expireFact`, the four dream actions, `mergeFacts` and `absorbEntity` now runs inside the same `BEGIN IMMEDIATE` as its UPDATE, and the UPDATE carries the predicate that was checked. A concurrent writer can no longer slip in between "read the revision" and "write".
+- Unwind the transaction depth safely: a failed nested transaction left the depth above zero, so the next outer `tx()` skipped its COMMIT.
+- Keep the search index honest: a fact that leaves the live set (expire, conflict-resolution drop, supersede) now deletes its `facts_fts` row instead of leaning on the reader's status join.
+- Name a pre-migration snapshot uniquely and let backup rotation remove only its own files: two starts in the same millisecond no longer make the loser refuse to boot, and a user's own `memory-*.sqlite3` in that directory is no longer caught by the prefix sweep.
+- Clamp `limit` at every store entry: a NaN from a caller now means "default" rather than `LIMIT NULL` and the whole table, and `entityDetail` reads aliases through `safeParseArray` so one corrupt row cannot take the detail page down.
+- Decide "scheduled" by parsed timestamps in both places (the gate compared a date string), and stop stamping `timePrecision = "day"` on a row whose `validFrom` is not a plain date.
+- Match the scope-lifting predicate case-insensitively, so a predicate stored with different capitalisation cannot be lifted twice.
+- Keep credentials out of an export: a fact the store marks secret is skipped, counted in the manifest and returned to the caller, so the file stays safe to keep and edit by hand.
+- Refuse an oversized request body with 413 before parsing — on both the declared `Content-Length` and the bytes actually read (2 MiB); the settings card only ever sends small JSON.
+- Keep server detail out of a 500: the response carries a fixed "internal error" while the log keeps the sentence with its absolute paths.
+- Say what failed on the three list pages and the detail pane: facts, proposals and conflicts rendered their empty state ("nothing here yet") when the fetch failed; they now show a translated failure line with a retry, and a failed detail load no longer leaves the right column blank.
+- Give the dream settings card the words it was missing (`dreamInjectMode` cue/off) and the ranges the host enforces (archive days, backfill sessions/chars), so a cleared number field no longer reads "enter a number between – and –".
+- Label a busy sweep: the audit, consolidate and dream routes carry `reason: "busy"`, and both dictionaries have the line — no more "unknown reason", and no Chinese error string on an English page.
+- Let a server enum grow: an unlabelled `status` / `evidence` / `evidenceKind` value renders as the raw enum instead of a bare translation key.
+- Mark stale counts: a failed `status` refresh keeps the last numbers on screen but flags them `ok:false` with the error, instead of a header that looks current forever.
+- Drop a late response: the five page loaders carry a request ticket, so a slow reply cannot overwrite a newer one; `dispose` clears the controller's own timers (query, queue, toast, detail placement, per-turn) and invalidates in-flight reads, instead of only unregistering the surfaces.
+- Show the count, not the path: the export toast reads "exported N records" instead of the absolute file path.
+- Guard the dream mutations with the write fence (`dream-apply`, `-reject`, `-edit`, `-restore`), like every other write route.
+- Keep one failed capture from starving the rest of the turn: a dream-feed failure and the manual-capture check are isolated, so extraction still runs.
+- Apply `dreamInjectMode = "off"` to the cue, and stop letting `injectReminder` / `reminderBudgetTokens` swallow it: the switch and the budget govern the library reminder only.
+- Look a subject up the way it is stored: `memory_forget` folded with `toLowerCase` and missed non-ASCII spellings; it uses `casefold` now.
+- Cap a value written through the fact-update route at the same length the tool path enforces.
+- Log what used to vanish: the silent `catch {}` blocks around known entities, aliases and the session subject now warn with the reason; a missing store no longer prints its absolute path into the model-visible directory; and `ctx.get` is wrapped, so a host build that throws for an unregistered service can no longer break every capability probe.
+- Cover the sweep with 19 regression tests (499 pass, up from 480): the uncommitted-replay gate, the store fences and FTS deletion, the 2 MiB refusal, the export secret exclusion, the import-preview contract, and the panel's error / enum / label paths.
+
 ## 0.13.6 — 2026-12-14
 
 - Declare the 0.3.x host line: widen `engines.dsh` / `compatibility.dsh` from `<0.3.0-0` to `<0.4.0-0` and lift the schemastery test fixture to the host's 3.20.0 (range stays `^3.18.4`). Verified against the 0.3.0-rc.1 host: the plugin's five host surfaces (`tools.register`, `agent/pre-step`, `systemPrompt.context`, `connection.fetch.register`, client slots) are unchanged, and the host gate (`evaluatePluginCompatibility`) accepts the widened manifest. No runtime behaviour change.
