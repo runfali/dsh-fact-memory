@@ -25,8 +25,10 @@ after(() => {
 
 /**
  * A deliberately thin double of the host context: only the surfaces apply()
- * touches, with the same call shapes the 0.2.2 host uses. Anything missing here
+ * touches, with the same call shapes the 0.3.x host uses. Anything missing here
  * that apply() reaches for shows up as a TypeError in a test, which is the point.
+ * Registration returns real disposers that remove the handler, so dispose
+ * completeness is actually testable instead of always passing.
  */
 function fakeContext(config, credentials) {
   const tools = new Map();
@@ -75,7 +77,11 @@ function fakeContext(config, credentials) {
       const list = listeners.get(event) ?? [];
       list.push(handler);
       listeners.set(event, list);
-      return () => {};
+      return () => {
+        const current = listeners.get(event) ?? [];
+        const at = current.indexOf(handler);
+        if (at >= 0) current.splice(at, 1);
+      };
     },
     get: (service) => {
       if (service === "agents") return { list: () => [...agents.values()] };
@@ -97,7 +103,11 @@ function fakeContext(config, credentials) {
             const list = agentListeners.get(event) ?? [];
             list.push(handler);
             agentListeners.set(event, list);
-            return () => {};
+            return () => {
+              const current = agentListeners.get(event) ?? [];
+              const at = current.indexOf(handler);
+              if (at >= 0) current.splice(at, 1);
+            };
           },
         },
       };
@@ -137,7 +147,7 @@ function boot(overrides = {}) {
   return { ctx, dataDir };
 }
 
-test("apply registers the five tools, the context and the routes", () => {
+test("apply registers the six tools, the context and the routes", () => {
   const { ctx } = boot();
   assert.deepEqual([...ctx.__tools.keys()].sort(), [
     "dream_read",

@@ -9,7 +9,7 @@
  *   - the FTS row for a fact always matches its tokens (rebuildable, never
  *     authoritative).
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { DEDUP_LIMITS, buildIdfFn, canonicalEntityKey, classifyPair, factTokens, logSlotKey, vetoThetaFor } from "./dedup.js";
@@ -231,11 +231,11 @@ function backupBeforeMigration(db, dataDir) {
   const dir = join(dataDir, "backups");
   mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "");
-  const target = join(dir, `memory.v${version}.${stamp}.sqlite3`);
+  // A unique suffix, never a delete-then-write: two processes starting in the
+  // same millisecond must not race on one target path (VACUUM INTO refuses an
+  // existing file, and rmSync on a live writer would corrupt its snapshot).
+  const target = join(dir, `memory.v${version}.${stamp}.${uuid()}.sqlite3`);
   try {
-    // VACUUM INTO refuses an existing target; a second process starting in the
-    // same millisecond would otherwise turn the backup into a startup error.
-    if (existsSync(target)) rmSync(target, { force: true });
     db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
   } catch (error) {
     throw Object.assign(new Error(`pre-upgrade backup failed: ${oneLine(error)}`), { code: "BACKUP_FAILED" });
@@ -269,7 +269,12 @@ export class MemoryStore {
     mkdirSync(dataDir, { recursive: true });
     const dbPath = join(dataDir, "memory.db");
     const db = new DatabaseSync(dbPath, { enableForeignKeyConstraints: true });
-    db.exec("PRAGMA journal_mode = WAL");
+    // WAL is the durability contract of this store (VACUUM INTO snapshots
+    // need it); verify the pragma actually took effect instead of trusting it.
+    const journalMode = db.prepare("PRAGMA journal_mode = WAL").get()?.journal_mode;
+    if (journalMode !== "wal") {
+      throw new Error(`expected WAL journal mode, got ${journalMode ?? "<none>"}`);
+    }
     db.exec("PRAGMA synchronous = FULL");
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA foreign_keys = ON");
@@ -319,12 +324,15 @@ export class MemoryStore {
     this.depth += 1;
     try {
       const result = fn();
-      this.depth -= 1;
+      // Decrement only after COMMIT/RELEASE succeeds: a failed COMMIT must
+      // leave depth accurate, or every later write runs as a savepoint in a
+      // transaction that no longer exists.
       if (outer) this.db.exec("COMMIT");
       else this.db.exec(`RELEASE ${name}`);
+      this.depth -= 1;
       return result;
     } catch (error) {
-      this.depth -= 1;
+      this.depth = Math.max(0, this.depth - 1);
       try {
         if (outer) this.db.exec("ROLLBACK");
         else this.db.exec(`ROLLBACK TO ${name}; RELEASE ${name}`);
@@ -336,8 +344,21 @@ export class MemoryStore {
   }
 
   bumpGeneration() {
-    this.db.prepare("UPDATE store_meta SET generation = generation + 1, updated_at = ? WHERE id = 1").run(nowIso());
+    const run = this.db
+      .prepare("UPDATE store_meta SET generation = generation + 1, updated_at = ? WHERE id = 1")
+      .run(nowIso());
+    if (run.changes !== 1) throw new Error("store_meta row missing: generation bump failed");
     return this.meta.generation;
+  }
+
+  /**
+   * Run a read inside one snapshot so a multi-SELECT export cannot straddle a
+   * concurrent write. A nested call joins the caller's transaction instead of
+   * opening a second one.
+   */
+  readTx(fn) {
+    if (this.depth > 0) return fn();
+    return this.tx(fn, { immediate: false });
   }
 
   // ── entities ───────────────────────────────────────────────────────────
@@ -418,7 +439,7 @@ export class MemoryStore {
   entities({ limit = 500 } = {}) {
     return this.db
       .prepare("SELECT * FROM entities WHERE status = 'active' ORDER BY updated_at DESC LIMIT ?")
-      .all(limit);
+      .all(clampInt(limit, 1, 5000, 500));
   }
 
   // ── facts ──────────────────────────────────────────────────────────────
@@ -613,13 +634,15 @@ export class MemoryStore {
         // An update only replaces silently when the two windows cannot both be
         // true. Overlapping (or incomparable) windows are adjudicated instead.
         const canReplace = outranks && !overlapsInTime(current, { validFrom, validTo }, at);
-        if (supersede && canReplace) {
+      if (supersede && canReplace) {
           // Close the old row BEFORE inserting: facts_single_slot only tolerates
           // one active row per slot.
           const id = uuid();
           this.db
             .prepare("UPDATE facts SET status = 'superseded', superseded_by = ?, valid_to = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
             .run(id, observedAt, at, current.id);
+          // The old row left the live set; its index row goes with it.
+          this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(current.id);
           this.insertRow({
             id,
             entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
@@ -679,11 +702,13 @@ export class MemoryStore {
         return { status: "duplicate", fact: this.getFact(near.id), previous: null, matchedBy: near.matchedBy };
       }
 
-      const status = validFrom && validFrom > at ? "scheduled" : "active";
+      const validFromMs = validFrom ? Date.parse(validFrom) : NaN;
+      const status = Number.isFinite(validFromMs) && validFromMs > Date.parse(at) ? "scheduled" : "active";
+      const isDayPrecision = validFrom && /^\d{4}-\d{2}-\d{2}$/.test(String(validFrom).trim());
       const id = this.insertRow({
         entityId, predicate, value, normText, valueEntityId, cardinality, scope,
         qualifiersJson, qualifiersKey, status, evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-        observedAt, validFrom, validTo, timePrecision: validFrom ? "day" : timePrecision, claimKey, at,
+        observedAt, validFrom, validTo, timePrecision: isDayPrecision ? "day" : timePrecision, claimKey, at,
       });
       if (source) this.insertSource(id, source);
       this.rebuildFts(id);
@@ -692,6 +717,10 @@ export class MemoryStore {
       };
       const result = writeOnce();
       if (secretValue && result?.fact?.id) this.markSecret(result.fact.id);
+      // Every writeFact path mutates a row (insert, supersede, fold, duplicate
+      // observed_at refresh): the generation fence must see each one exactly
+      // once, or the import token cannot tell a direct write from no write.
+      this.bumpGeneration();
       return result;
     });
     return written;
@@ -739,6 +768,8 @@ export class MemoryStore {
     );
     for (const rival of rivals) {
       retire.run(winnerId, observedAt, at, rival.id);
+      // Leaving the live set means leaving the search index too.
+      this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(rival.id);
       if (rival.conflict_group_id) closeGroup.run(at, at, rival.conflict_group_id);
     }
     return rivals.length;
@@ -752,12 +783,14 @@ export class MemoryStore {
    */
   upgradeEvidenceKind(factId, kind) {
     if (!kind || !EVIDENCE_RANK[kind]) return false;
-    const row = this.db.prepare("SELECT evidence_kind, evidence_level FROM facts WHERE id = ?").get(String(factId));
-    if (!row) return false;
-    // The level matters for a row written before the kind column existed.
-    if (EVIDENCE_RANK[kind] <= rankOf(row.evidence_kind, row.evidence_level)) return false;
-    this.db.prepare("UPDATE facts SET evidence_kind = ? WHERE id = ?").run(String(kind), String(factId));
-    return true;
+    return this.tx(() => {
+      const row = this.db.prepare("SELECT evidence_kind, evidence_level FROM facts WHERE id = ?").get(String(factId));
+      if (!row) return false;
+      // The level matters for a row written before the kind column existed.
+      if (EVIDENCE_RANK[kind] <= rankOf(row.evidence_kind, row.evidence_level)) return false;
+      this.db.prepare("UPDATE facts SET evidence_kind = ? WHERE id = ?").run(String(kind), String(factId));
+      return true;
+    });
   }
 
   /**
@@ -881,6 +914,10 @@ export class MemoryStore {
           WHERE id = ? AND status IN ('active','scheduled','conflict')`,
       );
       for (const id of list) expired += Number(statement.run(at, at, id).changes ?? 0);
+      if (expired > 0) {
+        const dropFts = this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?");
+        for (const id of list) dropFts.run(id);
+      }
       if (expired > 0) this.bumpGeneration();
     });
     return { status: "ok", expired, reason };
@@ -896,7 +933,7 @@ export class MemoryStore {
   }
 
   recentAuditRuns({ limit = 10 } = {}) {
-    return this.db.prepare("SELECT * FROM audit_runs ORDER BY at DESC LIMIT ?").all(limit);
+    return this.db.prepare("SELECT * FROM audit_runs ORDER BY at DESC LIMIT ?").all(clampInt(limit, 1, 200, 10));
   }
 
   /** When the human last opened the review queue; null when they never have. */
@@ -954,14 +991,19 @@ export class MemoryStore {
                  record_revision = record_revision + 1 WHERE id = ?`,
             )
             .run(twin.id, at, at, row.id);
+          // Retired into the survivor: leaves the live set and the index.
+          this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(row.id);
           retired += 1;
           continue;
         }
+        // A row whose qualifiers cannot be parsed keeps its stored claim key:
+        // recomputing one from {} would silently re-key the fact and break
+        // tombstone/JSONL dedup. Skip the move; the row stays put.
         let qualifiers = {};
         try {
           qualifiers = JSON.parse(row.qualifiers || "{}");
         } catch {
-          qualifiers = {};
+          continue;
         }
         this.db
           .prepare("UPDATE facts SET entity_id = ?, claim_key = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
@@ -1025,6 +1067,10 @@ export class MemoryStore {
 
   insertRow(row) {
     const id = row.id ?? uuid();
+    // Confidence follows the provenance grade: a guess is not a user
+    // statement, and a flat 1.0 made every row look equally certain.
+    const rank = rankOf(row.evidenceKind, row.evidenceLevel);
+    const confidence = rank >= 3 ? 1.0 : rank === 2 ? 0.85 : 0.6;
     this.db
       .prepare(
         `INSERT INTO facts (id, entity_id, predicate, value_text, norm_text, value_entity_id, cardinality, scope,
@@ -1032,11 +1078,11 @@ export class MemoryStore {
            privacy_class, model_use_allowed,
            observed_at, valid_from, valid_to, time_precision, time_zone, conflict_group_id, claim_key,
            record_revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       )
       .run(
         id, row.entityId, row.predicate, String(row.value).trim(), row.normText, row.valueEntityId, row.cardinality,
-        row.scope, row.qualifiersJson, row.qualifiersKey, row.status, row.evidenceLevel,
+        row.scope, row.qualifiersJson, row.qualifiersKey, row.status, confidence, row.evidenceLevel,
         row.evidenceKind ?? null, row.evidenceMiss ?? "", row.privacyClass,
         row.modelUseAllowed ? 1 : 0, row.observedAt, row.validFrom, row.validTo,
         row.timePrecision ?? "unknown", this.timezone, row.conflictGroupId ?? null, row.claimKey, row.at, row.at,
@@ -1058,23 +1104,28 @@ export class MemoryStore {
   insertEvent({ id: explicitId = null, entity, predicate, value, occurredAt = null, evidenceLevel = "observed", scope = "global", source = null }) {
     const text = String(value ?? "").trim();
     if (text === "") throw new Error("event value is empty");
-    const { id: entityId } = this.ensureEntity(entity);
-    const level = EVENT_LEVELS.has(String(evidenceLevel)) ? String(evidenceLevel) : "observed";
-    const occurred = String(occurredAt || nowIso());
-    const id = explicitId ? String(explicitId) : uuid();
-    const at = nowIso();
-    this.db
-      .prepare(
-        `INSERT INTO fact_events (id, entity_id, predicate, value_text, occurred_at, scope, evidence_level, source, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(id, entityId, String(predicate), text, occurred, String(scope || "global"), level, source ? json(source) : null, at);
-    const name = this.getEntity(entityId)?.name ?? String(entity?.name ?? entity ?? "");
-    return {
-      status: "event",
-      fact: { id, entity: name, predicate: String(predicate), value: text, status: "active", category: "event", occurredAt: occurred, evidenceLevel: level, scope: String(scope || "global") },
-      previous: null,
-    };
+    return this.tx(() => {
+      const { id: entityId } = this.ensureEntity(entity);
+      const level = EVENT_LEVELS.has(String(evidenceLevel)) ? String(evidenceLevel) : "observed";
+      const occurred = String(occurredAt || nowIso());
+      const id = explicitId ? String(explicitId) : uuid();
+      const at = nowIso();
+      this.db
+        .prepare(
+          `INSERT INTO fact_events (id, entity_id, predicate, value_text, occurred_at, scope, evidence_level, source, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, entityId, String(predicate), text, occurred, String(scope || "global"), level, source ? json(source) : null, at);
+      // A direct write is a write: the generation fence must see it, exactly
+      // as it sees execute()/routes writes.
+      this.bumpGeneration();
+      const name = this.getEntity(entityId)?.name ?? String(entity?.name ?? entity ?? "");
+      return {
+        status: "event",
+        fact: { id, entity: name, predicate: String(predicate), value: text, status: "active", category: "event", occurredAt: occurred, evidenceLevel: level, scope: String(scope || "global") },
+        previous: null,
+      };
+    });
   }
 
   /**
@@ -1086,27 +1137,30 @@ export class MemoryStore {
   insertIntent({ id: explicitId = null, entity, predicate = "待办", value, dueAt = null, scope = "global", source = null }) {
     const text = String(value ?? "").trim();
     if (text === "") throw new Error("intent text is empty");
-    const { id: entityId } = this.ensureEntity(entity);
-    const pred = String(predicate || "").trim() || "待办";
-    const at = nowIso();
-    this.db
-      .prepare(
-        `INSERT INTO fact_intents (id, entity_id, text, predicate, status, scope, due_at, source, created_at, updated_at, closed_at)
-         VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, NULL)
-         ON CONFLICT(entity_id, predicate) WHERE status = 'open'
-         DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at, scope = excluded.scope,
-                       due_at = COALESCE(excluded.due_at, fact_intents.due_at), source = excluded.source`,
-      )
-      .run(explicitId ? String(explicitId) : uuid(), entityId, text, pred, String(scope || "global"), dueAt ?? null, source ? json(source) : null, at, at);
-    const row = this.db
-      .prepare("SELECT * FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
-      .get(entityId, pred);
-    const name = this.getEntity(entityId)?.name ?? String(entity?.name ?? entity ?? "");
-    return {
-      status: "intent",
-      fact: { id: row?.id, entity: name, predicate: pred, value: row?.text ?? text, status: "active", category: "intent", dueAt: row?.due_at ?? null, scope: String(scope || "global") },
-      previous: null,
-    };
+    return this.tx(() => {
+      const { id: entityId } = this.ensureEntity(entity);
+      const pred = String(predicate || "").trim() || "待办";
+      const at = nowIso();
+      this.db
+        .prepare(
+          `INSERT INTO fact_intents (id, entity_id, text, predicate, status, scope, due_at, source, created_at, updated_at, closed_at)
+           VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT(entity_id, predicate) WHERE status = 'open'
+           DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at, scope = excluded.scope,
+                         due_at = COALESCE(excluded.due_at, fact_intents.due_at), source = excluded.source`,
+        )
+        .run(explicitId ? String(explicitId) : uuid(), entityId, text, pred, String(scope || "global"), dueAt ?? null, source ? json(source) : null, at, at);
+      this.bumpGeneration();
+      const row = this.db
+        .prepare("SELECT * FROM fact_intents WHERE entity_id = ? AND predicate = ? AND status = 'open'")
+        .get(entityId, pred);
+      const name = this.getEntity(entityId)?.name ?? String(entity?.name ?? entity ?? "");
+      return {
+        status: "intent",
+        fact: { id: row?.id, entity: name, predicate: pred, value: row?.text ?? text, status: "active", category: "intent", dueAt: row?.due_at ?? null, scope: String(scope || "global") },
+        previous: null,
+      };
+    });
   }
 
   /** Events newest first; the timeline tool is a thin wrapper over this. */
@@ -1137,7 +1191,7 @@ export class MemoryStore {
       + " ORDER BY v.occurred_at DESC LIMIT ?";
     return this.db
       .prepare(sql)
-      .all(...args, Math.max(1, Math.min(200, Number(limit) || 50)))
+      .all(...args, clampInt(limit, 1, 200, 50))
       .map((row) => ({
         id: row.id, entity: row.entity_name, predicate: row.predicate, value: row.value_text,
         occurredAt: row.occurred_at, scope: row.scope, evidenceLevel: row.evidence_level,
@@ -1167,7 +1221,7 @@ export class MemoryStore {
       + " ORDER BY t.created_at DESC LIMIT ?";
     return this.db
       .prepare(sql)
-      .all(...args, Math.max(1, Math.min(200, Number(limit) || 50)))
+      .all(...args, clampInt(limit, 1, 200, 50))
       .map((row) => ({
         id: row.id, entity: row.entity_name, predicate: row.predicate, text: row.text,
         status: row.status, scope: row.scope, dueAt: row.due_at,
@@ -1194,10 +1248,13 @@ export class MemoryStore {
   closeIntent({ id, action = "done", at = nowIso() }) {
     const status = action === "drop" || action === "dropped" ? "dropped" : action === "done" ? "done" : null;
     if (!status) throw new Error(`unknown intent action: ${action}`);
-    const changed = this.db
-      .prepare("UPDATE fact_intents SET status = ?, closed_at = ?, updated_at = ? WHERE id = ? AND status = 'open'")
-      .run(status, at, at, String(id)).changes;
-    return { status: changed > 0 ? "ok" : "not_found", intentStatus: status };
+    return this.tx(() => {
+      const changed = this.db
+        .prepare("UPDATE fact_intents SET status = ?, closed_at = ?, updated_at = ? WHERE id = ? AND status = 'open'")
+        .run(status, at, at, String(id)).changes;
+      if (changed > 0) this.bumpGeneration();
+      return { status: changed > 0 ? "ok" : "not_found", intentStatus: status };
+    });
   }
 
   /**
@@ -1281,7 +1338,7 @@ export class MemoryStore {
           ORDER BY f.observed_at DESC
           LIMIT ?`,
       )
-      .all(id, Number(sinceSeq) || 0, bounded ? 1 : 0, bounded ? upper : 0, Math.max(1, Math.min(200, Number(limit) || 50)))
+      .all(id, Number(sinceSeq) || 0, bounded ? 1 : 0, bounded ? upper : 0, clampInt(limit, 1, 200, 50))
       .map((row) => rowToFact(row));
   }
 
@@ -1437,7 +1494,7 @@ export class MemoryStore {
       .prepare(
         `SELECT * FROM extract_runs ORDER BY at DESC, created_at DESC LIMIT ?`,
       )
-      .all(Math.max(1, Math.min(200, Number(limit) || 10)))
+      .all(clampInt(limit, 1, 200, 10))
       .map((row) => ({
         id: row.id,
         sessionId: row.session_id,
@@ -1511,7 +1568,7 @@ export class MemoryStore {
           ORDER BY lastAt DESC
           LIMIT ?`,
       )
-      .all(Math.max(1, Math.min(1000, Number(limit) || 300)));
+      .all(clampInt(limit, 1, 1000, 300));
   }
 
   /** Newest fact carrying this claim key, any status — used by import and tombstones. */
@@ -1576,6 +1633,11 @@ export class MemoryStore {
             "UPDATE facts SET status = 'expired', conflict_group_id = NULL, valid_to = COALESCE(valid_to, ?), updated_at = ?, record_revision = record_revision + 1 WHERE conflict_group_id = ?",
           )
           .run(at, at, groupId);
+        // Every side expired: the whole group leaves the index.
+        this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(factId);
+        for (const rival of rivals) {
+          this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(rival.id);
+        }
         this.db.prepare("UPDATE conflict_groups SET status = 'resolved', resolved_at = ?, updated_at = ? WHERE id = ?").run(at, at, groupId);
         this.bumpGeneration();
         return { status: "ok", decision, dropped: rivals.length + 1, fact: null };
@@ -1594,6 +1656,8 @@ export class MemoryStore {
         this.db
           .prepare("UPDATE facts SET status = 'superseded', superseded_by = ?, valid_to = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
           .run(factId, at, at, rival.id);
+        // A retired rival leaves the live set, so it leaves the index too.
+        this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(rival.id);
       }
       this.db
         .prepare("UPDATE facts SET status = 'active', conflict_group_id = NULL, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
@@ -1677,7 +1741,7 @@ export class MemoryStore {
   }
 
   tombstones({ limit = 200 } = {}) {
-    return this.db.prepare("SELECT * FROM tombstones ORDER BY created_at DESC LIMIT ?").all(limit);
+    return this.db.prepare("SELECT * FROM tombstones ORDER BY created_at DESC LIMIT ?").all(clampInt(limit, 1, 1000, 200));
   }
 
   // ── pending ────────────────────────────────────────────────────────────
@@ -1702,7 +1766,7 @@ export class MemoryStore {
   pending({ status = "waiting", limit = 200 } = {}) {
     return this.db
       .prepare("SELECT * FROM pending_items WHERE (? IS NULL OR status = ?) ORDER BY created_at LIMIT ?")
-      .all(status, status, limit);
+      .all(status, status, clampInt(limit, 1, 1000, 200));
   }
 
   pendingItem({ id } = {}) {
@@ -1747,6 +1811,12 @@ export class MemoryStore {
     const existing = this.db.prepare("SELECT * FROM operations WHERE operation_key = ?").get(operationKey);
     if (existing) {
       if (existing.request_fingerprint !== fingerprint) return { status: "collision", existing };
+      // An uncommitted row is a crashed attempt, not a result: resuming it is
+      // the whole point of the operation key. Replaying its empty receipt
+      // would tell the caller the write already happened when it has not.
+      if (Number(existing.committed_generation) === 0) {
+        return { status: "started", operationId: existing.operation_id };
+      }
       return { status: "replay", receipt: JSON.parse(existing.receipt || "{}"), operationId: existing.operation_id };
     }
     const operationId = uuid();
@@ -1768,11 +1838,21 @@ export class MemoryStore {
     }
   }
 
-  commitOperation({ operationId, operationKey, fingerprint, receipt, targetIds = [] }) {    return this.tx(() => {
+  commitOperation({ operationId, operationKey, fingerprint, receipt, targetIds = [] }) {
+    return this.tx(() => {
       const generation = this.bumpGeneration();
-      this.db
-        .prepare("UPDATE operations SET committed_generation = ?, receipt = ?, target_ids = ? WHERE operation_id = ?")
-        .run(generation, json(receipt), json(targetIds), operationId);
+      // One commit per operation: the fingerprint must match the row that was
+      // begun, and the conditional UPDATE refuses a second commit instead of
+      // silently overwriting the first receipt.
+      const committed = this.db
+        .prepare(
+          `UPDATE operations SET committed_generation = ?, receipt = ?, target_ids = ?
+           WHERE operation_id = ? AND request_fingerprint = ? AND committed_generation = 0`,
+        )
+        .run(generation, json(receipt), json(targetIds), operationId, fingerprint);
+      if (committed.changes !== 1) {
+        throw new Error("operation already committed or fingerprint mismatch");
+      }
       this.db
         .prepare(
           `INSERT OR REPLACE INTO operation_dedupe (operation_id_hash, operation_key_hash, request_fingerprint, committed_generation, created_at)
@@ -1807,11 +1887,18 @@ export class MemoryStore {
     mkdirSync(dirname(destPath), { recursive: true });
     await backup(this.db, destPath);
     if (Number(keep) > 0) {
-      // Rotation only ever touches this plugin's own backup files, newest first.
+      // Rotation only ever touches this plugin's own generated backup names.
+      // A prefix match must never delete a foreign file that merely shares
+      // the prefix, so the pattern is the full generated-name shape: the
+      // export backups (`memory-<stamp>`) and pre-wipe snapshots
+      // (`pre-wipe-<stamp>`) share the backups folder, and both carry a full
+      // ISO-ish timestamp. A foreign `memory-keep.sqlite3` (no timestamp) is
+      // outside the shape and is never deleted.
       const dir = dirname(destPath);
-      const base = basename(destPath).replace(/\d{4}-.*$/, "");
+      const generatedShape = /^(?:memory|pre-wipe)-\d{4}-\d{2}-\d{2}T[\d-]*Z?\.sqlite3$/;
+      if (!generatedShape.test(basename(destPath))) return destPath;
       const stale = readdirSync(dir)
-        .filter((name) => name.startsWith(base) && name.endsWith(".sqlite3"))
+        .filter((name) => generatedShape.test(name))
         .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
         .sort((left, right) => right.at - left.at)
         .slice(Number(keep));
@@ -1929,6 +2016,14 @@ export class MemoryStore {
             WHERE status IN ('active','scheduled') AND valid_to IS NOT NULL AND datetime(valid_to) <= datetime(?)`,
         )
         .run(at, at).changes;
+      if (closed > 0) {
+        // Expired rows left the live set; their index rows must go too.
+        this.db.prepare(
+          `DELETE FROM facts_fts WHERE fact_id IN (
+             SELECT id FROM facts WHERE status = 'expired' AND valid_to IS NOT NULL AND datetime(valid_to) <= datetime(?)
+           )`,
+        ).run(at);
+      }
       const due = this.db
         .prepare(
           `${FACT_SELECT} WHERE f.status = 'scheduled'
@@ -2025,7 +2120,7 @@ export class MemoryStore {
         fact.predicate,
         fact.scope,
         qualifierKey(fact.qualifiers ?? {}),
-        limit,
+        clampInt(limit, 1, 500, 50),
       );
     return { fact, rows: rows.map((row) => rowToFact(row)) };
   }
@@ -2063,7 +2158,7 @@ export class MemoryStore {
             AND NOT EXISTS (
               SELECT 1 FROM facts g
                WHERE g.entity_id = f.entity_id
-                 AND g.predicate = f.predicate
+                 AND g.predicate COLLATE NOCASE = f.predicate
                  AND g.qualifiers_key = f.qualifiers_key
                  AND g.scope = 'global'
                  AND g.status = 'active'
@@ -2094,7 +2189,7 @@ export class MemoryStore {
         name: row.name,
         type: row.type,
         scope: row.scope,
-        aliases: JSON.parse(row.aliases || "[]"),
+        aliases: safeParseArray(row.aliases),
         status: row.status,
         createdAt: row.created_at,
       },
@@ -2104,55 +2199,62 @@ export class MemoryStore {
 
   /** A user edit: same slot, new value, confirmed by a human. */
   updateFact({ factId, value, expectedRevision = null, at = nowIso() }) {
-    const fact = this.getFact(factId);
-    // A forgotten row is not editable: the user removed the claim, and an edit
-    // would quietly bring it back through the write path.
-    if (!fact || fact.status === "forgotten") return { status: "not_found" };
-    if (expectedRevision !== null && Number(fact.recordRevision) !== Number(expectedRevision)) {
-      return { status: "stale", fact };
-    }
-    // Re-derive privacy from the NEW value: editing a plain fact into a phone
-    // number must not inherit the old row's model visibility.
-    const personal = privacyHits(String(value)).length > 0;
-    const result = this.writeFact({
-      entity: { name: fact.entity, type: fact.entityType ?? "project" },
-      predicate: fact.predicate,
-      value,
-      cardinality: fact.cardinality,
-      scope: fact.scope,
-      qualifiers: fact.qualifiers,
-      evidenceLevel: "confirmed_user",
-      privacyClass: personal ? "sensitive" : fact.privacyClass,
-      modelUseAllowed: personal ? false : fact.modelUseAllowed,
-      observedAt: at,
-      source: {
-        sourceType: "manual",
-        namespace: "manual",
-        role: "user",
-        quote: String(value).slice(0, 500),
-        evidenceHash: sha256(`manual\u0001${factId}\u0001${value}`),
-      },
-      supersede: true,
+    // The revision check and the write share one transaction: reading outside
+    // then writing later is a TOCTOU window where a newer edit slips between
+    // the check and the supersede.
+    return this.tx(() => {
+      const fact = this.getFact(factId);
+      // A forgotten row is not editable: the user removed the claim, and an edit
+      // would quietly bring it back through the write path.
+      if (!fact || fact.status === "forgotten") return { status: "not_found" };
+      if (expectedRevision !== null && Number(fact.recordRevision) !== Number(expectedRevision)) {
+        return { status: "stale", fact };
+      }
+      // Re-derive privacy from the NEW value: editing a plain fact into a phone
+      // number must not inherit the old row's model visibility.
+      const personal = privacyHits(String(value)).length > 0;
+      const result = this.writeFact({
+        entity: { name: fact.entity, type: fact.entityType ?? "project" },
+        predicate: fact.predicate,
+        value,
+        cardinality: fact.cardinality,
+        scope: fact.scope,
+        qualifiers: fact.qualifiers,
+        evidenceLevel: "confirmed_user",
+        privacyClass: personal ? "sensitive" : fact.privacyClass,
+        modelUseAllowed: personal ? false : fact.modelUseAllowed,
+        observedAt: at,
+        source: {
+          sourceType: "manual",
+          namespace: "manual",
+          role: "user",
+          quote: String(value).slice(0, 500),
+          evidenceHash: sha256(`manual\u0001${factId}\u0001${value}`),
+        },
+        supersede: true,
+      });
+      return { status: "ok", result };
     });
-    return { status: "ok", result };
   }
 
   /** Mark a fact expired now; the row stays for history. */
   expireFact({ factId, expectedRevision = null, at = nowIso() }) {
-    const fact = this.getFact(factId);
-    if (!fact || fact.status === "forgotten") return { status: "not_found" };
-    if (expectedRevision !== null && Number(fact.recordRevision) !== Number(expectedRevision)) {
-      return { status: "stale", fact };
-    }
-    this.tx(() => {
-      this.db
+    return this.tx(() => {
+      const fact = this.getFact(factId);
+      if (!fact || fact.status === "forgotten") return { status: "not_found" };
+      if (expectedRevision !== null && Number(fact.recordRevision) !== Number(expectedRevision)) {
+        return { status: "stale", fact };
+      }
+      const updated = this.db
         .prepare(
-          "UPDATE facts SET status = 'expired', valid_to = ?, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?",
+          "UPDATE facts SET status = 'expired', valid_to = COALESCE(valid_to, ?), updated_at = ?, record_revision = record_revision + 1 WHERE id = ?",
         )
         .run(at, at, factId);
+      if (updated.changes !== 1) return { status: "not_found" };
+      this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(factId);
       this.bumpGeneration();
+      return { status: "ok", fact: this.getFact(factId) };
     });
-    return { status: "ok", fact: this.getFact(factId) };
   }
 
   /**
@@ -2187,6 +2289,8 @@ export class MemoryStore {
         this.db
           .prepare("UPDATE facts SET status = 'active', valid_to = NULL, updated_at = ?, record_revision = record_revision + 1 WHERE id = ?")
           .run(at, factId);
+        // Back in the live set: the index row comes back in the same commit.
+        this.rebuildFts(factId);
         this.bumpGeneration();
         return null;
       });
@@ -2218,7 +2322,7 @@ export class MemoryStore {
           ORDER BY f.updated_at DESC
           LIMIT ?`,
       )
-      .all(String(fingerprint ?? ""), Math.max(2, Math.min(2000, Number(limit) || 400)));
+      .all(String(fingerprint ?? ""), clampInt(limit, 2, 2000, 400));
   }
 
   /** The remembered verdict for one pair, or null. */
@@ -2228,8 +2332,8 @@ export class MemoryStore {
 
   recentDedupJudgements({ status = null, limit = 50 } = {}) {
     const rows = status
-      ? this.db.prepare("SELECT * FROM dedup_judgements WHERE status = ? ORDER BY updated_at DESC LIMIT ?").all(status, limit)
-      : this.db.prepare("SELECT * FROM dedup_judgements ORDER BY updated_at DESC LIMIT ?").all(limit);
+      ? this.db.prepare("SELECT * FROM dedup_judgements WHERE status = ? ORDER BY updated_at DESC LIMIT ?").all(status, clampInt(limit, 1, 500, 50))
+      : this.db.prepare("SELECT * FROM dedup_judgements ORDER BY updated_at DESC LIMIT ?").all(clampInt(limit, 1, 500, 50));
     return rows;
   }
 
@@ -2299,7 +2403,7 @@ export class MemoryStore {
   }
 
   recentDedupRuns({ limit = 10 } = {}) {
-    return this.db.prepare("SELECT * FROM dedup_runs ORDER BY at DESC LIMIT ?").all(limit);
+    return this.db.prepare("SELECT * FROM dedup_runs ORDER BY at DESC LIMIT ?").all(clampInt(limit, 1, 200, 10));
   }
 
   /**
@@ -2338,6 +2442,8 @@ export class MemoryStore {
             WHERE id = ? AND status IN ('active','scheduled')`,
         )
         .run(winnerId, at, at, loserId);
+      // The loser left the live set; its index row goes with it.
+      this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(loserId);
       this.bumpGeneration();
     });
     return { status: "ok", winner: this.getFact(winnerId), loser: this.getFact(loserId), movedSources: moved };

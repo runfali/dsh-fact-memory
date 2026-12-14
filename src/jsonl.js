@@ -111,14 +111,25 @@ export function exportFile(store, { dir, now = nowIso() } = {}) {
   const meta = store.meta;
   const targetDir = dir ?? join(store.dataDir, "exports");
   mkdirSync(targetDir, { recursive: true });
+  let excludedSecretFacts = 0;
   const facts = store.db
     .prepare("SELECT f.id FROM facts f WHERE f.status != 'forgotten' ORDER BY f.created_at, f.id")
-    .all()
-    .map((row) => store.getFact(row.id))
-    .filter(Boolean)
-    // A row the gate already moved out of `facts` is history, not a fact:
-    // carrying it as one would write it back into the library on import.
-    .filter((fact) => !(fact.status === "expired" && ["event", "intent"].includes(classifyFact(fact.entity, fact.predicate, fact.value).category)));
+      .all()
+      .map((row) => store.getFact(row.id))
+      .filter(Boolean)
+      // A credential row is never written to a portable file: the export is
+      // meant to be shared and edited by hand, so the value stays in the local
+      // store only. Counted so the caller can see the export is incomplete.
+      .filter((fact) => {
+        if (store.isSecretFact(fact.id)) {
+          excludedSecretFacts += 1;
+          return false;
+        }
+        return true;
+      })
+      // A row the gate already moved out of `facts` is history, not a fact:
+      // carrying it as one would write it back into the library on import.
+      .filter((fact) => !(fact.status === "expired" && ["event", "intent"].includes(classifyFact(fact.entity, fact.predicate, fact.value).category)));
   const events = store.db
     .prepare(`SELECT v.*, e.name AS entity_name, e.type AS entity_type FROM fact_events v JOIN entities e ON e.id = v.entity_id ORDER BY v.occurred_at, v.id`)
     .all();
@@ -140,6 +151,7 @@ export function exportFile(store, { dir, now = nowIso() } = {}) {
     base_generation: meta.generation,
     export_mode: EXPORT_MODE,
     record_count: records.length,
+    excluded_secret_facts: excludedSecretFacts,
     records_sha256: recordsHash,
     parser_version: PARSER_VERSION,
     exported_at: now,
@@ -150,7 +162,7 @@ export function exportFile(store, { dir, now = nowIso() } = {}) {
   writeFileSync(`${path}.tmp`, body, "utf8");
   renameSync(`${path}.tmp`, path);
   const manifestHash = sha256(body);
-  return { path, count: records.length, bytes: Buffer.byteLength(body), manifestHash };
+  return { path, count: records.length, excludedSecretFacts, bytes: Buffer.byteLength(body), manifestHash };
 }
 
 function readBuffer(path) {
@@ -254,7 +266,12 @@ function classify(store, data) {
 /** Classify a file without writing. The token binds commit to these bytes. */
 export function previewImport(store, path, { buffer = null } = {}) {
   if (!existsSync(path)) return { ok: false, error: "file not found" };
-  const parsed = readLines(path, buffer);
+  let parsed;
+  try {
+    parsed = readLines(path, buffer);
+  } catch (err) {
+    return { ok: false, error: err.message, code: err.code ?? "BAD_FILE" };
+  }
   const allowSinks = Number(parsed.manifest.schema_version ?? 0) >= 16;
   const counts = { total: parsed.records.length, new: 0, duplicate: 0, conflict: 0, tombstoned: 0, invalid: 0, skipped: 0 };
   const examples = [];
@@ -450,7 +467,9 @@ export function commitImport(store, { path, token, applyConflicts = true }) {
       }
       if (result.status === "conflict" && result.conflictGroupId) conflicts.push(result.conflictGroupId);
     }
-    store.bumpGeneration();
+    // A no-op import (everything already present) must not invalidate every
+    // reader cache for nothing: only a real write bumps the generation.
+    if (applied.length > 0) store.bumpGeneration();
   });
   return {
     ok: true,

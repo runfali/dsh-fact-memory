@@ -21,7 +21,11 @@ function liftDreamPanel() {
   assert.ok(end > start, "DreamPanel has an end");
   // The panel closes over one module constant; it has to come along.
   const constAt = source.lastIndexOf("const DREAM_BODY_PREVIEW", start);
-  const body = (constAt > 0 ? source.slice(constAt, source.indexOf(";", constAt) + 1) + "\n" : "") + source.slice(start, end).trim();
+  // LoadError/loadErrorText are shared helpers now; lift them with the panel.
+  const errStart = source.indexOf("function loadErrorText(");
+  const errEnd = source.indexOf("function StatusPill(", errStart);
+  const errHelpers = errStart > 0 && errEnd > errStart ? source.slice(errStart, errEnd).trim() + "\n" : "";
+  const body = (constAt > 0 ? source.slice(constAt, source.indexOf(";", constAt) + 1) + "\n" : "") + errHelpers + source.slice(start, end).trim();
   const jsx = (type, props) => ({ type, props });
   const jsxs = jsx;
   const factory = new Function("jsx", "jsxs", "Glyph", "shortTime", body + "\nreturn DreamPanel;");

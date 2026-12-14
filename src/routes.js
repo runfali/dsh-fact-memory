@@ -11,6 +11,10 @@
  */
 export const ROUTE_VERSION = 1;
 
+/** Hard cap on one request body. The settings card only sends small JSON;
+ *  anything larger is a mistake or an attack and is refused before parsing. */
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
 const JSON_TYPE = "application/json";
 
 export function oneLine(error) {
@@ -121,7 +125,14 @@ export function registerJsonRoute(ctx, { path, build, guard, label }) {
     if (refusal) return jsonBody({ version: ROUTE_VERSION, ok: false, error: refusal.error }, refusal.status);
     let body = {};
     try {
+      const declared = Number(headerOf(request, "content-length") ?? "");
+      if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+        return jsonBody({ version: ROUTE_VERSION, ok: false, error: "request body too large" }, 413);
+      }
       const text = typeof request.text === "function" ? await request.text() : "";
+      if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) {
+        return jsonBody({ version: ROUTE_VERSION, ok: false, error: "request body too large" }, 413);
+      }
       body = text ? JSON.parse(text) : {};
     } catch {
       return jsonBody({ version: ROUTE_VERSION, ok: false, error: "invalid JSON body" }, 400);
@@ -133,8 +144,10 @@ export function registerJsonRoute(ctx, { path, build, guard, label }) {
       const result = typeof guard === "function" ? await guard(body, () => build(body)) : await build(body);
       return jsonBody({ version: ROUTE_VERSION, ...result });
     } catch (error) {
+      // The detail (which may carry absolute paths) stays in the log; the
+      // client only ever sees a generic failure line.
       warn(ctx, `dsh-fact-memory: ${path} failed: ${oneLine(error)}`);
-      return jsonBody({ version: ROUTE_VERSION, ok: false, error: oneLine(error) }, 500);
+      return jsonBody({ version: ROUTE_VERSION, ok: false, error: "internal error" }, 500);
     }
   };
   try {

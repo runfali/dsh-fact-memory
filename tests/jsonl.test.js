@@ -86,8 +86,12 @@ test("an export made before a schema bump still imports after the upgrade", () =
   const committed = commitImport(target.store, { path: older, token: preview.token });
   assert.equal(committed.applied, 2);
   // A newer layout is still refused: this build cannot promise to read it.
+  // The refusal surfaces as ok:false (not a throw) so hosts cannot crash on
+  // a malformed import file.
   const newer = write("newer.jsonl", SCHEMA_VERSION + 1);
-  assert.throws(() => previewImport(target.store, newer), /schema_version/);
+  const refused = previewImport(target.store, newer);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /schema_version/);
   target.store.close();
 });
 
@@ -237,7 +241,9 @@ test("edited bytes and bad encodings are rejected loudly", () => {
   assert.equal(previewImport(source.store, `${out.path}.missing`).ok, false);
   const bomPath = join(source.dir, "bom.jsonl");
   writeFileSync(bomPath, `\uFEFF${text}`, "utf8");
-  assert.throws(() => previewImport(source.store, bomPath), /BOM/);
+  const bomPreview = previewImport(source.store, bomPath);
+  assert.equal(bomPreview.ok, false);
+  assert.match(bomPreview.error, /BOM/);
   source.store.close();
 });
 

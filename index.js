@@ -369,7 +369,7 @@ function safetyOf(cfg) {
  * it "X 的 Y 是 Z" would fire on any sentence containing that shape; with it the
  * subject has to be something the library already knows.
  */
-function knownEntityNames(store) {
+function knownEntityNames(store, warnCtx = null) {
   try {
     return new Set(
       store.db
@@ -385,13 +385,14 @@ function knownEntityNames(store) {
         .all()
         .map((row) => row.norm_name),
     );
-  } catch {
+  } catch (error) {
+    warn(warnCtx, `dsh-fact-memory: known entity names unavailable: ${oneLine(error)}`);
     return new Set();
   }
 }
 
 /** Alternate spellings of a known entity, used by the write-time subject guard. */
-function knownEntityAliases(store) {
+function knownEntityAliases(store, warnCtx = null) {
   try {
     const rows = store.db
       .prepare("SELECT name, aliases FROM entities WHERE status = 'active' AND aliases IS NOT NULL AND aliases <> '[]'")
@@ -401,7 +402,8 @@ function knownEntityAliases(store) {
       let list = [];
       try {
         list = JSON.parse(row.aliases || "[]");
-      } catch {
+      } catch (error) {
+        warn(warnCtx, `dsh-fact-memory: corrupt aliases for entity ${String(row.name)}: ${oneLine(error)}`);
         continue;
       }
       if (!Array.isArray(list)) continue;
@@ -411,7 +413,8 @@ function knownEntityAliases(store) {
       }
     }
     return aliases;
-  } catch {
+  } catch (error) {
+    warn(warnCtx, `dsh-fact-memory: known entity aliases unavailable: ${oneLine(error)}`);
     return [];
   }
 }
@@ -424,7 +427,7 @@ function knownEntityAliases(store) {
  * Count first, recency second: one mistaken run must not make its wrong entity the
  * session subject for every later turn.
  */
-function sessionSubjectName(store, sessionId) {
+function sessionSubjectName(store, sessionId, warnCtx = null) {
   if (!store || !sessionId) return "";
   try {
     const row = store.db
@@ -440,7 +443,8 @@ function sessionSubjectName(store, sessionId) {
       )
       .get(sessionId);
     return String(row?.name ?? "").trim();
-  } catch {
+  } catch (error) {
+    warn(warnCtx, `dsh-fact-memory: session subject unavailable: ${oneLine(error)}`);
     return "";
   }
 }
@@ -593,7 +597,16 @@ function apply(ctx, config) {
    * user pastes a key into the settings card instead of exporting an env var.
    * The environment stays supported and still wins when the store has nothing.
    */
-  const credentialsOf = () => (typeof ctx.get === "function" ? ctx.get("credentials") : undefined);
+  // ctx.get on some host builds throws for an unregistered service instead of
+  // returning undefined; every capability probe goes through this one guard.
+  const ctxGet = (name) => {
+    try {
+      return typeof ctx?.get === "function" ? ctx.get(name) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const credentialsOf = () => ctxGet("credentials");
   const KEY_SLOTS = { embedding: "embeddingApiKeyEnv", rerank: "rerankApiKeyEnv", llm: "llmApiKeyEnv", fallback: "fallbackApiKeyEnv" };
 
   const describeKey = async (ref) => {
@@ -1122,9 +1135,12 @@ function apply(ctx, config) {
           if (cfg.injectDirectory === false) return "";
           const handle = handleFor(cfg);
           if (!handle.store) {
+            // Internal paths in handle.error stay in the log; the model-visible
+            // directory only ever carries a fixed unavailable line.
+            warn(ctx, `dsh-fact-memory: store unavailable: ${oneLine(handle.error)}`);
             return resolveLanguage(cfg) === "en"
-              ? `[FACT MEMORY] unavailable: ${handle.error}`
-              : `【事实记忆】不可用：${handle.error}`;
+              ? `[FACT MEMORY] unavailable`
+              : `【事实记忆】暂不可用`;
           }
           try {
             return buildDirectory(handle.store, {
@@ -1837,7 +1853,7 @@ function apply(ctx, config) {
                 `This looks like a credential (${verdict.secrets.join(", ")}), so nothing was written. Keep secrets in an environment variable or a secret manager; memory_write can record *where* a secret lives, not the secret itself.`),
             };
           }
-          const candidates = extractFacts(text, { maxFacts: 3, knownEntities: knownEntityNames(handle.store) });
+          const candidates = extractFacts(text, { maxFacts: 3, knownEntities: knownEntityNames(handle.store, ctx) });
           if (candidates.length === 0) {
             const id = handle.store.addPending({
               rawText: text.slice(0, 20000),
@@ -2163,7 +2179,7 @@ function apply(ctx, config) {
         if (!factId && args?.entity) {
           const row = store.db
             .prepare("SELECT id FROM entities WHERE norm_name = ? AND status = 'active'")
-            .get(String(args.entity).trim().toLowerCase());
+            .get(casefold(String(args.entity).trim()));
           if (!row) {
             return {
               outcome: "not_found",
@@ -2640,7 +2656,7 @@ function apply(ctx, config) {
     capSet(known, 50);
     let written = 0;
     const safety = safetyOf(settings);
-    for (const candidate of extractFacts(text, { maxFacts: 3, knownEntities: knownEntityNames(store) })) {
+    for (const candidate of extractFacts(text, { maxFacts: 3, knownEntities: knownEntityNames(store, ctx) })) {
       // The generic note is the rule path's last resort — it stores the whole
       // sentence as a value. With the model extractor on, that same sentence
       // comes back as a real triple seconds later, so writing both is how one
@@ -2804,7 +2820,7 @@ function apply(ctx, config) {
     if (provider.kind === "custom") {
       return callCustomText(provider, { system, prompt, signal, timeoutMs, thinking, schema, maxTokens });
     }
-    const llm = typeof ctx.get === "function" ? ctx.get("llm") : undefined;
+    const llm = ctxGet("llm");
     // `extractThinking` is a custom-endpoint switch: the host path always runs
     // the effort ladder, headed by the picked effort when there is one. With no
     // pick the ladder's "do not think" ids lead — extraction is mechanical.
@@ -3318,9 +3334,9 @@ function apply(ctx, config) {
     // pressed the button already decided: the prefilter is for background passes,
     // not for an explicit "read this again" request.
     const wholeSignaled = force || shouldExtract(text);
-    const knownEntities = store ? [...knownEntityNames(store)] : [];
-    const knownAliases = store ? knownEntityAliases(store) : [];
-    const sessionSubject = sessionSubjectName(store, sessionId);
+    const knownEntities = store ? [...knownEntityNames(store, ctx)] : [];
+    const knownAliases = store ? knownEntityAliases(store, ctx) : [];
+    const sessionSubject = sessionSubjectName(store, sessionId, ctx);
     const collected = [];
     let result = { status: "skipped", reason: "no_signal", rejected: 0, rejectedDetails: [] };
     for (let index = 0; index < parts.length; index += 1) {
@@ -3516,9 +3532,9 @@ function apply(ctx, config) {
     // of the range the cursor is about to skip. The fallback net does the same
     // when no signal was found and the turn budget ran out. Judging and dedup stay.
     const forced = batchSignaled || (fallbackTurns > 0 && !batchSignaled);
-    const knownEntities = [...knownEntityNames(store)];
-    const knownAliases = knownEntityAliases(store);
-    const sessionSubject = sessionSubjectName(store, sessionId);
+    const knownEntities = [...knownEntityNames(store, ctx)];
+    const knownAliases = knownEntityAliases(store, ctx);
+    const sessionSubject = sessionSubjectName(store, sessionId, ctx);
 
     const collected = [];
     let result = { status: "skipped", reason: "no_candidates", rejected: 0, rejectedDetails: [] };
@@ -4008,7 +4024,7 @@ function apply(ctx, config) {
    */
   const auditNow = ({ force = false } = {}) => {
     if (auditDisposed) return { status: "skipped", reason: "disposed" };
-    if (auditRunning) return { status: "busy" };
+    if (auditRunning) return { status: "busy", reason: "busy" };
     const cfg = live();
     if (cfg.enabled === false) return { status: "skipped", reason: "disabled" };
     const handle = handleFor(cfg);
@@ -4084,7 +4100,7 @@ function apply(ctx, config) {
 
   const consolidateNow = async ({ force = false } = {}) => {
     if (consolidateDisposed) return { status: "skipped", reason: "disposed" };
-    if (consolidateRunning) return { status: "busy" };
+    if (consolidateRunning) return { status: "busy", reason: "busy" };
     const cfg = live();
     if (cfg.enabled === false) return { status: "skipped", reason: "disabled" };
     const handle = handleFor(cfg);
@@ -4264,7 +4280,7 @@ function apply(ctx, config) {
 
   const dreamNow = async ({ force = false, trigger = "manual", focus = "", dryRun = false, sessionIds = null } = {}) => {
     if (dreamDisposed) return { status: "skipped", reason: "disposed" };
-    if (dreamRunning) return { status: "busy" };
+    if (dreamRunning) return { status: "busy", reason: "busy" };
     const cfg = live();
     if (cfg.enabled === false) return { status: "skipped", reason: "disabled" };
     // The layer switch is a switch: with no feed being collected a manual run has
@@ -4468,11 +4484,22 @@ function apply(ctx, config) {
           if (live().enabled === false) return;
           const turnEndSeq = typeof event.seq === "number" ? event.seq : null;
           // Collect first: a manual capture below returns early, and the dream
-          // layer must still see the turn that was captured.
-          appendFeed(session, turnEndSeq);
+          // layer must still see the turn that was captured. Each step is isolated:
+          // a feed failure must not starve extraction (and vice versa).
+          try {
+            appendFeed(session, turnEndSeq);
+          } catch (error) {
+            warn(ctx, `dsh-fact-memory: dream feed failed: ${oneLine(error)}`);
+          }
           // The assistant stored this turn itself: consume it instead of asking the
           // model to describe the same text again.
-          if (consumeManualCapture(session, turnEndSeq)) return;
+          let manualCaptured = false;
+          try {
+            manualCaptured = consumeManualCapture(session, turnEndSeq);
+          } catch (error) {
+            warn(ctx, `dsh-fact-memory: manual capture check failed: ${oneLine(error)}`);
+          }
+          if (manualCaptured) return;
           scheduleExtraction(session, turnEndSeq);
         } catch (error) {
           // This handler feeds both layers, so a failure here is not necessarily an
@@ -4599,7 +4626,7 @@ function apply(ctx, config) {
           }
         }
         const withCue = (value) =>
-          cue === "" ? value : { ...value, messages: [...value.messages, noticeMessage(cue, pick(resolveLanguage(cfg), "梦见相关记录", "Related memory note"))] };
+          cue === "" || cfg.dreamInjectMode === "off" ? value : { ...value, messages: [...value.messages, noticeMessage(cue, pick(resolveLanguage(cfg), "梦见相关记录", "Related memory note"))] };
         if (cfg.autoCapture === true && text !== "") {
           // Decide the single-writer handoff from a provider that actually
           // exists. A switch with no model behind it must not silence the rules.
@@ -4622,12 +4649,10 @@ function apply(ctx, config) {
             modelReady,
           });
         }
-        if (cfg.injectReminder === false) return withCue(decision);
-        // The budget is a real switch, not a label: 0 silences the notice and a
-        // positive value caps it. Before this the setting was documented in both
-        // READMEs and read nowhere, so a user who set 0 still got the full text.
+        // The cue is topic-scoped rendering (dreamInjectMode), not part of the
+        // library reminder: injectReminder/预算只管 reminder 本身，cue 照常。
         const noticeBudget = budgetChars(Number(cfg.reminderBudgetTokens ?? 300));
-        if (noticeBudget <= 0) return decision;
+        if (cfg.injectReminder === false || noticeBudget <= 0) return withCue(decision);
         const empty = visibleCount(handle.store, safetyOf(cfg).sensitiveModelVisible) === 0;
         notifiedTurns.set(sessionId, { key: noticeKey });
         if (notifiedTurns.size > MAX_SESSIONS) notifiedTurns.delete(notifiedTurns.keys().next().value);
@@ -4687,7 +4712,7 @@ function apply(ctx, config) {
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/models",
     build: async (body) => {
-      const llm = typeof ctx.get === "function" ? ctx.get("llm") : undefined;
+      const llm = ctxGet("llm");
       if (!llm || typeof llm.listProviders !== "function") return { ok: false, error: "model catalog unavailable" };
       const effortList = (reasoning) =>
         (Array.isArray(reasoning?.efforts) ? reasoning.efforts : [])
@@ -4817,6 +4842,7 @@ function apply(ctx, config) {
 
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/dream-apply",
+    guard: guardFor("dream-apply"),
     build: (body) => {
       const handle = handleFor(live());
       if (!handle.store) return { ok: false, error: handle.error };
@@ -4842,6 +4868,7 @@ function apply(ctx, config) {
 
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/dream-reject",
+    guard: guardFor("dream-reject"),
     build: (body) => {
       const handle = handleFor(live());
       if (!handle.store) return { ok: false, error: handle.error };
@@ -4864,6 +4891,7 @@ function apply(ctx, config) {
   // route writes the edit and moves the row to active in one transaction.
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/dream-edit",
+    guard: guardFor("dream-edit"),
     build: (body) => {
       const handle = handleFor(live());
       if (!handle.store) return { ok: false, error: handle.error };
@@ -4884,6 +4912,7 @@ function apply(ctx, config) {
   // one status change and a fresh updated_at.
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/dream-restore",
+    guard: guardFor("dream-restore"),
     build: (body) => {
       const handle = handleFor(live());
       if (!handle.store) return { ok: false, error: handle.error };
@@ -5555,6 +5584,9 @@ function apply(ctx, config) {
       const factId = String(body?.factId ?? "").trim();
       const value = String(body?.value ?? "").trim();
       if (factId === "" || value === "") return { ok: false, error: "给出 factId 与新值" };
+      if (Array.from(value).length > MAX_VALUE_CHARS) {
+        return { ok: false, error: `新值太长（>${MAX_VALUE_CHARS} 字），请缩短后重试` };
+      }
       const result = handle.store.updateFact({
         factId,
         value,

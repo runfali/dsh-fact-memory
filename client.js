@@ -25,7 +25,6 @@ window.__ModuleLoader__.load({
     const jsxs = jsxRuntime.jsxs;
 
     const NS = "dsh-fact-memory";
-    const WIRE_VERSION = 1;
     const NET_TIMEOUT_MS = 8000;
     let dateLocale = () => "zh-CN";
     // A credential is the user's data, but the library is also a screen that gets
@@ -207,6 +206,8 @@ window.__ModuleLoader__.load({
       "field.dreamBackfillMaxChars": "回填字符上限",
       "hint.dreamBackfillMaxChars": "一次历史回填最多往待整理队列里拷多少字符，防止把几个月的历史一次塞进来。",
       "field.dreamInjectMode": "提示方式",
+      "option.dreamInjectMode.cue": "命中时提示",
+      "option.dreamInjectMode.off": "不提示",
       "hint.dreamInjectMode": "cue = 当前话题命中已采纳的记录时，注入一行「有这篇记录」并给出 dream_read 该用的查询词，不含正文、不冒充事实；off = 不注入提示（dream_read 仍可调用）。检索仍只查事实，梦不会被当成事实带进上下文。",
       "field.dreamFocus": "整理时的关注点",
       "hint.dreamFocus": "写一句「希望它留意什么」，会进提示词；例如「只关心排障过程和结论」。留空则按默认目标整理。",
@@ -300,7 +301,7 @@ window.__ModuleLoader__.load({
       "op.wipeRunning": "正在清空…",
       "op.wipeDone": "已清空 {n} 条事实，其余数据与索引已重置，运行记录保留",
       "op.exportRunning": "正在导出…",
-      "op.exportDone": "已导出 {n} 条到 {path}",
+      "op.exportDone": "已导出 {n} 条记录",
       "op.rebuildRunning": "正在重建索引…",
       "op.rebuildDone": "已重建 {n} 条索引",
       "op.dedupRunning": "正在比对近重复（会调用模型判定）…",
@@ -331,6 +332,7 @@ window.__ModuleLoader__.load({
       "op.dedupReason.no_model": "没有可用的模型，判定已排队等下一轮",
       "op.dedupReason.not_due": "还没到下一轮的时间，点按钮会强制跑一次",
       "op.dedupReason.disabled": "插件已关闭",
+      "op.dedupReason.busy": "上一轮查重还没结束",
       "op.dedupReason.unknown": "原因未知",
       "op.failed": "操作失败：{error}",
       "op.unavailable": "宿主未注册记忆路由，无法执行该操作。",
@@ -518,6 +520,8 @@ window.__ModuleLoader__.load({
       "field.dreamBackfillMaxChars": "Backfill character cap",
       "hint.dreamBackfillMaxChars": "How many characters one backfill may copy into the queue, so months of history cannot arrive in a single batch.",
       "field.dreamInjectMode": "How to hint",
+      "option.dreamInjectMode.cue": "Hint on a hit",
+      "option.dreamInjectMode.off": "Off",
       "hint.dreamInjectMode": "cue = when the current topic matches an accepted note, inject one line saying the note exists (no prose, never presented as a fact); off = silent. Search still covers facts only.",
       "field.dreamFocus": "What to pay attention to",
       "hint.dreamFocus": "One sentence that goes into the prompt, e.g. only the troubleshooting path and its conclusion. Leave empty to use the default goal.",
@@ -611,7 +615,7 @@ window.__ModuleLoader__.load({
       "op.wipeRunning": "Clearing…",
       "op.wipeDone": "Cleared {n} facts; everything else was reset, run history kept",
       "op.exportRunning": "Exporting…",
-      "op.exportDone": "Exported {n} records to {path}",
+      "op.exportDone": "Exported {n} records",
       "op.rebuildRunning": "Rebuilding the index…",
       "op.rebuildDone": "Reindexed {n} facts",
       "op.dedupRunning": "Comparing near-duplicates (one model call per pair)…",
@@ -642,6 +646,7 @@ window.__ModuleLoader__.load({
       "op.dedupReason.no_model": "no model available; the pairs are queued for the next round",
       "op.dedupReason.not_due": "the interval has not elapsed; the button forces a sweep",
       "op.dedupReason.disabled": "the plugin is switched off",
+      "op.dedupReason.busy": "the previous sweep is still going",
       "op.dedupReason.unknown": "unknown reason",
       "op.failed": "Failed: {error}",
       "op.unavailable": "The host did not register the memory routes.",
@@ -732,9 +737,9 @@ window.__ModuleLoader__.load({
       // knob of fact extraction, and every key here is inert until it is on.
       { key: "dreamEnabled", type: "bool", group: "dream" },
       { key: "dreamInjectMode", type: "enum", options: ["cue", "off"], group: "dream" },
-      { key: "dreamArchiveAfterDays", type: "number", group: "dream" },
-      { key: "dreamBackfillMaxSessions", type: "number", group: "dream" },
-      { key: "dreamBackfillMaxChars", type: "number", group: "dream" },
+      { key: "dreamArchiveAfterDays", type: "number", min: 0, max: 3650, step: 1, group: "dream" },
+      { key: "dreamBackfillMaxSessions", type: "number", min: 1, max: 500, step: 1, group: "dream" },
+      { key: "dreamBackfillMaxChars", type: "number", min: 1000, max: 2000000, step: 1000, group: "dream" },
       { key: "dreamFocus", type: "text", group: "dream" },
       { key: "dreamMinChars", type: "number", min: 200, max: 400000, step: 100, group: "dream" },
       { key: "dreamMinSessions", type: "number", min: 1, max: 50, step: 1, group: "dream" },
@@ -994,39 +999,13 @@ window.__ModuleLoader__.load({
       };
       const fieldOf = (key) => FIELDS.find((field) => field.key === key);
 
-      const post = (path, body, options) => {
-        if (typeof fetch !== "function") return Promise.resolve({ ok: false, error: "no-fetch" });
-        const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : NET_TIMEOUT_MS;
-        const controller = typeof AbortController === "function" ? new AbortController() : null;
-        const init = {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(path === "status" ? { ...body, uiLocale: dateLocale() } : body || {}),
-          credentials: "same-origin",
-        };
-        if (controller) init.signal = controller.signal;
-        const timer = setTimeout(() => {
-          if (controller) controller.abort();
-        }, timeoutMs);
-        return fetch(`/api/fact-memory/${path}`, init)
-          .then((response) => {
-            if (response.status === 401 || response.status === 404) return { ok: false, unavailable: true, error: `http-${response.status}` };
-            return response.json().then((payload) => {
-              if (!payload || typeof payload !== "object") return { ok: false, error: "bad-payload" };
-              return payload;
-            });
-          })
-          .catch((error) => ({ ok: false, error: String((error && error.message) || error) }))
-          .finally(() => clearTimeout(timer));
-      };
-
       const refreshConflicts = (open) => {
         if (!open) {
           conflicts = { loaded: true, groups: [] };
           publish();
           return Promise.resolve();
         }
-        return post("conflicts", {}).then((payload) => {
+        return postJson("conflicts", {}).then((payload) => {
           conflicts =
             payload && payload.ok
               ? { loaded: true, groups: Array.isArray(payload.groups) ? payload.groups : [] }
@@ -1036,7 +1015,7 @@ window.__ModuleLoader__.load({
       };
 
       const refreshStatus = () =>
-        post("status", {}).then((payload) => {
+        postJson("status", {}).then((payload) => {
           if (payload && payload.ok) {
             status = {
               loaded: true,
@@ -1093,7 +1072,7 @@ window.__ModuleLoader__.load({
         // is fast but not free on a large library.
         const options =
           kind === "vectors" || kind === "export" || kind === "wipe" || kind === "dedup" || kind === "audit" ? { timeoutMs: 120000 } : undefined;
-        return post(path, body, options).then((payload) => {
+        return postJson(path, body, options).then((payload) => {
           if (payload && payload.ok) {
             const n =
               kind === "export"
@@ -1217,13 +1196,13 @@ window.__ModuleLoader__.load({
           // Secrets live in the host credential store. The card never receives
           // the value back; it only re-reads whether the slot is configured.
           saveKey: (slot, value) =>
-            post("key", { slot, value }).then((payload) => {
+            postJson("key", { slot, value }).then((payload) => {
               const ok = Boolean(payload && payload.ok);
               if (ok) refreshStatus();
               return ok;
             }),
           clearKey: (slot) =>
-            post("key", { slot, clear: true }).then((payload) => {
+            postJson("key", { slot, clear: true }).then((payload) => {
               const ok = Boolean(payload && payload.ok);
               if (ok) refreshStatus();
               return ok;
@@ -1232,7 +1211,7 @@ window.__ModuleLoader__.load({
           // host for the busiest entities, which is a useful landing view.
           loadGraph: (entity, view) => {
             const wanted = String(entity ?? "").trim();
-            return post("graph", { entity: wanted, view: view === "all" ? "all" : "current", depth: 1, withFacts: true }).then((payload) => {
+            return postJson("graph", { entity: wanted, view: view === "all" ? "all" : "current", depth: 1, withFacts: true }).then((payload) => {
               if (payload && payload.ok) {
                 graph = {
                   loaded: true,
@@ -1266,7 +1245,7 @@ window.__ModuleLoader__.load({
             if (op && op.status === "running") return Promise.resolve();
             op = { kind: "proposal", status: "running" };
             publish();
-            return post("proposal-apply", { proposalId }).then((payload) => {
+            return postJson("proposal-apply", { proposalId }).then((payload) => {
               if (payload && payload.ok) op = { kind: "proposal", status: "done", count: payload.written ? 1 : 0, factId: String(payload.factId ?? "") };
               else if (payload && payload.unavailable) op = { kind: "proposal", status: "failed", errorKey: "op.unavailable" };
               else if (payload && (payload.stale === true || payload.status === "stale")) op = { kind: "proposal", status: "failed", errorKey: "op.proposalStale", detail: String(payload.reason || payload.detail || "") };
@@ -1279,7 +1258,7 @@ window.__ModuleLoader__.load({
             if (op && op.status === "running") return Promise.resolve();
             op = { kind: "proposalReject", status: "running" };
             publish();
-            return post("proposal-reject", { proposalId, reason: "rejected_in_card" }).then((payload) => {
+            return postJson("proposal-reject", { proposalId, reason: "rejected_in_card" }).then((payload) => {
               if (payload && payload.ok) op = { kind: "proposalReject", status: "done" };
               else if (payload && payload.unavailable) op = { kind: "proposalReject", status: "failed", errorKey: "op.unavailable" };
               else op = { kind: "proposalReject", status: "failed", error: String(payload?.error || "unknown") };
@@ -1292,7 +1271,7 @@ window.__ModuleLoader__.load({
             if (op && op.status === "running") return Promise.resolve();
             op = { kind: "resolve", status: "running" };
             publish();
-            return post("resolve", { factId }).then((payload) => {
+            return postJson("resolve", { factId }).then((payload) => {
               if (payload && payload.ok) op = { kind: "resolve", status: "done", count: Number(payload.superseded ?? 0) + 1 };
               else if (payload && payload.unavailable) op = { kind: "resolve", status: "failed", errorKey: "op.unavailable" };
               else op = { kind: "resolve", status: "failed", error: String(payload?.error || "unknown") };
@@ -1855,7 +1834,7 @@ window.__ModuleLoader__.load({
       if (op && op.status === "done") {
         opText =
           op.kind === "export"
-            ? t("op.exportDone", { n: op.count, path: op.path })
+            ? t("op.exportDone", { n: op.count })
             : op.kind === "resolve"
               ? t("op.resolveDone", { n: Math.max(0, op.count - 1) })
               : op.kind === "vectors"
@@ -2497,6 +2476,8 @@ window.__ModuleLoader__.load({
       "page.tabsLabel": "事实记忆视图",
       "page.subtitle": "{n} 条事实 · 跨会话记忆库",
       "page.unavailable": "记忆库暂不可用",
+      "page.loadFailed": "读取失败，请重试",
+      "page.loadFailedDetail": "读取失败：{error}。请重试。",
       "page.autoOn": "自动抽取已开启",
       "page.semanticOn": "向量：{model}",
       "page.searchPlaceholder": "搜索实体、属性或值…",
@@ -2827,6 +2808,8 @@ window.__ModuleLoader__.load({
       "page.tabsLabel": "Fact memory views",
       "page.subtitle": "{n} facts · cross-session memory",
       "page.unavailable": "Memory store unavailable",
+      "page.loadFailed": "Could not load. Please retry.",
+      "page.loadFailedDetail": "Could not load: {error}. Please retry.",
       "page.autoOn": "Auto-extract on",
       "page.semanticOn": "Vectors: {model}",
       "page.searchPlaceholder": "Search entities, predicates or values…",
@@ -3271,10 +3254,26 @@ window.__ModuleLoader__.load({
       // The queue refresh is manual and polled; an older answer must not replace
       // a newer one, and overlapping polls are wasted work.
       let queueRequest = 0;
+      let proposalsRequest = 0;
+      let conflictsRequest = 0;
+      let timelineRequest = 0;
+      let todosRequest = 0;
+      let dreamsRequest = 0;
 
       const refreshStatus = () =>
         postJson("status", {}).then((payload) => {
-          if (payload.ok) patch({ status: payload });
+          if (payload.ok) {
+            patch({ status: payload });
+          } else {
+            // Keep the last good counts on screen, but mark them stale: a
+            // silent failure left the header looking current forever.
+            const previous = store.getSnapshot().status;
+            patch({
+              status: previous
+                ? { ...previous, ok: false, error: payload.error || "failed" }
+                : { ok: false, error: payload.error || "failed", stats: {}, proposals: undefined, conflicts: undefined, extraction: undefined, semantic: undefined },
+            });
+          }
         });
 
       // ── feedback: one toast, dismissable, with undo when the act is reversible ──
@@ -3392,8 +3391,10 @@ window.__ModuleLoader__.load({
       };
 
       const loadProposals = () => {
+        const ticket = (proposalsRequest += 1);
         patch({ proposals: { loading: true, items: store.getSnapshot().proposals.items, error: null } });
         return postJson("proposals", { status: "pending" }).then((payload) => {
+          if (ticket !== proposalsRequest) return;
           patch({
             proposals: {
               loading: false,
@@ -3405,8 +3406,10 @@ window.__ModuleLoader__.load({
       };
 
       const loadConflicts = () => {
+        const ticket = (conflictsRequest += 1);
         patch({ conflicts: { loading: true, groups: store.getSnapshot().conflicts.groups, error: null } });
         return postJson("conflicts", {}).then((payload) => {
+          if (ticket !== conflictsRequest) return;
           patch({
             conflicts: {
               loading: false,
@@ -3891,9 +3894,11 @@ window.__ModuleLoader__.load({
       const loadTimeline = ({ force = false } = {}) => {
         const current = store.getSnapshot().timeline;
         if (current.loading && !force) return Promise.resolve();
+        const ticket = (timelineRequest += 1);
         patch({ timeline: { ...current, loading: true, error: null } });
         return postJson("timeline", { limit: 50 })
           .then((payload) => {
+            if (ticket !== timelineRequest) return payload;
             patch({
               timeline: {
                 ...store.getSnapshot().timeline,
@@ -3905,6 +3910,7 @@ window.__ModuleLoader__.load({
             return payload;
           })
           .catch((error) => {
+            if (ticket !== timelineRequest) return;
             patch({ timeline: { ...store.getSnapshot().timeline, loading: false, error: String(error?.message ?? error ?? "failed") } });
           });
       };
@@ -3912,9 +3918,11 @@ window.__ModuleLoader__.load({
       const loadTodos = ({ force = false } = {}) => {
         const current = store.getSnapshot().todos;
         if (current.loading && !force) return Promise.resolve();
+        const ticket = (todosRequest += 1);
         patch({ todos: { ...current, loading: true, error: null } });
         return postJson("todos", { status: current.status })
           .then((payload) => {
+            if (ticket !== todosRequest) return payload;
             patch({
               todos: {
                 ...store.getSnapshot().todos,
@@ -3926,6 +3934,7 @@ window.__ModuleLoader__.load({
             return payload;
           })
           .catch((error) => {
+            if (ticket !== todosRequest) return;
             patch({ todos: { ...store.getSnapshot().todos, loading: false, error: String(error?.message ?? error ?? "failed") } });
           });
       };
@@ -3955,8 +3964,10 @@ window.__ModuleLoader__.load({
       const loadDreams = ({ force = false } = {}) => {
         const current = store.getSnapshot().dream;
         if (current.loading && !force) return Promise.resolve();
+        const ticket = (dreamsRequest += 1);
         patch({ dream: { ...current, loading: true, error: null } });
         return postJson("dreams", {}).then((payload) => {
+          if (ticket !== dreamsRequest) return payload;
           const now = store.getSnapshot().dream;
           patch({
             dream: {
@@ -4115,6 +4126,25 @@ window.__ModuleLoader__.load({
 
       return {
         store,
+        // Slot disposal only unregisters the surfaces; the timers and in-flight
+        // reads belong to this controller and must die with the plugin.
+        dispose: () => {
+          if (queryTimer) clearTimeout(queryTimer);
+          queryTimer = null;
+          if (queueTimer) clearInterval(queueTimer);
+          queueTimer = null;
+          if (toastTimer) clearTimeout(toastTimer);
+          toastTimer = null;
+          factsRequest += 1;
+          detailRequest += 1;
+          graphRequest += 1;
+          queueRequest += 1;
+          proposalsRequest += 1;
+          conflictsRequest += 1;
+          timelineRequest += 1;
+          todosRequest += 1;
+          dreamsRequest += 1;
+        },
         // Called after a factory reset: the page must drop every cached list and
         // projection instead of showing the store it had before the wipe.
         afterWipe: () => {
@@ -4250,13 +4280,48 @@ window.__ModuleLoader__.load({
     // people who cannot separate the tints, and survives a black-and-white print.
     const STATUS_GLYPHS = { active: "●", scheduled: "◔", conflict: "◆", expired: "○", superseded: "◌", forgotten: "×" };
 
+    // Server enums can grow a value this build has no word for yet. The
+    // fallback renders the raw enum instead of a bare translation key.
+    function enumText(t, key, fallback) {
+      const text = t(key);
+      return text === key ? String(fallback ?? "") : text;
+    }
+
+    // Server errors arrive as English sentences; the page speaks the UI
+    // language. Known codes map to local words, everything else collapses to
+    // one retry hint instead of leaking the raw string into the wrong locale.
+    function loadErrorText(t, error) {
+      const raw = String(error ?? "").trim();
+      if (raw === "" || raw === "failed" || raw === "unavailable") return t("page.loadFailed");
+      const code = raw.toLowerCase();
+      if (code.includes("no store") || code.includes("store is not open") || code.includes("store unavailable")) return t("page.unavailable");
+      if (code.includes("no such table") || code.includes("database") || code.includes("sqlite")) return t("page.unavailable");
+      if (code.includes("timeout") || code.includes("timed out")) return t("page.loadFailed");
+      if (code.includes("not found")) return t("page.loadFailed");
+      if (/^[\u3400-\u9fff]/.test(raw)) return t("page.loadFailedDetail", { error: raw });
+      return t("page.loadFailed");
+    }
+
+    function LoadError({ error, t, onRetry }) {
+      if (!error) return null;
+      return jsxs("p", {
+        className: "FM_pgOp FM_pgOpBad",
+        children: [
+          loadErrorText(t, error),
+          onRetry
+            ? jsx("button", { className: "FM_pgMiniBtn", type: "button", onClick: onRetry, children: t("page.refresh") })
+            : null,
+        ],
+      });
+    }
+
     function StatusPill({ status, t }) {
       const tone = status === "conflict" ? "danger" : status === "scheduled" ? "warn" : status === "expired" || status === "superseded" ? "muted" : "ok";
       return jsxs("span", {
         className: `FM_pgPill FM_pgPill_${tone}`,
         children: [
           jsx("span", { className: "FM_pgPillGlyph", "aria-hidden": "true", children: STATUS_GLYPHS[status] || "•" }),
-          t(`page.status.${status}`),
+          enumText(t, `page.status.${status}`, status),
         ],
       });
     }
@@ -4306,10 +4371,10 @@ window.__ModuleLoader__.load({
               jsx(TimeAgo, { iso: fact.observedAt, zone, t }),
               jsx("span", { className: "FM_pgDot" }),
               fact.evidenceKind
-                ? jsx("span", { children: t(`page.evidenceKind.${fact.evidenceKind}`) })
+                ? jsx("span", { children: enumText(t, `page.evidenceKind.${fact.evidenceKind}`, fact.evidenceKind) })
                 : null,
               fact.evidenceKind ? jsx("span", { className: "FM_pgDot" }) : null,
-              jsx("span", { children: t(`page.evidence.${fact.evidenceLevel}`) }),
+              jsx("span", { children: enumText(t, `page.evidence.${fact.evidenceLevel}`, fact.evidenceLevel) }),
               jsx("span", { className: "FM_pgDot" }),
               jsx("span", { className: "FM_pgId", children: `#${String(fact.id).slice(0, 8)}` }),
               fact.sources ? jsx("span", { className: "FM_pgSources", children: t("page.sourceCount", { n: fact.sources }) }) : null,
@@ -6734,6 +6799,15 @@ window.__ModuleLoader__.load({
         refreshSessions,
         openDrawer,
         openInPanel,
+        dispose: () => {
+          drawerRequest += 1;
+          if (drawerPlaceTimer) clearTimeout(drawerPlaceTimer);
+          drawerPlaceTimer = null;
+          for (const timers of turnTimers.values()) {
+            for (const timer of timers) clearTimeout(timer);
+          }
+          turnTimers.clear();
+        },
         // The drawer, the turn cards and the sidebar marks all cache what the
         // store said; a wipe makes every one of those numbers a lie.
         resetAfterWipe: () => {
@@ -6776,7 +6850,7 @@ window.__ModuleLoader__.load({
           jsxs("span", {
             className: "FM_drRowMeta",
             children: [
-              jsx("span", { className: `FM_pgStatus FM_pgStatus_${fact.status}`, children: t(statusKey) }),
+              jsx("span", { className: `FM_pgStatus FM_pgStatus_${fact.status}`, children: enumText(t, statusKey, fact.status) }),
               jsx("span", { className: "FM_drTime", children: shortTime(fact.observedAt, zone) }),
             ],
           }),
@@ -6898,7 +6972,7 @@ window.__ModuleLoader__.load({
             : state === "waiting" || state === "retrying" || state === "skipped" || state === "unconfigured"
               ? "warn"
               : "muted";
-      return jsx("span", { className: `FM_pgPill FM_pgPill_${tone}`, children: t(`page.queue.state.${state}`) });
+      return jsx("span", { className: `FM_pgPill FM_pgPill_${tone}`, children: enumText(t, `page.queue.state.${state}`, state) });
     }
 
     /**
@@ -7276,7 +7350,7 @@ window.__ModuleLoader__.load({
         className: "FM_pgQueue",
         children: [
           bar,
-          queue.error ? jsx("p", { className: "FM_pgOp FM_pgOpBad", children: queue.error }) : null,
+          queue.error ? jsx(LoadError, { error: queue.error, t, onRetry: () => actions.loadQueue({ force: true }) }) : null,
           data
             ? jsx("div", { className: "FM_pgQueueBody", children: sections })
             : jsx(EmptyState, { icon: "clock", title: t("page.queue.empty"), hint: t("page.queue.emptyHint") }),
@@ -7358,7 +7432,7 @@ window.__ModuleLoader__.load({
               }),
             ],
           }),
-          timeline.error ? jsx("p", { className: "FM_pgOp FM_pgOpBad", children: timeline.error }) : null,
+          timeline.error ? jsx(LoadError, { error: timeline.error, t, onRetry: () => actions.loadTimeline({ force: true }) }) : null,
           timeline.items.length === 0
             ? jsx(EmptyState, { icon: "clock", title: t("page.timeline.empty"), hint: t("page.timeline.emptyHint") })
             : jsx("div", {
@@ -7380,7 +7454,7 @@ window.__ModuleLoader__.load({
                                 jsx("span", { children: event.predicate }),
                                 jsx("span", { children: shortTime(event.occurredAt, zone) }),
                                 event.evidenceLevel
-                                  ? jsx("span", { children: t(`page.evidence.${event.evidenceLevel}`) })
+                                  ? jsx("span", { children: enumText(t, `page.evidence.${event.evidenceLevel}`, event.evidenceLevel) })
                                   : null,
                               ],
                             }),
@@ -7414,7 +7488,7 @@ window.__ModuleLoader__.load({
               }),
             ],
           }),
-          todos.error ? jsx("p", { className: "FM_pgOp FM_pgOpBad", children: todos.error }) : null,
+          todos.error ? jsx(LoadError, { error: todos.error, t, onRetry: () => actions.loadTodos({ force: true }) }) : null,
           todos.items.length === 0
             ? jsx(EmptyState, { icon: "check", title: t("page.todos.empty"), hint: t("page.todos.emptyHint") })
             : jsx("div", {
@@ -7804,7 +7878,7 @@ window.__ModuleLoader__.load({
         className: "FM_pgDreamTab",
         children: [
           bar,
-          dream.error ? jsx("p", { className: "FM_pgMuted", children: String(dream.error) }) : null,
+          dream.error ? jsx(LoadError, { error: dream.error, t, onRetry: () => actions.loadDreams({ force: true }) }) : null,
           backfillConfirm,
           notice ? jsx("p", { className: "FM_pgMuted", children: notice }) : null,
           // A paused layer looks exactly like an idle one; say so, and say how it
@@ -8144,7 +8218,13 @@ window.__ModuleLoader__.load({
                               ),
                             ),
                           }),
-                          state.facts.loading && state.facts.items.length === 0
+                          state.facts.error && state.facts.items.length === 0
+                            ? jsxs("div", {
+                                children: [
+                                  jsx(LoadError, { error: state.facts.error, t, onRetry: () => actions.loadFacts() }),
+                                ],
+                              })
+                            : state.facts.loading && state.facts.items.length === 0
                             ? jsx(FactSkeleton, { rows: 3 })
                             : state.facts.items.length === 0
                               ? jsx(EmptyState, {
@@ -8186,6 +8266,7 @@ window.__ModuleLoader__.load({
                               : jsxs("div", {
                                   className: "FM_pgFactListWrap",
                                   children: [
+                                    state.facts.error ? jsx(LoadError, { error: state.facts.error, t, onRetry: () => actions.loadMoreFacts() }) : null,
                                     jsx("div", {
                                       className: "FM_pgFactList",
                                       children: state.facts.items.map((fact) =>
@@ -8283,7 +8364,7 @@ window.__ModuleLoader__.load({
                             ],
                           }),
                           state.graph.loading ? jsx("p", { className: "FM_pgMuted", children: t("page.loading") }) : null,
-                          state.graph.error ? jsx("p", { className: "FM_pgOp FM_pgOpBad", children: state.graph.error }) : null,
+                          state.graph.error ? jsx(LoadError, { error: state.graph.error, t, onRetry: () => actions.loadGraph(state.graph.entity, state.graph.view) }) : null,
                           state.graph.data
                             ? jsx(NebulaCanvas, { graph: state.graph, t, actions })
                             : jsx(EmptyState, { icon: "graph", title: t("page.graph.prompt"), hint: t("page.graph.promptHint") }),
@@ -8317,7 +8398,9 @@ window.__ModuleLoader__.load({
                       })
                     : null,
                   state.tab === "proposals"
-                    ? state.proposals.items.length === 0
+                    ? state.proposals.error && state.proposals.items.length === 0
+                      ? jsx(LoadError, { error: state.proposals.error, t, onRetry: () => actions.refreshAll() })
+                      : state.proposals.items.length === 0
                       ? jsx(EmptyState, { icon: "spark", title: t("page.proposals.empty"), hint: t("page.proposals.emptyHint") })
                       : jsx("div", {
                           className: "FM_pgCards",
@@ -8376,7 +8459,9 @@ window.__ModuleLoader__.load({
                         })
                     : null,
                   state.tab === "conflicts"
-                    ? state.conflicts.groups.length === 0
+                    ? state.conflicts.error && state.conflicts.groups.length === 0
+                      ? jsx(LoadError, { error: state.conflicts.error, t, onRetry: () => actions.refreshAll() })
+                      : state.conflicts.groups.length === 0
                       ? jsx(EmptyState, { icon: "check", title: t("page.conflicts.empty"), hint: t("page.conflicts.emptyHint") })
                       : jsx("div", {
                           className: "FM_pgCards",
@@ -8436,7 +8521,9 @@ window.__ModuleLoader__.load({
               state.detail
                 ? state.detail.loading
                   ? jsx("aside", { className: "FM_pgRail", children: jsx("p", { className: "FM_pgMuted", children: t("page.loading") }) })
-                  : state.detail.kind === "fact"
+                  : state.detail.error
+                    ? jsx("aside", { className: "FM_pgRail", children: jsx(LoadError, { error: state.detail.error, t, onRetry: () => actions.refreshAll() }) })
+                    : state.detail.kind === "fact"
                     ? jsx(FactDetail, { detail: state.detail, t, zone, actions })
                     : jsx(EntityDetail, { detail: state.detail, t, zone, actions })
                 : null,
@@ -8638,6 +8725,8 @@ window.__ModuleLoader__.load({
             for (const dispose of disposers) {
               if (typeof dispose === "function") dispose();
             }
+            if (typeof surfaces.dispose === "function") surfaces.dispose();
+            if (typeof page.dispose === "function") page.dispose();
           };
         },
         "dsh-fact-memory: page registration",
