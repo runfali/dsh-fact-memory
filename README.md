@@ -95,7 +95,7 @@ One known boundary: a one-shot CLI session can exit inside the delay window. Set
 
 ## Requirements
 
-- dsh `>= 0.2.2-rc.1` (the package's `compatibility` field also caps it at `< 0.3.0-0`)
+- dsh `>= 0.2.2-rc.1 < 0.4.0-0` (`engines.dsh` and the package's `compatibility` field carry the same range; the 0.3.x and 0.2.2 lines are both covered)
 - Node `>= 22.13` (the host's own runtime qualifies; `node:sqlite` must include FTS5)
 
 No native modules, no compilation step. The plugin makes no network call of its own until you configure an embedding, rerank or extraction endpoint — with the defaults (every channel off, `llmSource: host`) nothing leaves the machine.

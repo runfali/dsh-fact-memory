@@ -83,3 +83,48 @@ test("both READMEs cross-link and the English one carries no Chinese prose", () 
     .filter(({ line }) => !line.includes("README.zh-CN.md"));
   assert.deepEqual(offenders.map((item) => item.index), [], "the English README must stay English");
 });
+
+/** Minimal semver compare for the ">=lo <hi" ranges this package declares (no semver dep). */
+function parseVer(v) {
+  const [core, pre = ""] = String(v).split("-", 2);
+  return { n: core.split(".").map(Number), pre: pre === "" ? null : pre.split(".") };
+}
+function cmpVer(a, b) {
+  const A = parseVer(a), B = parseVer(b);
+  for (let i = 0; i < 3; i++) if (A.n[i] !== B.n[i]) return A.n[i] < B.n[i] ? -1 : 1;
+  if (A.pre === null && B.pre === null) return 0;
+  if (A.pre === null) return 1;
+  if (B.pre === null) return -1;
+  for (let i = 0; i < Math.max(A.pre.length, B.pre.length); i++) {
+    if (A.pre[i] === undefined) return -1;
+    if (B.pre[i] === undefined) return 1;
+    const x = A.pre[i], y = B.pre[i];
+    if (/^\d+$/.test(x) && /^\d+$/.test(y)) { if (+x !== +y) return +x < +y ? -1 : 1; }
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+/** Pure-comparator satisfaction (host gate uses includePrerelease), for ">=lo <hi" only. */
+function satisfiesRange(range, version) {
+  return range.split("||").some((alt) =>
+    alt.trim().split(/\s+/).every((c) => {
+      const m = /^(>=|<=|>|<)(.+)$/.exec(c.trim());
+      if (!m) return false;
+      const cmp = cmpVer(version, m[2]);
+      return { ">=": cmp >= 0, "<=": cmp <= 0, ">": cmp > 0, "<": cmp < 0 }[m[1]];
+    }),
+  );
+}
+
+test("engines.dsh and compatibility.dsh agree and admit the current host lines", () => {
+  const pkg = JSON.parse(readme("package.json"));
+  assert.equal(pkg.engines.dsh, pkg.dsh.compatibility.dsh, "engines.dsh and dsh.compatibility.dsh must be the same string");
+  for (const ok of ["0.2.2-rc.1", "0.2.2-rc.5", "0.2.2", "0.3.0-rc.1", "0.3.0"]) {
+    assert.equal(satisfiesRange(pkg.engines.dsh, ok), true, `${pkg.engines.dsh} should admit ${ok}`);
+  }
+  for (const no of ["0.2.2-alpha.0", "0.4.0-0", "0.4.0-rc.1", "0.4.0"]) {
+    assert.equal(satisfiesRange(pkg.engines.dsh, no), false, `${pkg.engines.dsh} should reject ${no}`);
+  }
+  // Negative control: the pre-0.3.0 range must reject the current host, proving this can go red.
+  assert.equal(satisfiesRange(">=0.2.2-rc.1 <0.3.0-0", "0.3.0-rc.1"), false);
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.6 — 2026-12-14
+
+- Declare the 0.3.x host line: widen `engines.dsh` / `compatibility.dsh` from `<0.3.0-0` to `<0.4.0-0` and lift the schemastery test fixture to the host's 3.20.0 (range stays `^3.18.4`). Verified against the 0.3.0-rc.1 host: the plugin's five host surfaces (`tools.register`, `agent/pre-step`, `systemPrompt.context`, `connection.fetch.register`, client slots) are unchanged, and the host gate (`evaluatePluginCompatibility`) accepts the widened manifest. No runtime behaviour change.
+
 ## 0.13.5 — 2026-12-11
 
 - Name the near-duplicate merge proposal kind: the host files `merge` proposals and the card prints the kind pill through a dynamic key, so a missing dictionary entry showed the raw key `page.proposalKind.merge` instead of a word.
@@ -42,4 +46,3 @@
 - Render repeated writes in the current language without repeating the storage operation. Existing facts and receipts require no migration.
 - Re-render a legacy receipt from the sink its own message recorded, so a replay never claims a table the original write never reached.
 - Cap English predicate names by words rather than characters, so a three-word label such as "staging deployment status" is no longer refused; Chinese keeps the 24-character cap.
-
