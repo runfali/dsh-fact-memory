@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.8 — 2026-12-15
+
+- Honor the picked thinking effort on both extraction sources: an explicit `off`/`none` disables thinking, while any other effort enables it even when the custom `extractThinking` switch is off; an empty host effort still tries to disable thinking. Custom requests now carry `reasoning_effort`, and the resolved effort is shown in status.
+- Give every extraction call the thinking budget, not only the first pass: when thinking is allowed, the first pass, both repair calls and the cross-segment merge all start at 6144 output tokens (2048 otherwise). Host runs no longer inherit the custom switch's budget.
+- Keep a budget-truncated structured reply recoverable: a gateway 502 reporting `structured_output_failed` with `finish_reason=length` retries once with a doubled output budget, capped at 8192. The thinking-off shape accepted by an endpoint is now remembered for every explicit off/none request.
+- If an endpoint rejects `reasoning_effort`, drop only that field and retry: the response format and schema downgrade remain independent, thinking is not silently switched off, and the refusal is remembered for that endpoint.
+- Make the settings card source-aware: custom endpoints show the full localized effort ladder (`off`, `none`, `minimal`, `low`, `medium`, `high`, `max`) regardless of a stale host model ref or cached host effort list; `extractReasoningEffort` is editable in both sources and the current choice is never duplicated.
+- Update both READMEs and add seven regression tests for custom repair/merge budgets, explicit effort versus the switch, disabled-thinking shape caching, rejected `reasoning_effort`, and source-aware effort choices (508 tests pass).
+
 ## 0.13.7 — 2026-12-14
 
 Code audit follow-up (33 findings: 1 P0, 2 P1, 18 P2, 9 P3 — full report in `docs/reports/2026-12-14-code-audit.md`).
