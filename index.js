@@ -1093,7 +1093,7 @@ function apply(ctx, config) {
         // Host mode: what the panel picked ("" = follow the session) and the
         // effort that will be sent, so the status line shows the real choice.
         modelRef: String(cfg.llmSource ?? "host") === "custom" ? "" : String(cfg.extractModelRef ?? ""),
-        effort: String(cfg.llmSource ?? "host") === "custom" ? "" : String(cfg.extractReasoningEffort ?? ""),
+        effort: String(cfg.extractReasoningEffort ?? ""),
         confidenceMin: Number(cfg.extractConfidenceMin ?? 0.6),
         delayMs: Number(cfg.extractDelayMs ?? 5000),
         thinking: cfg.extractThinking === true,
@@ -2802,23 +2802,40 @@ function apply(ctx, config) {
     return host ? { kind: "host", ...host } : null;
   };
 
+  const pickedEffortOf = (cfg) => String(cfg.extractReasoningEffort ?? "").trim();
+  const effortIsOff = (effort) => {
+    const lower = effort.toLowerCase();
+    return lower === "off" || lower === "none";
+  };
   /**
    * What a pass asks of the model: the legacy `extractThinking` flag plus the
-   * effort the user picked. A picked effort is authoritative and implies
-   * "thinking allowed" (otherwise the off-ladder would fight the choice); an
-   * empty one leaves the old behaviour exactly as it was.
+   * effort the user picked. A picked effort is authoritative on both sources:
+   * off/none stop thinking and anything else allows it. With no pick only a
+   * custom endpoint's switch enables thinking; the host path ignores that switch
+   * and lets its own effort ladder decide.
    */
+  const thinkingAllowed = (cfg, providerKind) => {
+    const effort = pickedEffortOf(cfg);
+    if (effort !== "") return !effortIsOff(effort);
+    return providerKind === "custom" && cfg.extractThinking === true;
+  };
   const effortArgs = (cfg) => ({
-    thinking: cfg.extractThinking === true,
-    reasoningEffort: String(cfg.extractReasoningEffort ?? "").trim(),
+    thinking: thinkingAllowed(cfg, "custom"),
+    reasoningEffort: pickedEffortOf(cfg),
   });
+  // Thinking and the answer share one output budget. A pass that is allowed to
+  // think starts from a bigger one; the custom path doubles once more if the
+  // gateway still reports the budget as spent (see src/llm.js).
+  const extractBudget = (cfg, provider) => (
+    thinkingAllowed(cfg, provider && provider.kind === "custom" ? "custom" : "host") ? 6144 : 2048
+  );
 
   const callExtractModel = async (
     provider,
     { prompt, signal, timeoutMs = 60_000, thinking = false, reasoningEffort = "", system = EXTRACT_SYSTEM, schema = EXTRACT_SCHEMA, maxTokens = 2048 },
   ) => {
     if (provider.kind === "custom") {
-      return callCustomText(provider, { system, prompt, signal, timeoutMs, thinking, schema, maxTokens });
+      return callCustomText(provider, { system, prompt, signal, timeoutMs, thinking, reasoningEffort, schema, maxTokens });
     }
     const llm = ctxGet("llm");
     // `extractThinking` is a custom-endpoint switch: the host path always runs
@@ -3190,6 +3207,7 @@ function apply(ctx, config) {
           }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
         ...effortArgs(cfg),
+        maxTokens: extractBudget(cfg, provider),
       });
     } catch (error) {
       return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error" };
@@ -3211,6 +3229,7 @@ function apply(ctx, config) {
             "\n\n" +
             buildRepairPrompt({ previous: answer, error: parsed.error, text }),
           ...effortArgs(cfg),
+          maxTokens: extractBudget(cfg, provider),
         });
         parsed = parseExtraction(repaired);
       } catch (error) {
@@ -3245,6 +3264,7 @@ function apply(ctx, config) {
               text,
             }),
           ...effortArgs(cfg),
+          maxTokens: extractBudget(cfg, provider),
         });
         const second = parseExtraction(repaired);
         if (second.ok) {
@@ -3311,6 +3331,7 @@ function apply(ctx, config) {
       answer = await callExtractModel(provider, {
         prompt: buildMergePrompt({ candidates: local.candidates }),
         ...effortArgs(cfg),
+        maxTokens: extractBudget(cfg, provider),
         system: MERGE_SYSTEM,
         schema: MERGE_SCHEMA,
       });

@@ -2378,6 +2378,7 @@ test("a picked host model and effort are what the extraction call uses", async (
   assert.equal(llm.calls[0].provider, "other");
   assert.equal(llm.calls[0].model, "deep-think");
   assert.equal(llm.calls[0].reasoningEffort, "max");
+  assert.equal(llm.calls[0].maxTokens, 6144, "a picked on-effort allows thinking and gets its budget");
   ctx.__dispose();
 });
 
@@ -2396,7 +2397,106 @@ test("the host path ignores the custom-endpoint thinking switch", async () => {
   // The switch belongs to a custom endpoint; the host path always runs the
   // effort ladder, so its first attempt is the first off id.
   assert.equal(llm.calls[0].reasoningEffort, "none");
+  assert.equal(llm.calls[0].maxTokens, 2048, "the host is not given the custom switch's budget");
   ctx.__dispose();
+});
+
+function customReply(content) {
+  return { status: 200, text: JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }) };
+}
+
+test("both custom repair calls keep the thinking budget and picked effort", async () => {
+  const firstAnswers = [
+    "not json",
+    JSON.stringify({ facts: [{ entity: "manual", entityType: "service", predicate: "端口", value: "9922", cardinality: "single", confidence: 0.9, quote: "原文里没有的引文" }] }),
+  ];
+  for (const [index, first] of firstAnswers.entries()) {
+    const gateway = await serveReplies([customReply(first), ANSWERED]);
+    const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: `repair-thinking-${index}`, llmApiKeyEnv: "", extractThinking: true, extractReasoningEffort: "low" } });
+    try {
+      const payload = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：manual 服务的端口是 9922。" });
+      assert.equal(payload.ok, true, JSON.stringify(payload));
+      assert.equal(payload.saved, 1, "the repair answer is stored");
+      assert.equal(gateway.seen.length, 2, "one extraction call plus one repair");
+      for (const sent of gateway.seen) {
+        assert.equal(sent.max_tokens, 6144, "repair keeps the thinking budget");
+        assert.equal(sent.reasoning_effort, "low");
+        assert.equal(sent.enable_thinking, undefined);
+      }
+    } finally {
+      ctx.__dispose();
+      gateway.close();
+    }
+  }
+});
+
+test("a picked custom effort sets thinking and its budget while off overrides the switch", async () => {
+  const cases = [
+    { name: "picked low with switch off", overrides: { extractThinking: false, extractReasoningEffort: "low" }, budget: 6144, effort: "low", off: false },
+    { name: "picked off with switch on", overrides: { extractThinking: true, extractReasoningEffort: "off" }, budget: 2048, effort: "none", off: true },
+    { name: "auto with switch on", overrides: { extractThinking: true, extractReasoningEffort: "" }, budget: 6144, effort: undefined, off: false },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const gateway = await serveReplies([customReply('{"facts":[]}')]);
+    const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: `effort-model-${index}`, llmApiKeyEnv: "", ...item.overrides } });
+    try {
+      const payload = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：aml 的端口是 7803" });
+      assert.equal(payload.ok, true, item.name + " " + JSON.stringify(payload));
+      assert.equal(gateway.seen.length, 1, item.name);
+      const sent = gateway.seen[0];
+      assert.equal(sent.max_tokens, item.budget, item.name + " budget");
+      assert.equal(sent.reasoning_effort, item.effort, item.name + " effort");
+      if (item.off) assert.equal(sent.enable_thinking, false, item.name + " switches thinking off");
+      else assert.equal(sent.enable_thinking, undefined, item.name + " leaves thinking on");
+    } finally {
+      ctx.__dispose();
+      gateway.close();
+    }
+  }
+});
+
+test("the custom merge call keeps the thinking budget and picked effort", async () => {
+  const first = JSON.stringify({
+    facts: [
+      { entity: "alpha", entityType: "project", predicate: "端口", value: "7001", cardinality: "single", confidence: 0.9, quote: "alpha 的端口是 7001" },
+      { entity: "beta", entityType: "project", predicate: "端口", value: "7002", cardinality: "single", confidence: 0.9, quote: "beta 的端口是 7002" },
+    ],
+  });
+  const second = JSON.stringify({
+    facts: [{ entity: "alpha", entityType: "project", predicate: "端口", value: "7001", cardinality: "single", confidence: 0.9, quote: "alpha 的端口是 7001" }],
+  });
+  const merged = JSON.stringify({
+    facts: [
+      { entity: "alpha", predicate: "端口", value: "7001", sources: [0], confidence: 0.9 },
+      { entity: "beta", predicate: "端口", value: "7002", sources: [1], confidence: 0.9 },
+    ],
+  });
+  const gateway = await serveReplies([customReply(first), customReply(second), customReply(merged)]);
+  const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: "merge-thinking", llmApiKeyEnv: "", extractThinking: true, extractReasoningEffort: "low", extractMaxChars: 500, extractChunksPerPass: 2, extractMerge: true } });
+  try {
+    const pad = "说明文字".repeat(160);
+    const events = [
+      userEvent("m1", `记住：alpha 的端口是 7001，beta 的端口是 7002。${pad}`),
+      userEvent("m2", `记住：alpha 的端口是 7001。${pad}`),
+    ];
+    const session = fakeSession(events);
+    ctx.__agent(session.id);
+    await ctx.__preStep()[0](
+      { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+      async () => ({ kind: "enter", messages: [] }),
+    );
+    ctx.__sessionEvent(session, turnEnd(2, 2));
+    await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+    assert.equal(gateway.seen.length, 3, "two chunk extractions plus one merge");
+    for (const sent of gateway.seen) {
+      assert.equal(sent.max_tokens, 6144, "merge keeps the thinking budget");
+      assert.equal(sent.reasoning_effort, "low");
+    }
+    assert.equal((await status(ctx)).extraction.lastRun.modelMerged, true, "the model merge answer was applied");
+  } finally {
+    ctx.__dispose();
+    gateway.close();
+  }
 });
 
 test("the model picker route lists configured providers and resolves one model", async () => {

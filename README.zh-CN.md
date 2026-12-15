@@ -180,14 +180,14 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `extractConfidenceMin` | `0.6` | 低于这个置信度的候选写成提案，不写成事实。 |
 | `extractMaxChars` | `12000` | 单次抽取的字符上限（约 4000 tokens）；超出则切成多段。段切小一点，密集文本才不会被单段事实上限卡住。 |
 | `extractMaxFacts` | `16` | 一段文字最多产出几条事实。模型按文本顺序取、抽满即停，所以比这更密的段会丢尾部；密集日志可调高，只想留重点就调低。 |
-| `extractThinking` | `false` | 仅自定义端点：是否让抽取模型先思考。宿主模式下由 `extractReasoningEffort` 决定。默认关：思考会吃掉输出预算，而抽取不需要推理。 |
+| `extractThinking` | `false` | 仅自定义端点：档位留空时是否让抽取模型先思考。显式档位优先：`off`/`none` 关、其它档开；宿主空档总是尝试关闭。思考开启时单次输出预算 2048→6144（给正文留余量，思考本身仍从这个预算里花）。默认关：抽取不需要推理。 |
 | `extractModelRef` | `""` | 宿主模式：用哪个模型抽取，写成 `provider/model`。留空 = 跟随当前会话的模型；设置卡从宿主模型目录里选。 |
 | `extractFallbackSource` | `"host"` | 备用抽取走哪一类：`host`（宿主模型）/ `custom`（下方独立端点）/ `none`（即使填了宿主备用也关闭）。备用与主模型可以分属不同类型，所以主模型坏掉时能整家换掉。 |
 | `extractFallbackModelRef` | `""` | `host` 备用的模型，写成 `provider/model`。主模型连续失败 3 次后，第 4-6 次改用它；它再失败 3 次会回到主模型再试 3 次，全都失败才搁置。留空 = 不启用宿主备用。 |
 | `fallbackBaseUrl` | `""` | `custom` 备用：另一家服务的基址，可以与 `llmBaseUrl` 不同（例如另一台机器）。 |
 | `fallbackModel` | `""` | `custom` 备用：发给该端点的模型标识。 |
 | `fallbackApiKeyEnv` | `"FACT_MEMORY_FALLBACK_KEY"` | `custom` 备用：密钥环境变量名。与主密钥分开保存，设置卡里单独填写。 |
-| `extractReasoningEffort` | `""` | 宿主模式：直接发送的思考档位（`off` / `low` / `high` / `max`，以该模型声明的为准）。留空时由 `extractThinking` 决定；选了档位但模型不支持时会退回不思考，不会让整轮抽取失败。 |
+| `extractReasoningEffort` | `""` | 思考档位，宿主与自定义端点都生效（`off` / `none` / `minimal` / `low` / `medium` / `high` / `max`，宿主还可填模型自己声明的档位）。显式档位优先于 `extractThinking` 开关：`off`/`none` 关思考；其它档开思考并把输出预算抬到 6144。留空时自定义端点看 `extractThinking`、宿主尝试关闭；端点拒绝 `reasoning_effort` 时只丢掉这个字段再试，不会让整轮抽取失败。 |
 | `extractMerge` | `true` | 多段之间出现重复或同一属性两个值时，额外调一次模型归并。模型只能重排给定候选，编造值即整份作废。 |
 | `extractChunksPerPass` | `2` | 一轮最多处理几段（1–4）。 |
 | `extractPredicateHints` | `true` | 把库里跨主体复用的属性名（以及文内主体用过的属性名）喂给抽取模型。它只是提示，不封闭词表；新属性仍可新建。 |
@@ -219,7 +219,7 @@ dsh plugin --profile web add /absolute/path/to/dsh-fact-memory
 | `dreamBackfillMaxSessions` | `50` | 一次手动历史回填最多读多少个旧会话（新的优先），已采集的会话跳过。 |
 | `dreamBackfillMaxChars` | `200000` | 一次手动历史回填最多往待整理队列里拷多少字符。 |
 
-> 自定义抽取端点按「OpenAI 兼容」但容错读取：`choices[].message.content`（字符串，或 `{type:"text",text}` 数组）、`choices[].text`、Responses 的 `output_text` / `output[]`，以及 JSON 正文后面被网关追加了 `data: [DONE]` 的情况都能取出文本。200 却没有正文时，报错会带上原因（`finish_reason=length`、只有 `reasoning_content`、或端点返回的 `error`），不再统一说 "no text"。请求侧也按档降级：关闭思考会一次带上三种写法（`chat_template_kwargs.enable_thinking`、`enable_thinking`、`reasoning_effort`），端点拒哪一种就收窄到它接受的最小写法并记住；`response_format`、`max_completion_tokens` 同样自动退让。有一种失败不是配置错：某些模型的思考长度随输出预算线性增长，调大 `maxTokens` 只会买来更多思考、正文永远为空——这时报错直接写明「预算全被 reasoning_content 吃掉」，并建议在网关侧关掉思考，而不是无济于事地加预算；只有「答案确实被截断」才会自动翻倍一次（上限 8192）。抽取失败的那一次运行、以及挂起列表里的每一行，队列页都有「重试抽取」按钮：用当初的原文按当前配置再读一遍，点一次等于一次模型调用。
+> 自定义抽取端点按「OpenAI 兼容」但容错读取：`choices[].message.content`（字符串，或 `{type:"text",text}` 数组）、`choices[].text`、Responses 的 `output_text` / `output[]`，以及 JSON 正文后面被网关追加了 `data: [DONE]` 的情况都能取出文本。200 却没有正文时，报错会带上原因（`finish_reason=length`、只有 `reasoning_content`、或端点返回的 `error`），不再统一说 "no text"。请求侧也按档降级：关闭思考会一次带上三种写法（`chat_template_kwargs.enable_thinking`、`enable_thinking`、`reasoning_effort`），端点拒哪一种就收窄到它接受的最小写法并记住；`response_format`、`max_completion_tokens` 同样自动退让。有一种失败不是配置错：某些模型的思考长度随输出预算线性增长，调大 `maxTokens` 只会买来更多思考、正文永远为空——这时报错直接写明「预算全被 reasoning_content 吃掉」，并建议在网关侧关掉思考，而不是无济于事地加预算；只有「答案确实被截断」才会自动翻倍一次（上限 8192）。抽取失败的那一次运行、以及挂起列表里的每一行，队列页都有「重试抽取」按钮：用当初的原文按当前配置再读一遍，点一次等于一次模型调用。显式档位被端点拒绝时只去掉 `reasoning_effort` 重试，不会顺手改发关闭思考的字段。
 
 覆盖示例（写在 profile 的 patch 层）：
 

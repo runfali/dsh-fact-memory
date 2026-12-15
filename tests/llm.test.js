@@ -204,6 +204,94 @@ test("a truncated answer gets one doubled budget before any retry without respon
   }
 });
 
+test("a gateway 502 for a budget-cut structured reply is retried with a doubled budget", async () => {
+  const server = await serve((index) =>
+    index === 0
+      ? { status: 502, text: body({ error: { type: "structured_output_failed", code: "structured_output_failed", message: "structured output was incomplete (finish_reason=length); increase the output budget" } }) }
+      : body({ choices: [{ message: { content: '{"facts":[]}' } }] }),
+  );
+  try {
+    assert.equal(await ask(server.url, { thinking: true, reasoningEffort: "low", maxTokens: 6144 }), '{"facts":[]}');
+    assert.equal(server.bodies.length, 2);
+    assert.equal(server.bodies[0].max_tokens, 6144);
+    assert.equal(server.bodies[1].max_tokens, 8192);
+    assert.equal(server.bodies[0].reasoning_effort, "low");
+    assert.equal(server.bodies[0].enable_thinking, undefined);
+    assert.equal(server.bodies[0].thinking, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a picked off effort turns thinking off even when the switch is on", async () => {
+  const server = await serve([body({ choices: [{ message: { content: '{"facts":[]}' } }] })]);
+  try {
+    assert.equal(await ask(server.url, { thinking: true, reasoningEffort: "off" }), '{"facts":[]}');
+    assert.equal(server.bodies[0].reasoning_effort, "none");
+    assert.equal(server.bodies[0].enable_thinking, false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a picked effort turns thinking on even when the switch is off", async () => {
+  const server = await serve([body({ choices: [{ message: { content: '{"facts":[]}' } }] })]);
+  try {
+    assert.equal(await ask(server.url, { thinking: false, reasoningEffort: "low" }), '{"facts":[]}');
+    const sent = server.bodies[0];
+    assert.equal(sent.reasoning_effort, "low");
+    assert.equal(sent.enable_thinking, undefined);
+    assert.equal(sent.chat_template_kwargs, undefined);
+    assert.equal(sent.thinking, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test("an off effort with the switch on remembers the accepted off shape", async () => {
+  const server = await serve((index, sent) => {
+    const onlyThinkingField =
+      sent.thinking && sent.thinking.type === "disabled"
+      && sent.reasoning_effort === undefined
+      && sent.enable_thinking === undefined
+      && sent.chat_template_kwargs === undefined;
+    return onlyThinkingField
+      ? body({ choices: [{ message: { content: '{"facts":[]}' } }] })
+      : { status: 400, text: body({ error: { message: "unknown field enable_thinking" } }) };
+  });
+  try {
+    assert.equal(await ask(server.url, { thinking: true, reasoningEffort: "off" }), '{"facts":[]}');
+    assert.equal(await ask(server.url, { thinking: true, reasoningEffort: "off" }), '{"facts":[]}');
+    assert.equal(server.bodies.length, 4, "two rejections, one accepted probe, then the cached shape");
+    assert.deepEqual(server.bodies[2].thinking, { type: "disabled" });
+    assert.deepEqual(server.bodies[3].thinking, { type: "disabled" });
+    assert.equal(server.bodies[3].enable_thinking, undefined);
+    assert.equal(server.bodies[3].reasoning_effort, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test("an endpoint that refuses reasoning_effort loses only that field and remembers", async () => {
+  const schema = { type: "object", properties: { facts: { type: "array" } }, required: ["facts"], additionalProperties: false };
+  const server = await serve((index, sent) => sent.reasoning_effort !== undefined
+    ? { status: 400, text: body({ error: { message: "unknown field reasoning_effort" } }) }
+    : body({ choices: [{ message: { content: '{"facts":[]}' } }] }));
+  try {
+    assert.equal(await ask(server.url, { thinking: true, reasoningEffort: "low", schema }), '{"facts":[]}');
+    assert.equal(await ask(server.url, { thinking: true, reasoningEffort: "high", schema }), '{"facts":[]}');
+    assert.equal(server.bodies.length, 3, "one 400 without the field, then both calls skip it");
+    assert.equal(server.bodies[0].reasoning_effort, "low");
+    assert.equal(server.bodies[0].response_format.type, "json_schema");
+    assert.equal(server.bodies[1].reasoning_effort, undefined);
+    assert.equal(server.bodies[1].response_format.type, "json_schema");
+    assert.equal(server.bodies[2].reasoning_effort, undefined);
+    assert.equal(server.bodies[2].response_format.type, "json_schema");
+  } finally {
+    await server.close();
+  }
+});
+
 test("a model that spends the whole budget thinking is reported, never retried", async () => {
   const server = await serve([
     body({ choices: [{ message: { content: "", reasoning_content: "x".repeat(1200) }, finish_reason: "length" }] }),

@@ -75,6 +75,9 @@ const effortCache = new Map(); // provider\0model -> effort id | null (none work
 // pair only, or neither. Probed once per endpoint because a strict gateway
 // rejects unknown fields outright.
 const customThinkingCache = new Map(); // baseUrl\0model -> 'full' | 'legacy' | 'thinking' | 'none'
+// An endpoint may reject the reasoning-effort field itself, independently of
+// the shape used to switch thinking off; remember that per endpoint as well.
+const customEffortRejected = new Set(); // baseUrl\0model -> gateway refused reasoning_effort
 // `chat_template_kwargs` is the spelling vLLM / SGLang templates read; the other
 // two are the OpenAI-ish ones, and `thinking:{type:'disabled'}` is the DeepSeek
 // one (the same field the harness itself sends for a deepseek-format model, so
@@ -311,7 +314,7 @@ function describeEmptyBody(raw) {
  * is requested first and dropped once if the endpoint rejects it; the local
  * schema check is the authority either way.
  */
-export async function callCustomText(provider, { system, prompt, signal, timeoutMs = DEFAULT_TIMEOUT_MS, jsonMode = true, thinking = false, schema = null, maxTokens = 2048 }) {
+export async function callCustomText(provider, { system, prompt, signal, timeoutMs = DEFAULT_TIMEOUT_MS, jsonMode = true, thinking = false, reasoningEffort = "", schema = null, maxTokens = 2048 }) {
   const baseUrl = String(provider.baseUrl ?? "").replace(/\/+$/, "");
   const model = String(provider.model ?? "").trim();
   if (baseUrl === "" || model === "") throw Object.assign(new Error("custom model is not configured"), { code: "custom_unconfigured" });
@@ -335,7 +338,16 @@ export async function callCustomText(provider, { system, prompt, signal, timeout
   const thinkingKey = `${baseUrl}\u0000${model}`;
   // Widest shape first; each refusal narrows it and the endpoint remembers where
   // it settled. "none" means it refused every spelling we know.
-  let suppressed = thinking === false ? customThinkingCache.get(thinkingKey) ?? "full" : "none";
+  // A picked effort names how much thinking to allow. "off"/"none" mean the
+  // same as the switch off; anything else is sent as reasoning_effort and the
+  // suppression fields stay out, even when the legacy switch says off: the two
+  // knobs never fight in one request.
+  const pickedEffort = String(reasoningEffort ?? "").trim();
+  const effortLower = pickedEffort.toLowerCase();
+  const wantOff = effortLower === "off" || effortLower === "none" || (pickedEffort === "" && thinking === false);
+  let suppressed = "none";
+  if (wantOff) suppressed = customThinkingCache.get(thinkingKey) ?? "full";
+  let effortRejected = customEffortRejected.has(thinkingKey);
   // An answer cut off by the budget may fit a doubled one; escalating once keeps
   // "slightly too short" apart from "thinks until the budget is gone".
   let budget = maxTokens;
@@ -365,6 +377,7 @@ export async function callCustomText(provider, { system, prompt, signal, timeout
             ? { response_format: { type: "json_object" } }
             : {}),
         ...(suppressThinking ? THINKING_OFF_FIELDS[suppressThinking] : {}),
+        ...(!suppressThinking && pickedEffort && !wantOff && !effortRejected ? { reasoning_effort: pickedEffort } : {}),
       }),
       signal: guard.signal,
     });
@@ -385,7 +398,7 @@ export async function callCustomText(provider, { system, prompt, signal, timeout
         if (typeof result.content === "string" && result.content !== "") {
           // Remember the narrowest shape that still answers, so the next call
           // starts there instead of re-probing the endpoint.
-          if (thinking === false) customThinkingCache.set(thinkingKey, suppressed);
+          if (wantOff) customThinkingCache.set(thinkingKey, suppressed);
           return result.content;
         }
         const shape = emptyShape(result.raw);
@@ -408,6 +421,29 @@ export async function callCustomText(provider, { system, prompt, signal, timeout
         throw Object.assign(new Error(`custom model returned no text (${describeEmptyBody(result.raw)})`), { code: "custom_error" });
       }
       const text = `${result.status} ${result.detail}`;
+      // The gateway names this stop itself: structured output cut off by the
+      // token budget (finish_reason=length). Its remedy is a bigger budget, and
+      // the 200 path already escalates once the same way. Only this diagnosis
+      // earns a retry; other 5xx still fail fast.
+      if (/structured_output_failed|finish_reason=length/i.test(text) && !escalated && budget < CUSTOM_MAX_TOKENS_CAP) {
+        escalated = true;
+        budget = Math.min(budget * 2, CUSTOM_MAX_TOKENS_CAP);
+        continue;
+      }
+      if (/structured_output_failed|finish_reason=length/i.test(text) && json && schema) {
+        // The budget is spent; dropping the strict shapes asks less of the same
+        // budget instead of failing the whole pass.
+        schema = null;
+        continue;
+      }
+      // Some endpoints do not know the reasoning-effort field at all. Drop it
+      // and keep the schema intact instead of misreading that 400/422 as a
+      // response_format rejection and narrowing everything else.
+      if (!wantOff && pickedEffort !== "" && !effortRejected && (result.status === 400 || result.status === 422) && /reasoning[_\s-]?effort/i.test(text)) {
+        effortRejected = true;
+        customEffortRejected.add(thinkingKey);
+        continue;
+      }
       // A gateway that refuses the suppression fields still answers a plain
       // request; narrow the shape rather than dropping every switch at once.
       if (suppressed !== "none" && /unknown|unrecognized|unsupported|extra|invalid|unexpected|400|422/i.test(text)) {

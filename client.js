@@ -172,8 +172,8 @@ window.__ModuleLoader__.load({
       "hint.fallbackModel": "发给备用端点的模型名。",
       "field.fallbackApiKeyEnv": "备用密钥环境变量",
       "hint.fallbackApiKeyEnv": "存放备用端点密钥的环境变量名。密钥与主密钥分开保存，下面单独填写。",
-      "field.extractReasoningEffort": "宿主思考档位",
-      "hint.extractReasoningEffort": "仅宿主模式生效：自动 = 让抽取尽量不思考（依次尝试模型支持的关闭档）。选了档位就按它发；模型不支持时会退回不思考，不会让抽取整轮失败。自定义端点下由下面的「让模型先思考」决定。",
+      "field.extractReasoningEffort": "思考档位",
+      "hint.extractReasoningEffort": "两种来源都生效：选了档位就按它发；自定义端点会收到 reasoning_effort，选 off/none 会关掉思考（优先于下面的开关）。自动 = 不指定档位：宿主依次尝试关闭档，自定义端点则由下面的开关决定是否让模型先思考。",
       "field.llmBaseUrl": "llm 基址",
       "hint.llmBaseUrl": "仅使用自定义端点时生效，例如 https://api.example.com/v1；插件向 <基址>/chat/completions 发请求。",
       "field.llmModel": "llm 模型",
@@ -246,7 +246,7 @@ window.__ModuleLoader__.load({
       "field.extractMaxFacts": "每段最多抽几条",
       "hint.extractMaxFacts": "一段文字最多产出几条事实。调高能抽全密集长文，代价是单次输出更长；调低则每段只留最重要的几条。",
       "field.extractThinking": "让模型先思考",
-      "hint.extractThinking": "自定义端点专用：开 = 让模型思考。宿主模式下由上面的档位决定，这一项不生效。",
+      "hint.extractThinking": "自定义端点专用：开 = 让模型思考，输出预算从 2048 抬到 6144；档位优先于开关，选了 low/high 等档位同样开启思考（预算 6144），选了 off/none 则关闭思考。宿主模式下由档位决定，这一项不生效。",
       "field.extractMerge": "跨段糅合",
       "hint.extractMerge": "多段之间出现重复或同一属性两个值时，额外调一次模型归并；模型只能重排给定候选，越界即作废。",
       "field.extractChunksPerPass": "每次处理段数",
@@ -259,6 +259,13 @@ window.__ModuleLoader__.load({
       "option.llmSource.custom": "自定义端点",
       "option.extractModelRef.session": "跟随会话模型",
       "option.extractReasoningEffort.auto": "自动",
+      "option.extractReasoningEffort.off": "关闭思考",
+      "option.extractReasoningEffort.none": "无（不思考）",
+      "option.extractReasoningEffort.minimal": "极低",
+      "option.extractReasoningEffort.low": "低",
+      "option.extractReasoningEffort.medium": "中",
+      "option.extractReasoningEffort.high": "高",
+      "option.extractReasoningEffort.max": "最高",
       "status.semantic": "向量 {vectors} 条 · 重排：{rerank}",
       "status.semanticOff": "语义通道未启用",
       "status.on": "已启用",
@@ -486,8 +493,8 @@ window.__ModuleLoader__.load({
       "hint.fallbackModel": "The model name sent to the fallback endpoint.",
       "field.fallbackApiKeyEnv": "Fallback key env var",
       "hint.fallbackApiKeyEnv": "The environment variable holding the fallback key. It is stored separately from the primary key, so fill it in below.",
-      "field.extractReasoningEffort": "Host reasoning effort",
-      "hint.extractReasoningEffort": "Host mode only: Auto asks the model not to think, trying the supported off-effort ids in order. A picked effort is sent as-is and falls back to not thinking when the model cannot advertise it. The custom endpoint uses the thinking switch below instead.",
+      "field.extractReasoningEffort": "Reasoning effort",
+      "hint.extractReasoningEffort": "Both sources: a picked effort is sent as-is; the custom endpoint receives it as reasoning_effort, and off/none turns thinking off (taking priority over the switch below). Auto leaves the effort unspecified: the host tries off-effort ids in order, while the custom endpoint follows the switch below.",
       "field.llmBaseUrl": "LLM base URL",
       "hint.llmBaseUrl": "Only with the custom endpoint, e.g. https://api.example.com/v1; requests go to <base>/chat/completions.",
       "field.llmModel": "LLM model",
@@ -560,7 +567,7 @@ window.__ModuleLoader__.load({
       "field.extractMaxFacts": "Facts per segment",
       "hint.extractMaxFacts": "How many facts one segment may yield. Higher captures dense text fully at the cost of a longer answer; lower keeps only the top few.",
       "field.extractThinking": "Let the model think first",
-      "hint.extractThinking": "Custom endpoint only: on lets the model think. In host mode the effort above decides and this switch is ignored.",
+      "hint.extractThinking": "Custom endpoint only: on lets the model think and raises the output budget from 2048 to 6144. A picked effort wins over the switch: low/high and other on-efforts also enable thinking (budget 6144), while off/none turns it off. In host mode the effort decides and this switch is ignored.",
       "field.extractMerge": "Merge across segments",
       "hint.extractMerge": "When segments repeat or disagree on one attribute, one extra model call consolidates them; it may only recombine the given candidates.",
       "field.extractChunksPerPass": "Segments per pass",
@@ -573,6 +580,13 @@ window.__ModuleLoader__.load({
       "option.llmSource.custom": "Custom endpoint",
       "option.extractModelRef.session": "Follow the session model",
       "option.extractReasoningEffort.auto": "Auto",
+      "option.extractReasoningEffort.off": "Off",
+      "option.extractReasoningEffort.none": "None",
+      "option.extractReasoningEffort.minimal": "Minimal",
+      "option.extractReasoningEffort.low": "Low",
+      "option.extractReasoningEffort.medium": "Medium",
+      "option.extractReasoningEffort.high": "High",
+      "option.extractReasoningEffort.max": "Max",
       "status.semantic": "{vectors} vectors · rerank: {rerank}",
       "status.semanticOff": "Semantic channels off",
       "status.on": "on",
@@ -921,9 +935,28 @@ window.__ModuleLoader__.load({
       return choices;
     }
 
-    function effortChoices(modelRef, efforts, catalog, t, current) {
-      const list = modelRef !== "" ? efforts || [] : (catalog && catalog.session && catalog.session.efforts) || [];
+    function effortChoices(modelRef, efforts, catalog, t, current, hostSource = true) {
+      // The configured source decides the menu: a stale host model ref or a
+      // cached host effort list must not replace the custom endpoint's ladder.
+      const list = hostSource
+        ? modelRef !== ""
+          ? efforts || []
+          : (catalog && catalog.session && catalog.session.efforts) || []
+        : [];
       const choices = [{ value: "", label: t("option.extractReasoningEffort.auto") }];
+      if (!hostSource) {
+        for (const [id, key] of [
+          ["off", "option.extractReasoningEffort.off"],
+          ["none", "option.extractReasoningEffort.none"],
+          ["minimal", "option.extractReasoningEffort.minimal"],
+          ["low", "option.extractReasoningEffort.low"],
+          ["medium", "option.extractReasoningEffort.medium"],
+          ["high", "option.extractReasoningEffort.high"],
+          ["max", "option.extractReasoningEffort.max"],
+        ]) {
+          choices.push({ value: id, label: t(key) });
+        }
+      }
       for (const effort of list) {
         const id = String(effort && effort.id !== undefined ? effort.id : effort);
         if (id === "") continue;
@@ -1755,7 +1788,7 @@ window.__ModuleLoader__.load({
       if (key === "extractFallbackModelRef") return fallbackSource !== "host";
       if (key === "fallbackBaseUrl" || key === "fallbackModel" || key === "fallbackApiKeyEnv") return fallbackSource !== "custom";
       if (key === "extractThinking" || key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv") return hostSource;
-      if (key === "extractModelRef" || key === "extractReasoningEffort") return !hostSource;
+      if (key === "extractModelRef") return !hostSource;
       return false;
     };
 
@@ -1882,7 +1915,7 @@ window.__ModuleLoader__.load({
         String((state.fields.extractFallbackModelRef && state.fields.extractFallbackModelRef.value) || ""),
         t("option.extractFallbackModelRef.none"),
       );
-      const effortOptions = effortChoices(modelRef, efforts, catalog, t, String((state.fields.extractReasoningEffort && state.fields.extractReasoningEffort.value) || ""));
+      const effortOptions = effortChoices(modelRef, efforts, catalog, t, String((state.fields.extractReasoningEffort && state.fields.extractReasoningEffort.value) || ""), hostSource);
       return jsxs("div", {
         className: shell.dirty ? "FM_card FM_cardOpen" : "FM_card",
         children: [

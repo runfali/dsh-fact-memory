@@ -342,10 +342,10 @@ test("each provider half goes inert on its own", () => {
     assert.equal(locked(key, host), true, key + " is inert while the host model is used");
     assert.equal(locked(key, custom), false, key + " is live for a custom endpoint");
   }
-  for (const key of ["extractModelRef", "extractReasoningEffort"]) {
-    assert.equal(locked(key, host), false, key + " is live while the host model is used");
-    assert.equal(locked(key, custom), true, key + " is inert for a custom endpoint");
-  }
+  assert.equal(locked("extractModelRef", host), false, "host model stays live");
+  assert.equal(locked("extractModelRef", custom), true, "host model is inert for a custom endpoint");
+  assert.equal(locked("extractReasoningEffort", host), false, "effort is live for a host model");
+  assert.equal(locked("extractReasoningEffort", custom), false, "effort is live for a custom endpoint too");
   // The spare's rows follow the spare's own source, not the primary's.
   assert.equal(locked("extractFallbackModelRef", host), false, "live for a host spare");
   assert.equal(locked("extractFallbackModelRef", custom), true, "inert when the spare is a custom endpoint");
@@ -382,6 +382,47 @@ test("the fallback model is a real select with its own empty option", () => {
   assert.ok(source.includes("fallbackOptions"));
   assert.equal(source.split('"field.extractFallbackModelRef"').length - 1, 2, "both dictionaries carry the label");
   assert.ok(source.includes('extractFallbackModelRef: ""'), "the default is off");
+});
+
+function liftEffortChoices() {
+  const start = source.indexOf("function effortChoices(");
+  assert.ok(start > 0, "effortChoices exists");
+  const end = source.indexOf("\n    function ", start + 20);
+  assert.ok(end > start, "effortChoices has an end");
+  const factory = new Function(source.slice(start, end).trim() + "\nreturn effortChoices;");
+  return factory();
+}
+
+test("the effort menu follows the configured source, not a stale model ref", () => {
+  const effortChoices = liftEffortChoices();
+  const t = (key) => `t:${key}`;
+  const catalog = { session: { efforts: [{ id: "low", name: "Catalog Low" }, { id: "high", name: "Catalog High" }] } };
+  const customValues = ["", "off", "none", "minimal", "low", "medium", "high", "max"];
+  // A leftover host ref and an old host efforts list must not mask a custom endpoint.
+  const custom = effortChoices("stale/ref", [{ id: "max", name: "Host Max" }], catalog, t, "", false);
+  assert.deepEqual(custom.map((choice) => choice.value), customValues);
+  for (const choice of custom.slice(1)) {
+    assert.equal(choice.label, `t:option.extractReasoningEffort.${choice.value}`, choice.value + " has a localized label");
+  }
+  // A saved off is the same menu entry as the fixed off, never a duplicate row.
+  const savedOff = effortChoices("stale/ref", null, catalog, t, "off", false);
+  assert.deepEqual(savedOff.map((choice) => choice.value), customValues);
+  assert.equal(savedOff.filter((choice) => choice.value === "off").length, 1);
+  assert.equal(savedOff.find((choice) => choice.value === "off").label, "t:option.extractReasoningEffort.off");
+  // An unknown saved pick stays selectable at the end.
+  const customSaved = effortChoices("stale/ref", null, catalog, t, "turbo", false);
+  assert.deepEqual(customSaved.map((choice) => choice.value), [...customValues, "turbo"]);
+  // The host menu still comes from the picked model's efforts or the session catalog.
+  const hostCatalog = effortChoices("", null, catalog, t, "", true);
+  assert.deepEqual(hostCatalog.map((choice) => [choice.value, choice.label]), [["", "t:option.extractReasoningEffort.auto"], ["low", "Catalog Low"], ["high", "Catalog High"]]);
+  const hostPicked = effortChoices("p/m", [{ id: "high", name: "Host High" }], catalog, t, "", true);
+  assert.deepEqual(hostPicked.map((choice) => [choice.value, choice.label]), [["", "t:option.extractReasoningEffort.auto"], ["high", "Host High"]]);
+  // Every fixed label exists in both dictionaries, and the card passes the live source.
+  for (const id of ["auto", "off", "none", "minimal", "low", "medium", "high", "max"]) {
+    const entry = new RegExp(`^\\s*"option\\.extractReasoningEffort\\.${id}":`, "gm");
+    assert.equal((source.match(entry) || []).length, 2, id + " label in both dictionaries");
+  }
+  assert.match(source, /const effortOptions = effortChoices\([^\n]*, hostSource\);/);
 });
 
 test("the card wires the lock table and the key row to the live source mode", () => {
@@ -452,4 +493,3 @@ test("a locked key row keeps its controls visible but inert", () => {
   const shut = KeyRow({ ...props, locked: true }).props.children[1].props.children;
   assert.deepEqual(shut.map((control) => control.props.disabled), [true, true, true], "a locked row disables typing, save and clear");
 });
-
