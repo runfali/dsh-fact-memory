@@ -1,0 +1,1375 @@
+{
+  "generatedAt": "2026-12-23T09:51:28.725Z",
+  "db": "C:\\Users\\Doctor\\.dsh\\fact-memory\\memory.db",
+  "golden": "D:\\DSH\\dsh-fact-memory\\tests\\fixtures\\golden-retrieval.json",
+  "limit": 5,
+  "providers": {
+    "rerank": false,
+    "vector": false
+  },
+  "aggregate": {
+    "queries": 52,
+    "withRelevant": 46,
+    "hitRate": 0.8260869565217391,
+    "recall": 0.786231884057971,
+    "precision": 0.2956521739130435,
+    "mrr": 0.782608695652174,
+    "currentValueAccuracy": 0.5789473684210527,
+    "negativePass": 1,
+    "latencyAvgMs": 9,
+    "latencyP50Ms": 9.1,
+    "latencyP95Ms": 13.5
+  },
+  "byTag": {
+    "state": {
+      "queries": 19,
+      "hitRate": 0.789,
+      "mrr": 0.711,
+      "currentValueAccuracy": 0.579
+    },
+    "real": {
+      "queries": 2,
+      "hitRate": 1,
+      "mrr": 0.75,
+      "currentValueAccuracy": 0.5
+    },
+    "zh": {
+      "queries": 36,
+      "hitRate": 0.972,
+      "mrr": 0.944,
+      "currentValueAccuracy": 0.714
+    },
+    "durable": {
+      "queries": 23,
+      "hitRate": 0.826,
+      "mrr": 0.804,
+      "currentValueAccuracy": null
+    },
+    "user": {
+      "queries": 7,
+      "hitRate": 1,
+      "mrr": 1,
+      "currentValueAccuracy": null
+    },
+    "en": {
+      "queries": 10,
+      "hitRate": 0.3,
+      "mrr": 0.2,
+      "currentValueAccuracy": 0.2
+    }
+  },
+  "channels": {
+    "fts": 3120,
+    "identifier": 0,
+    "vector": 0
+  },
+  "degraded": [],
+  "calibration": null,
+  "rows": [
+    {
+      "id": "state-eth-backup",
+      "query": "以太网 静态IP备份路径",
+      "tags": [
+        "state",
+        "real",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 13.2,
+      "degraded": [],
+      "top1": {
+        "id": "cc611b70-76f5-4ac1-90c3-098ef8d885b8",
+        "entity": "以太网",
+        "predicate": "静态IP备份路径",
+        "value": "C:/ProgramData/NetDiag/eth-static-backup-20261222.reg"
+      }
+    },
+    {
+      "id": "state-version",
+      "query": "dsh-fact-memory 当前版本号是多少",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 14.4,
+      "degraded": [],
+      "top1": {
+        "id": "79fa85a7-5d48-4b65-9ba1-4dc3e624e6fc",
+        "entity": "dsh-fact-memory",
+        "predicate": "版本号",
+        "value": "user_version=16"
+      }
+    },
+    {
+      "id": "state-basalt-model",
+      "query": "Basalt-Ada 现在用的模型是什么",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 1,
+      "hit": true,
+      "recall": 0.5,
+      "precision": 0.2,
+      "rr": 0.5,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 12.2,
+      "degraded": [],
+      "top1": {
+        "id": "85da8017-7bc0-436b-89a9-e2507831ebc6",
+        "entity": "10.220.0.21",
+        "predicate": "strata",
+        "value": "最新版，同时汇报最新版有什么特性是我们能用的"
+      }
+    },
+    {
+      "id": "state-gateway",
+      "query": "以太网 默认网关是多少",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 7.7,
+      "degraded": [],
+      "top1": {
+        "id": "0dc62759-3c2d-47af-8256-889a73c22032",
+        "entity": "以太网",
+        "predicate": "默认网关",
+        "value": "10.220.1.254"
+      }
+    },
+    {
+      "id": "state-seed",
+      "query": "sd-server 的默认种子值",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 8.9,
+      "degraded": [],
+      "top1": {
+        "id": "5a050612-72f2-4e5b-bf2f-a30599dbb2c9",
+        "entity": "sd-server",
+        "predicate": "默认种子值",
+        "value": "seed = -1"
+      }
+    },
+    {
+      "id": "state-soul-running",
+      "query": "dsh-soul 运行状态如何",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 12.5,
+      "degraded": [],
+      "top1": {
+        "id": "633e5987-86f8-457d-b674-471e071dda43",
+        "entity": "dsh-soul",
+        "predicate": "运行状态",
+        "value": "当前行尚未挂载，重启 DSH 后才会恢复"
+      }
+    },
+    {
+      "id": "state-qwen-time",
+      "query": "Qwen 预计出图耗时",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 9.1,
+      "degraded": [],
+      "top1": {
+        "id": "fd0fece8-8977-48f4-846e-57bd81ec40e7",
+        "entity": "Qwen",
+        "predicate": "预计出图耗时",
+        "value": "48s"
+      }
+    },
+    {
+      "id": "state-gsq-ctx",
+      "query": "GSQ 长上下文测试结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 11.5,
+      "degraded": [],
+      "top1": {
+        "id": "fd0049f2-042f-4b78-987b-35b32667bd8d",
+        "entity": "GSQ",
+        "predicate": "长上下文测试结果",
+        "value": "与 ud-q4_k_xl 均通过 176K needle、60K sum 和 multi-needle 测试"
+      }
+    },
+    {
+      "id": "state-ud8-adopted",
+      "query": "UD-Q8_0 采用状态",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 10.1,
+      "degraded": [],
+      "top1": {
+        "id": "54b912c2-b1bc-40b9-b65d-df777ff279d7",
+        "entity": "UD-Q8_0",
+        "predicate": "采用状态",
+        "value": "试用中"
+      }
+    },
+    {
+      "id": "state-amz-deploy",
+      "query": "dsh-amazon-image-studio 部署状态",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 1,
+      "hit": true,
+      "recall": 0.5,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 10.9,
+      "degraded": [],
+      "top1": {
+        "id": "d21706a8-8c86-4ebd-a837-51a711f9f427",
+        "entity": "dsh-amazon-image-studio",
+        "predicate": "部署状态",
+        "value": "本轮未重启 DSH"
+      }
+    },
+    {
+      "id": "state-basalt-verify",
+      "query": "Basalt-Ada 验证结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 8.4,
+      "degraded": [],
+      "top1": {
+        "id": "868779a3-0795-4e54-b8a7-4600887291cb",
+        "entity": "Basalt-Ada",
+        "predicate": "验证结果",
+        "value": "发送一次 OK 对话请求，HTTP 200，返回 OK"
+      }
+    },
+    {
+      "id": "state-sd-verify",
+      "query": "sd-server 验证结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 9,
+      "degraded": [],
+      "top1": {
+        "id": "adbeb07a-9fcc-4bac-91c4-a2e966150a01",
+        "entity": "A+L03",
+        "predicate": "验证结果",
+        "value": "不合格"
+      }
+    },
+    {
+      "id": "state-soul-verify",
+      "query": "dsh-soul 验证结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 9.8,
+      "degraded": [],
+      "top1": {
+        "id": "88612fd1-d569-45df-a993-96bad67a7f1a",
+        "entity": "dsh-soul",
+        "predicate": "验证结果",
+        "value": "全量测试 130/130 通过"
+      }
+    },
+    {
+      "id": "state-basalt-run",
+      "query": "Basalt-Ada 当前运行状态和部署状态",
+      "tags": [
+        "state",
+        "real",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 0.5,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 11.5,
+      "degraded": [],
+      "top1": {
+        "id": "d0ab004b-2aef-40ff-8e6a-b3b2dffcbe2c",
+        "entity": "Basalt-Ada",
+        "predicate": "当前运行包",
+        "value": "NVFP4 包"
+      }
+    },
+    {
+      "id": "durable-strata-start",
+      "query": "strata 的启动命令是什么",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 5,
+      "hits": 5,
+      "hit": true,
+      "recall": 1,
+      "precision": 1,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 10,
+      "degraded": [],
+      "top1": {
+        "id": "a1d8a634-80b4-4a5e-834d-64ad218dae1a",
+        "entity": "strata",
+        "predicate": "启动命令",
+        "value": "strata serve --profile /root/.local/share/strata/install/strata-qwen4-35b-a3b-gsq-rco-iq3_xxs.json --port 8080 --parallel 1"
+      }
+    },
+    {
+      "id": "durable-strata-throughput",
+      "query": "strata 聚合吞吐 parallel=2 是多少",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 3,
+      "hits": 3,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.6,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 8.2,
+      "degraded": [],
+      "top1": {
+        "id": "2458611a-41ac-428f-8ce1-429ff99d3e39",
+        "entity": "strata",
+        "predicate": "聚合吞吐",
+        "value": "parallel=2 加 --batch-mtp 的 1、2、4 路聚合吞吐分别为 56.8、71.0、75.0 tok/s"
+      }
+    },
+    {
+      "id": "durable-sd-args",
+      "query": "sd-server 默认启动参数",
+      "tags": [
+        "durable",
+        "user",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 8.8,
+      "degraded": [],
+      "top1": {
+        "id": "fbf5208a-fee4-4f16-b962-39aa34dedb4d",
+        "entity": "sd-server",
+        "predicate": "默认启动参数",
+        "value": "Q5_K_M + --offload-to-cpu"
+      }
+    },
+    {
+      "id": "durable-sd-strategy",
+      "query": "sd-server 启动策略",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 8.6,
+      "degraded": [],
+      "top1": {
+        "id": "e8da72d5-3049-4aaf-9185-d67640767c13",
+        "entity": "sd-server",
+        "predicate": "启动策略",
+        "value": "Restart=no"
+      }
+    },
+    {
+      "id": "durable-fm-so",
+      "query": "dsh-fact-memory 结构化输出用的什么",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 14.5,
+      "degraded": [],
+      "top1": {
+        "id": "4ee4c435-561b-4afb-b0b9-2403f375be35",
+        "entity": "dsh-fact-memory",
+        "predicate": "结构化输出",
+        "value": "buildExtractPrompt({maxFacts:12}) 含「最多输出 12 条」"
+      }
+    },
+    {
+      "id": "durable-fm-effect",
+      "query": "dsh-fact-memory 生效方式",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 5,
+      "hits": 5,
+      "hit": true,
+      "recall": 1,
+      "precision": 1,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 10.7,
+      "degraded": [],
+      "top1": {
+        "id": "087e6568-5d98-426e-b64f-f89565848809",
+        "entity": "dsh-fact-memory",
+        "predicate": "生效方式",
+        "value": "刷新页面/重启桌面端后新设置卡才会生效"
+      }
+    },
+    {
+      "id": "durable-soul-key",
+      "query": "dsh-soul 配置键规则",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 13.5,
+      "degraded": [],
+      "top1": {
+        "id": "a8d7a3a0-7388-40e4-9ceb-1bfd3a41fd03",
+        "entity": "dsh-soul",
+        "predicate": "配置键规则",
+        "value": "${pkg.name}#${rowId}，其中 pkg.name 使用包全名"
+      }
+    },
+    {
+      "id": "durable-soul-scope",
+      "query": "dsh-soul 解析范围",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 9.6,
+      "degraded": [],
+      "top1": {
+        "id": "ad533d29-23c1-4d53-a21d-4223f824d8f9",
+        "entity": "dsh-soul",
+        "predicate": "解析范围",
+        "value": "按会话/工作区解析的 persona 卡片"
+      }
+    },
+    {
+      "id": "durable-gsq-quant",
+      "query": "GSQ 量化类型",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 6.7,
+      "degraded": [],
+      "top1": {
+        "id": "bb145667-5b8d-4a4e-aad8-9f30cc9822bd",
+        "entity": "GSQ",
+        "predicate": "量化类型",
+        "value": "Q8_0"
+      }
+    },
+    {
+      "id": "durable-gsq-prefill",
+      "query": "GSQ 预填充长度",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 6.9,
+      "degraded": [],
+      "top1": {
+        "id": "dd71c348-0ad7-4f87-8bd3-ac02dd143b35",
+        "entity": "GSQ",
+        "predicate": "预填充长度",
+        "value": "4096"
+      }
+    },
+    {
+      "id": "durable-ud8-gain",
+      "query": "UD-Q8_0 质量增益",
+      "tags": [
+        "durable",
+        "user",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 6.9,
+      "degraded": [],
+      "top1": {
+        "id": "ae74b4d6-249c-43a7-ae47-fe0b1f2ccc70",
+        "entity": "UD-Q8_0",
+        "predicate": "质量增益",
+        "value": "无可测质量增益"
+      }
+    },
+    {
+      "id": "durable-ud8-mem",
+      "query": "UD-Q8_0 内存可用量",
+      "tags": [
+        "durable",
+        "user",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 11.5,
+      "degraded": [],
+      "top1": {
+        "id": "a678e4bc-a120-4c9b-a6ab-81b3aec36ee1",
+        "entity": "UD-Q8_0",
+        "predicate": "内存可用量",
+        "value": "少10.5GiB"
+      }
+    },
+    {
+      "id": "user-sd-rgba",
+      "query": "sd-server RGBA 返回特性",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expected": 3,
+      "hits": 3,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.6,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 6,
+      "degraded": [],
+      "top1": {
+        "id": "eb7b1644-200b-447b-90b0-c2bdb80ef416",
+        "entity": "sd-server",
+        "predicate": "RGBA 返回特性",
+        "value": "真 RGBA 但背景 alpha≈1 紫残留，真 alpha0 仅 0.36%"
+      }
+    },
+    {
+      "id": "user-ud8-perf",
+      "query": "UD-Q8_0 长文本性能",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 10.1,
+      "degraded": [],
+      "top1": {
+        "id": "1e080d21-f486-4e76-9dbc-b68a35582858",
+        "entity": "UD-Q8_0",
+        "predicate": "长文本性能",
+        "value": "71.5-75.0"
+      }
+    },
+    {
+      "id": "user-gsq-check",
+      "query": "GSQ 验证内容",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 11.5,
+      "degraded": [],
+      "top1": {
+        "id": "b8272e14-e994-4627-b955-cc2472d867d4",
+        "entity": "GSQ",
+        "predicate": "验证内容",
+        "value": "检查下载进度，包括文件大小和日志速率"
+      }
+    },
+    {
+      "id": "user-ud8-verify",
+      "query": "UD-Q8_0 验证结果",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 10.1,
+      "degraded": [],
+      "top1": {
+        "id": "d27df797-fbfb-450f-9605-23f3a6245291",
+        "entity": "UD-Q8_0",
+        "predicate": "验证结果",
+        "value": "与HF一致"
+      }
+    },
+    {
+      "id": "mix-fm-version",
+      "query": "dsh-fact-memory current version",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 7.5,
+      "degraded": [],
+      "top1": {
+        "id": "79fa85a7-5d48-4b65-9ba1-4dc3e624e6fc",
+        "entity": "dsh-fact-memory",
+        "predicate": "版本号",
+        "value": "user_version=16"
+      }
+    },
+    {
+      "id": "mix-strata-start",
+      "query": "strata startup command",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expected": 5,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 4,
+      "degraded": [],
+      "top1": {
+        "id": "6427b0e5-d4dc-471f-a27a-356b864c8a84",
+        "entity": "strata-vision",
+        "predicate": "threads",
+        "value": "14"
+      }
+    },
+    {
+      "id": "mix-sd-seed",
+      "query": "sd-server default seed",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expected": 1,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 0.5,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 3.3,
+      "degraded": [],
+      "top1": {
+        "id": "2b3cd744-8fdd-4f4a-82fd-ed45ffb99d74",
+        "entity": "sd-server",
+        "predicate": "current default model",
+        "value": "qwen-image-2.1-turbo-q5_k_m"
+      }
+    },
+    {
+      "id": "mix-basalt-model",
+      "query": "Basalt-Ada current model",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expected": 2,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 3.5,
+      "degraded": [],
+      "top1": {
+        "id": "337b089f-6ff6-4f2a-bf22-3816d3350e92",
+        "entity": "Basalt-Ada",
+        "predicate": "引擎文档",
+        "value": "docs/model-file.md"
+      }
+    },
+    {
+      "id": "mix-gsq-quant",
+      "query": "GSQ quantization type",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expected": 1,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 2.5,
+      "degraded": [],
+      "top1": {
+        "id": "fe32f1b5-ae43-4ccc-a8f1-7695c8840c51",
+        "entity": "custom",
+        "predicate": "关闭参数",
+        "value": "thinking: { type: \"disabled\" }"
+      }
+    },
+    {
+      "id": "mix-ud8-gain",
+      "query": "UD-Q8_0 quality gain",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 0.5,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 4.9,
+      "degraded": [],
+      "top1": {
+        "id": "c84f1dfb-baec-492b-ac7d-bb9c9169bf97",
+        "entity": "UD-Q8_0",
+        "predicate": "后台进程",
+        "value": "pid 640827"
+      }
+    },
+    {
+      "id": "mix-eth-gateway",
+      "query": "ethernet default gateway",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expected": 1,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 2.4,
+      "degraded": [],
+      "top1": {
+        "id": "2b3cd744-8fdd-4f4a-82fd-ed45ffb99d74",
+        "entity": "sd-server",
+        "predicate": "current default model",
+        "value": "qwen-image-2.1-turbo-q5_k_m"
+      }
+    },
+    {
+      "id": "mix-soul-key",
+      "query": "dsh-soul config key rule",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expected": 1,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 7.5,
+      "degraded": [],
+      "top1": {
+        "id": "0ffebbcf-a37b-449c-9354-0b6ab11864c2",
+        "entity": "dsh-soul",
+        "predicate": "仓库地址",
+        "value": "runfali/dsh-soul"
+      }
+    },
+    {
+      "id": "mix-amz-deploy",
+      "query": "dsh-amazon-image-studio deployment status",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expected": 2,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": false,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 11.7,
+      "degraded": [],
+      "top1": {
+        "id": "0c8c3de1-1ddd-48a1-9a2f-af4ab4cc9482",
+        "entity": "dsh-amazon-image-studio",
+        "predicate": "free generation image limit",
+        "value": "9 images"
+      }
+    },
+    {
+      "id": "mix-fm-so",
+      "query": "dsh-fact-memory structured output",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expected": 2,
+      "hits": 0,
+      "hit": false,
+      "recall": 0,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 7.3,
+      "degraded": [],
+      "top1": {
+        "id": "4c052873-e748-41c3-81c2-d45f99611e1d",
+        "entity": "dsh-fact-memory",
+        "predicate": "失败原因",
+        "value": "开启「让模型先思考」后思考吃光 2048 token 预算，结构化 JSON 未写完被网关判 502 structured_output_failed"
+      }
+    },
+    {
+      "id": "neg-fm-gpu",
+      "query": "dsh-fact-memory 显卡型号",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expected": 0,
+      "hits": 0,
+      "hit": false,
+      "recall": null,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": true,
+      "negativePass": true,
+      "latencyMs": 9.6,
+      "degraded": [],
+      "top1": {
+        "id": "8912176b-c0a0-49f3-8bd7-cb6c7157d683",
+        "entity": "Basalt-Ada",
+        "predicate": "显卡型号",
+        "value": "4060 Ti"
+      }
+    },
+    {
+      "id": "neg-strata-password",
+      "query": "strata 的数据库密码",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expected": 0,
+      "hits": 0,
+      "hit": false,
+      "recall": null,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": true,
+      "negativePass": true,
+      "latencyMs": 13.4,
+      "degraded": [],
+      "top1": {
+        "id": "0ab654b6-b84c-4087-b5f7-0dd3891b692e",
+        "entity": "控制台",
+        "predicate": "安全提示",
+        "value": "实例详情接口返回含明文数据库账号密码的 properties"
+      }
+    },
+    {
+      "id": "neg-sd-cert",
+      "query": "sd-server 的 SSL 证书过期时间",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expected": 0,
+      "hits": 0,
+      "hit": false,
+      "recall": null,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": true,
+      "negativePass": true,
+      "latencyMs": 9.8,
+      "degraded": [],
+      "top1": {
+        "id": "bff9a6b3-54e5-4a2d-a484-50f225221aca",
+        "entity": "sd-server",
+        "predicate": "运行状态",
+        "value": "新进程 PID 为 2648752，启动时间为 09:41:43。"
+      }
+    },
+    {
+      "id": "neg-basalt-disk",
+      "query": "Basalt-Ada 的磁盘序列号",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expected": 0,
+      "hits": 0,
+      "hit": false,
+      "recall": null,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": true,
+      "negativePass": true,
+      "latencyMs": 9,
+      "degraded": [],
+      "top1": {
+        "id": "8912176b-c0a0-49f3-8bd7-cb6c7157d683",
+        "entity": "Basalt-Ada",
+        "predicate": "显卡型号",
+        "value": "4060 Ti"
+      }
+    },
+    {
+      "id": "neg-gsq-cuda",
+      "query": "GSQ 的 CUDA 版本",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expected": 0,
+      "hits": 0,
+      "hit": false,
+      "recall": null,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": true,
+      "negativePass": true,
+      "latencyMs": 9.1,
+      "degraded": [],
+      "top1": {
+        "id": "28cddccc-b1bd-45e2-aaa8-d7bdb9e055d9",
+        "entity": "llm-0-21",
+        "predicate": "CUDA 版本",
+        "value": "CUDA 13.5（UMD）"
+      }
+    },
+    {
+      "id": "neg-eth-wifi",
+      "query": "以太网 的 WiFi 密码",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expected": 0,
+      "hits": 0,
+      "hit": false,
+      "recall": null,
+      "precision": 0,
+      "rr": 0,
+      "currentValue": null,
+      "negative": true,
+      "negativePass": true,
+      "latencyMs": 8.3,
+      "degraded": [],
+      "top1": {
+        "id": "99656270-aae5-474a-a4c1-7c9358aab997",
+        "entity": "以太网",
+        "predicate": "转储代码",
+        "value": "0x15E，子码 0x30（STUCK_NBL）"
+      }
+    },
+    {
+      "id": "durable-amz-alpha",
+      "query": "dsh-amazon-image-studio 透明底实现机制",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 4,
+      "hits": 4,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.8,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 12.1,
+      "degraded": [],
+      "top1": {
+        "id": "644420b0-cb53-454d-8d7d-1863cfad0f5c",
+        "entity": "dsh-amazon-image-studio",
+        "predicate": "透明底实现机制",
+        "value": "模型直出白底，由插件 matteWhiteBackground 抠图生成透明像素"
+      }
+    },
+    {
+      "id": "durable-amz-keys",
+      "query": "dsh-amazon-image-studio 快捷键",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 8.9,
+      "degraded": [],
+      "top1": {
+        "id": "df662812-61ba-4e75-b8c9-15ecf7c9619a",
+        "entity": "dsh-amazon-image-studio",
+        "predicate": "快捷键",
+        "value": "Shift+R 指向抽卡"
+      }
+    },
+    {
+      "id": "durable-basalt-bottleneck",
+      "query": "Basalt-Ada 性能瓶颈",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 5.9,
+      "degraded": [],
+      "top1": {
+        "id": "d6c43496-af03-4cb2-bef3-51410f8f380c",
+        "entity": "Basalt-Ada",
+        "predicate": "性能瓶颈",
+        "value": "PCIe 搬运专家 + CPU 计算，不是权重精度"
+      }
+    },
+    {
+      "id": "durable-qwen-err",
+      "query": "Qwen 错误机制",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 2,
+      "hits": 2,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 6.2,
+      "degraded": [],
+      "top1": {
+        "id": "d0c12ea5-6a08-41f1-94d0-9019b25cbe0c",
+        "entity": "Qwen",
+        "predicate": "错误机制",
+        "value": "语义联想压过字形，想写“宽度”就取了表示“宽”的字"
+      }
+    },
+    {
+      "id": "durable-strata-size",
+      "query": "strata 文件大小",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 4,
+      "hits": 3,
+      "hit": true,
+      "recall": 0.75,
+      "precision": 0.6,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 9.8,
+      "degraded": [],
+      "top1": {
+        "id": "a82aa7ec-d594-427f-801b-4a0445462cbe",
+        "entity": "strata",
+        "predicate": "文件大小",
+        "value": "103G"
+      }
+    },
+    {
+      "id": "durable-fm-compat",
+      "query": "dsh-fact-memory 兼容机制",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expected": 12,
+      "hits": 5,
+      "hit": true,
+      "recall": 0.4166666666666667,
+      "precision": 1,
+      "rr": 1,
+      "currentValue": null,
+      "negative": false,
+      "negativePass": null,
+      "latencyMs": 9.9,
+      "degraded": [],
+      "top1": {
+        "id": "ee2fa8af-40bd-408e-9ae7-a4ca3523a21b",
+        "entity": "dsh-fact-memory",
+        "predicate": "兼容机制",
+        "value": "采纳提案时保留原始 evidence_kind 与原置信度，只记录 approval=proposal_accepted"
+      }
+    }
+  ]
+}

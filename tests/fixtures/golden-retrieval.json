@@ -1,0 +1,749 @@
+{
+  "note": "Golden retrieval queries for the fact-memory eval. Expected ids are resolved from the active facts of (entity, predicate) at run time; an entry with no predicates is a negative, and `absent` lists the predicate keywords whose appearance on the asked entity would be a false answer.",
+  "generatedAt": "2026-12-23",
+  "queries": [
+    {
+      "id": "state-eth-backup",
+      "query": "以太网 静态IP备份路径",
+      "tags": [
+        "state",
+        "real",
+        "zh"
+      ],
+      "expect": {
+        "entity": "以太网",
+        "predicates": [
+          "静态IP备份路径"
+        ]
+      }
+    },
+    {
+      "id": "state-version",
+      "query": "dsh-fact-memory 当前版本号是多少",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [
+          "版本号"
+        ]
+      }
+    },
+    {
+      "id": "state-basalt-model",
+      "query": "Basalt-Ada 现在用的模型是什么",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Basalt-Ada",
+        "predicates": [
+          "现役模型"
+        ]
+      }
+    },
+    {
+      "id": "state-gateway",
+      "query": "以太网 默认网关是多少",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "以太网",
+        "predicates": [
+          "默认网关"
+        ]
+      }
+    },
+    {
+      "id": "state-seed",
+      "query": "sd-server 的默认种子值",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [
+          "默认种子值"
+        ]
+      }
+    },
+    {
+      "id": "state-soul-running",
+      "query": "dsh-soul 运行状态如何",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-soul",
+        "predicates": [
+          "运行状态"
+        ]
+      }
+    },
+    {
+      "id": "state-qwen-time",
+      "query": "Qwen 预计出图耗时",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Qwen",
+        "predicates": [
+          "预计出图耗时"
+        ]
+      }
+    },
+    {
+      "id": "state-gsq-ctx",
+      "query": "GSQ 长上下文测试结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "GSQ",
+        "predicates": [
+          "长上下文测试结果"
+        ]
+      }
+    },
+    {
+      "id": "state-ud8-adopted",
+      "query": "UD-Q8_0 采用状态",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "UD-Q8_0",
+        "predicates": [
+          "采用状态"
+        ]
+      }
+    },
+    {
+      "id": "state-amz-deploy",
+      "query": "dsh-amazon-image-studio 部署状态",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-amazon-image-studio",
+        "predicates": [
+          "部署状态"
+        ]
+      }
+    },
+    {
+      "id": "state-basalt-verify",
+      "query": "Basalt-Ada 验证结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Basalt-Ada",
+        "predicates": [
+          "验证结果"
+        ]
+      }
+    },
+    {
+      "id": "state-sd-verify",
+      "query": "sd-server 验证结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [
+          "验证结果"
+        ]
+      }
+    },
+    {
+      "id": "state-soul-verify",
+      "query": "dsh-soul 验证结果",
+      "tags": [
+        "state",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-soul",
+        "predicates": [
+          "验证结果"
+        ]
+      }
+    },
+    {
+      "id": "state-basalt-run",
+      "query": "Basalt-Ada 当前运行状态和部署状态",
+      "tags": [
+        "state",
+        "real",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Basalt-Ada",
+        "predicates": [
+          "运行状态",
+          "部署状态"
+        ]
+      }
+    },
+    {
+      "id": "durable-strata-start",
+      "query": "strata 的启动命令是什么",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "strata",
+        "predicates": [
+          "启动命令"
+        ]
+      }
+    },
+    {
+      "id": "durable-strata-throughput",
+      "query": "strata 聚合吞吐 parallel=2 是多少",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "strata",
+        "predicates": [
+          "聚合吞吐"
+        ]
+      }
+    },
+    {
+      "id": "durable-sd-args",
+      "query": "sd-server 默认启动参数",
+      "tags": [
+        "durable",
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [
+          "默认启动参数"
+        ]
+      }
+    },
+    {
+      "id": "durable-sd-strategy",
+      "query": "sd-server 启动策略",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [
+          "启动策略"
+        ]
+      }
+    },
+    {
+      "id": "durable-fm-so",
+      "query": "dsh-fact-memory 结构化输出用的什么",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [
+          "结构化输出"
+        ]
+      }
+    },
+    {
+      "id": "durable-fm-effect",
+      "query": "dsh-fact-memory 生效方式",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [
+          "生效方式"
+        ]
+      }
+    },
+    {
+      "id": "durable-soul-key",
+      "query": "dsh-soul 配置键规则",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-soul",
+        "predicates": [
+          "配置键规则"
+        ]
+      }
+    },
+    {
+      "id": "durable-soul-scope",
+      "query": "dsh-soul 解析范围",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-soul",
+        "predicates": [
+          "解析范围"
+        ]
+      }
+    },
+    {
+      "id": "durable-gsq-quant",
+      "query": "GSQ 量化类型",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "GSQ",
+        "predicates": [
+          "量化类型"
+        ]
+      }
+    },
+    {
+      "id": "durable-gsq-prefill",
+      "query": "GSQ 预填充长度",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "GSQ",
+        "predicates": [
+          "预填充长度"
+        ]
+      }
+    },
+    {
+      "id": "durable-ud8-gain",
+      "query": "UD-Q8_0 质量增益",
+      "tags": [
+        "durable",
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "UD-Q8_0",
+        "predicates": [
+          "质量增益"
+        ]
+      }
+    },
+    {
+      "id": "durable-ud8-mem",
+      "query": "UD-Q8_0 内存可用量",
+      "tags": [
+        "durable",
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "UD-Q8_0",
+        "predicates": [
+          "内存可用量"
+        ]
+      }
+    },
+    {
+      "id": "user-sd-rgba",
+      "query": "sd-server RGBA 返回特性",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [
+          "RGBA 返回特性"
+        ]
+      }
+    },
+    {
+      "id": "user-ud8-perf",
+      "query": "UD-Q8_0 长文本性能",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "UD-Q8_0",
+        "predicates": [
+          "长文本性能"
+        ]
+      }
+    },
+    {
+      "id": "user-gsq-check",
+      "query": "GSQ 验证内容",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "GSQ",
+        "predicates": [
+          "验证内容"
+        ]
+      }
+    },
+    {
+      "id": "user-ud8-verify",
+      "query": "UD-Q8_0 验证结果",
+      "tags": [
+        "user",
+        "zh"
+      ],
+      "expect": {
+        "entity": "UD-Q8_0",
+        "predicates": [
+          "验证结果"
+        ]
+      }
+    },
+    {
+      "id": "mix-fm-version",
+      "query": "dsh-fact-memory current version",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [
+          "版本号"
+        ]
+      }
+    },
+    {
+      "id": "mix-strata-start",
+      "query": "strata startup command",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expect": {
+        "entity": "strata",
+        "predicates": [
+          "启动命令"
+        ]
+      }
+    },
+    {
+      "id": "mix-sd-seed",
+      "query": "sd-server default seed",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [
+          "默认种子值"
+        ]
+      }
+    },
+    {
+      "id": "mix-basalt-model",
+      "query": "Basalt-Ada current model",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expect": {
+        "entity": "Basalt-Ada",
+        "predicates": [
+          "现役模型"
+        ]
+      }
+    },
+    {
+      "id": "mix-gsq-quant",
+      "query": "GSQ quantization type",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expect": {
+        "entity": "GSQ",
+        "predicates": [
+          "量化类型"
+        ]
+      }
+    },
+    {
+      "id": "mix-ud8-gain",
+      "query": "UD-Q8_0 quality gain",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expect": {
+        "entity": "UD-Q8_0",
+        "predicates": [
+          "质量增益"
+        ]
+      }
+    },
+    {
+      "id": "mix-eth-gateway",
+      "query": "ethernet default gateway",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expect": {
+        "entity": "以太网",
+        "predicates": [
+          "默认网关"
+        ]
+      }
+    },
+    {
+      "id": "mix-soul-key",
+      "query": "dsh-soul config key rule",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expect": {
+        "entity": "dsh-soul",
+        "predicates": [
+          "配置键规则"
+        ]
+      }
+    },
+    {
+      "id": "mix-amz-deploy",
+      "query": "dsh-amazon-image-studio deployment status",
+      "tags": [
+        "state",
+        "en"
+      ],
+      "expect": {
+        "entity": "dsh-amazon-image-studio",
+        "predicates": [
+          "部署状态"
+        ]
+      }
+    },
+    {
+      "id": "mix-fm-so",
+      "query": "dsh-fact-memory structured output",
+      "tags": [
+        "durable",
+        "en"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [
+          "结构化输出"
+        ]
+      }
+    },
+    {
+      "id": "neg-fm-gpu",
+      "query": "dsh-fact-memory 显卡型号",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [],
+        "absent": [
+          "显卡",
+          "GPU"
+        ]
+      }
+    },
+    {
+      "id": "neg-strata-password",
+      "query": "strata 的数据库密码",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expect": {
+        "entity": "strata",
+        "predicates": [],
+        "absent": [
+          "密码"
+        ]
+      }
+    },
+    {
+      "id": "neg-sd-cert",
+      "query": "sd-server 的 SSL 证书过期时间",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expect": {
+        "entity": "sd-server",
+        "predicates": [],
+        "absent": [
+          "证书"
+        ]
+      }
+    },
+    {
+      "id": "neg-basalt-disk",
+      "query": "Basalt-Ada 的磁盘序列号",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Basalt-Ada",
+        "predicates": [],
+        "absent": [
+          "磁盘",
+          "序列号"
+        ]
+      }
+    },
+    {
+      "id": "neg-gsq-cuda",
+      "query": "GSQ 的 CUDA 版本",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expect": {
+        "entity": "GSQ",
+        "predicates": [],
+        "absent": [
+          "CUDA"
+        ]
+      }
+    },
+    {
+      "id": "neg-eth-wifi",
+      "query": "以太网 的 WiFi 密码",
+      "tags": [
+        "negative",
+        "zh"
+      ],
+      "expect": {
+        "entity": "以太网",
+        "predicates": [],
+        "absent": [
+          "WiFi",
+          "无线"
+        ]
+      }
+    },
+    {
+      "id": "durable-amz-alpha",
+      "query": "dsh-amazon-image-studio 透明底实现机制",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-amazon-image-studio",
+        "predicates": [
+          "透明底实现机制"
+        ]
+      }
+    },
+    {
+      "id": "durable-amz-keys",
+      "query": "dsh-amazon-image-studio 快捷键",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-amazon-image-studio",
+        "predicates": [
+          "快捷键"
+        ]
+      }
+    },
+    {
+      "id": "durable-basalt-bottleneck",
+      "query": "Basalt-Ada 性能瓶颈",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Basalt-Ada",
+        "predicates": [
+          "性能瓶颈"
+        ]
+      }
+    },
+    {
+      "id": "durable-qwen-err",
+      "query": "Qwen 错误机制",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "Qwen",
+        "predicates": [
+          "错误机制"
+        ]
+      }
+    },
+    {
+      "id": "durable-strata-size",
+      "query": "strata 文件大小",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "strata",
+        "predicates": [
+          "文件大小"
+        ]
+      }
+    },
+    {
+      "id": "durable-fm-compat",
+      "query": "dsh-fact-memory 兼容机制",
+      "tags": [
+        "durable",
+        "zh"
+      ],
+      "expect": {
+        "entity": "dsh-fact-memory",
+        "predicates": [
+          "兼容机制"
+        ]
+      }
+    }
+  ]
+}

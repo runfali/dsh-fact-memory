@@ -133,6 +133,8 @@
 **涉及文件**：新增 scripts/eval-retrieval.mjs、docs/reports/、src/retrieve.js（若需阈值截断增强）
 **验收**：calibrations >= 1；黄金集指标有基线数字；校准阈值生效且不误删 ≥95% precision 目标内的高相关结果；报告可一键复跑。
 
+**进展（2026-12-23）**：黄金集（52 条，state/durable/user/否定/中英）与 `scripts/eval-retrieval.mjs` 已完成，基线报告 `docs/reports/2026-12-23-retrieval-eval.{json,md}`：hit@5 0.826、recall@5 0.786、precision@5 0.296、MRR 0.783、当前值正确率 0.579、否定查询 1.0、平均延迟 8.5ms（纯词面通道，无 embedding/rerank provider）。按语言看：中文 36 条 hit 0.972 / MRR 0.944，英文 10 条 hit 0.300 / MRR 0.200——跨语言检索只能靠向量通道补齐。**校准仍被阻塞**：重排与向量密钥由 DSH 凭据库解析，脚本进程拿不到 `FACT_MEMORY_RERANK_KEY`，而插件 `/api/fact-memory/calibrate` 路由需要宿主认证（401）。需要发哥提供密钥（环境变量或文件）或授权从凭据库读取，之后 `npm run eval:retrieval -- --calibrate` 即可产出 (score, relevant) 对并算阈值。
+
 ### [ ] P1-2 目录注入排序（不新增「核心记忆」层）
 
 **说明**：发哥指出「核心记忆/用户档案」已由 dsh-soul 覆盖——确认：dsh-soul 是用户手写的 persona 卡片（dsh-soul:persona 每轮注入 system prompt，模型只读，只有 persona_read，无写入路由）。因此**不在 fact-memory 里重复造核心记忆层**；fact-memory 只负责世界事实。
