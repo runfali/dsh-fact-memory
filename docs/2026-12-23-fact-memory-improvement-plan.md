@@ -133,7 +133,13 @@
 **涉及文件**：新增 scripts/eval-retrieval.mjs、docs/reports/、src/retrieve.js（若需阈值截断增强）
 **验收**：calibrations >= 1；黄金集指标有基线数字；校准阈值生效且不误删 ≥95% precision 目标内的高相关结果；报告可一键复跑。
 
-**进展（2026-12-23）**：黄金集（52 条，state/durable/user/否定/中英）与 `scripts/eval-retrieval.mjs` 已完成，基线报告 `docs/reports/2026-12-23-retrieval-eval.{json,md}`：hit@5 0.826、recall@5 0.786、precision@5 0.296、MRR 0.783、当前值正确率 0.579、否定查询 1.0、平均延迟 8.5ms（纯词面通道，无 embedding/rerank provider）。按语言看：中文 36 条 hit 0.972 / MRR 0.944，英文 10 条 hit 0.300 / MRR 0.200——跨语言检索只能靠向量通道补齐。**校准仍被阻塞**：重排与向量密钥由 DSH 凭据库解析，脚本进程拿不到 `FACT_MEMORY_RERANK_KEY`，而插件 `/api/fact-memory/calibrate` 路由需要宿主认证（401）。需要发哥提供密钥（环境变量或文件）或授权从凭据库读取，之后 `npm run eval:retrieval -- --calibrate` 即可产出 (score, relevant) 对并算阈值。
+**进展（2026-12-23）**：黄金集（52 条，state/durable/user/否定/中英）与 `scripts/eval-retrieval.mjs`（`npm run eval:retrieval`）已完成，报告 `docs/reports/2026-12-23-retrieval-eval.{json,md}`。
+
+- 词面基线（无 embedding/rerank provider）：hit@5 0.826、recall@5 0.786、precision@5 0.296、MRR 0.783、当前值正确率 0.579、否定查询 1.0、平均延迟 8.5ms。
+- 接入真实提供方（SiliconFlow bge-m3 + bge-reranker-v2-m3，密钥由发哥提供）：hit@5 0.957、recall@5 0.901、precision@5 0.339、MRR 0.928、当前值正确率 0.684、否定查询 1.0、平均延迟 696ms。语义通道把 MRR 从 0.783 提到 0.928。
+- 按语言：中文 36 条 hit 0.972 / MRR 0.944，英文 10 条 hit 0.300 / MRR 0.200（词面）；语义通道下英文查询也进入前列，跨语言差距基本由向量通道补齐。
+- **校准未通过（负结果）**：用重排器对整个候选池（52 查询 × 20 候选 = 1040 对，87 条相关）打分后，`calibrate()` 的 95% precision / 80% recall 门槛没有可行阈值——P≥0.95 时最高 recall 只有 0.46（阈值 0.9991，仅接受 42/1040），P≥0.90 时 recall 0.78（阈值 0.9977）。相关对的分数下探到 0.571（p10 0.990），不相关对的上尾到 0.999，分布重叠。因此**没有写入校准记录**，运行时继续保持"只排序不过滤"（`rerank_uncalibrated`）——按 0.999 阈值过滤会让一半以上的正确结果消失，比不校准更差。若要让阈值可用，需要先扩黄金集/改标注口径（当前只把期望谓词算相关，同实体的近似谓词一律算不相关，偏保守），或调整产品门槛，再由发哥决定。
+- `search()` 的 `rerank` 结果新增 `scores`（全部候选分数，不进工具响应），供离线评测/校准复用，避免二次调用重排接口。
 
 ### [ ] P1-2 目录注入排序（不新增「核心记忆」层）
 

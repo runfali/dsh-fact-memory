@@ -211,6 +211,10 @@ export async function search(
             calibrated: Boolean(calibration),
             threshold: calibration?.threshold ?? null,
             dropped: scored.length - accepted.length,
+            // Every scored candidate, best first: offline evaluation and
+            // calibration need the scores the ordering was built from. Not
+            // part of the tool response.
+            scores: scored.map((entry) => ({ factId: entry.fact.id, score: entry.score })),
           };
           if (!calibration) degraded.push("rerank_uncalibrated");
         } else {

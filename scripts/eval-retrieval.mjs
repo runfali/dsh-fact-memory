@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MemoryStore } from "../src/store.js";
 import { search } from "../src/retrieve.js";
-import { calibrate, rerank, rerankFingerprint } from "../src/semantic.js";
+import { calibrate, rerankFingerprint } from "../src/semantic.js";
 import { ensureDir, localDate, parseArgs, resolveDbPath, resolveOutDir, sha256File, writeJson } from "./_readonly.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -111,11 +111,10 @@ try {
         degraded: result.degraded ?? [],
         top1: returned[0] ? { id: returned[0].id, entity: returned[0].entity, predicate: returned[0].predicate, value: returned[0].value } : null,
       });
-      if (rerankProvider && returned.length > 0) {
-        const outcome = await rerank(rerankProvider, entry.query, returned.map((fact) => fact.entity + " · " + fact.predicate + ": " + fact.value), { topN: returned.length });
-        if (outcome) {
-          returned.forEach((fact, index) => pairs.push({ query: entry.query, factId: fact.id, score: outcome.scores[index], relevant: relevantIds.has(fact.id) }));
-        }
+      if (result.rerank?.scores) {
+        // The pool the reranker actually scored, not just the returned top-k:
+        // cutting the negative tail would make every threshold look precise.
+        for (const item of result.rerank.scores) pairs.push({ query: entry.query, factId: item.factId, score: item.score, relevant: relevantIds.has(item.factId) });
       } else if (!rerankProvider) {
         returned.forEach((fact) => pairs.push({ query: entry.query, factId: fact.id, relevant: relevantIds.has(fact.id) }));
       }

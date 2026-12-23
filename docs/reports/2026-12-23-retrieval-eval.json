@@ -1,31 +1,31 @@
 {
-  "generatedAt": "2026-12-23T09:51:28.725Z",
+  "generatedAt": "2026-12-23T09:56:38.180Z",
   "db": "C:\\Users\\Doctor\\.dsh\\fact-memory\\memory.db",
   "golden": "D:\\DSH\\dsh-fact-memory\\tests\\fixtures\\golden-retrieval.json",
   "limit": 5,
   "providers": {
-    "rerank": false,
-    "vector": false
+    "rerank": true,
+    "vector": true
   },
   "aggregate": {
     "queries": 52,
     "withRelevant": 46,
-    "hitRate": 0.8260869565217391,
-    "recall": 0.786231884057971,
-    "precision": 0.2956521739130435,
-    "mrr": 0.782608695652174,
-    "currentValueAccuracy": 0.5789473684210527,
+    "hitRate": 0.9565217391304348,
+    "recall": 0.9014492753623188,
+    "precision": 0.3391304347826086,
+    "mrr": 0.9282608695652175,
+    "currentValueAccuracy": 0.6842105263157895,
     "negativePass": 1,
-    "latencyAvgMs": 9,
-    "latencyP50Ms": 9.1,
-    "latencyP95Ms": 13.5
+    "latencyAvgMs": 696.2,
+    "latencyP50Ms": 662.6,
+    "latencyP95Ms": 967.8
   },
   "byTag": {
     "state": {
       "queries": 19,
-      "hitRate": 0.789,
-      "mrr": 0.711,
-      "currentValueAccuracy": 0.579
+      "hitRate": 0.947,
+      "mrr": 0.879,
+      "currentValueAccuracy": 0.684
     },
     "real": {
       "queries": 2,
@@ -36,13 +36,13 @@
     "zh": {
       "queries": 36,
       "hitRate": 0.972,
-      "mrr": 0.944,
-      "currentValueAccuracy": 0.714
+      "mrr": 0.958,
+      "currentValueAccuracy": 0.786
     },
     "durable": {
       "queries": 23,
-      "hitRate": 0.826,
-      "mrr": 0.804,
+      "hitRate": 0.957,
+      "mrr": 0.957,
       "currentValueAccuracy": null
     },
     "user": {
@@ -53,18 +53,31 @@
     },
     "en": {
       "queries": 10,
-      "hitRate": 0.3,
-      "mrr": 0.2,
-      "currentValueAccuracy": 0.2
+      "hitRate": 0.9,
+      "mrr": 0.82,
+      "currentValueAccuracy": 0.4
     }
   },
   "channels": {
     "fts": 3120,
     "identifier": 0,
-    "vector": 0
+    "vector": 3120
   },
-  "degraded": [],
-  "calibration": null,
+  "degraded": [
+    {
+      "key": "rerank_uncalibrated",
+      "count": 52
+    }
+  ],
+  "calibration": {
+    "ok": false,
+    "reason": "threshold_not_found",
+    "samples": 1040,
+    "relevant": 87,
+    "maxPrecision": 1,
+    "maxRecall": 1,
+    "fingerprint": "b8e17d669eb375f91f8ee8ce04e68aa33688b459bca7e9a94c08ff83c0309a3a"
+  },
   "rows": [
     {
       "id": "state-eth-backup",
@@ -83,8 +96,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 13.2,
-      "degraded": [],
+      "latencyMs": 940.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "cc611b70-76f5-4ac1-90c3-098ef8d885b8",
         "entity": "以太网",
@@ -108,8 +123,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 14.4,
-      "degraded": [],
+      "latencyMs": 662.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "79fa85a7-5d48-4b65-9ba1-4dc3e624e6fc",
         "entity": "dsh-fact-memory",
@@ -125,21 +142,23 @@
         "zh"
       ],
       "expected": 2,
-      "hits": 1,
+      "hits": 2,
       "hit": true,
-      "recall": 0.5,
-      "precision": 0.2,
-      "rr": 0.5,
-      "currentValue": false,
+      "recall": 1,
+      "precision": 0.4,
+      "rr": 1,
+      "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 12.2,
-      "degraded": [],
+      "latencyMs": 644.2,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "85da8017-7bc0-436b-89a9-e2507831ebc6",
-        "entity": "10.220.0.21",
-        "predicate": "strata",
-        "value": "最新版，同时汇报最新版有什么特性是我们能用的"
+        "id": "c14e5b4c-0b55-4143-8d34-cc69926b7215",
+        "entity": "Basalt-Ada",
+        "predicate": "现役模型",
+        "value": "10.220.0.21 llm-0-21 的 basalt-ada 自2026-12-21 09:49 CST 起运行 Qwen4-35B-A3B-Unbound-NVFP4-PLE-Q8_0.basalt，别名 qwen4-35b-a3b-unbound-nvfp4-q8ple，256K模板与PLE direct保留，最终验收active且loaded:true，GPU显存使用15,452MiB；旧配置备份 basalt_config.json.pre-unbound-q8ple.bak。"
       }
     },
     {
@@ -158,8 +177,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 7.7,
-      "degraded": [],
+      "latencyMs": 901.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "0dc62759-3c2d-47af-8256-889a73c22032",
         "entity": "以太网",
@@ -183,8 +204,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 8.9,
-      "degraded": [],
+      "latencyMs": 644.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "5a050612-72f2-4e5b-bf2f-a30599dbb2c9",
         "entity": "sd-server",
@@ -208,8 +231,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 12.5,
-      "degraded": [],
+      "latencyMs": 614.3,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "633e5987-86f8-457d-b674-471e071dda43",
         "entity": "dsh-soul",
@@ -233,8 +258,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 9.1,
-      "degraded": [],
+      "latencyMs": 613.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "fd0fece8-8977-48f4-846e-57bd81ec40e7",
         "entity": "Qwen",
@@ -258,8 +285,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 11.5,
-      "degraded": [],
+      "latencyMs": 714.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "fd0049f2-042f-4b78-987b-35b32667bd8d",
         "entity": "GSQ",
@@ -283,8 +312,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 10.1,
-      "degraded": [],
+      "latencyMs": 643,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "54b912c2-b1bc-40b9-b65d-df777ff279d7",
         "entity": "UD-Q8_0",
@@ -308,8 +339,10 @@
       "currentValue": false,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 10.9,
-      "degraded": [],
+      "latencyMs": 718.7,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "d21706a8-8c86-4ebd-a837-51a711f9f427",
         "entity": "dsh-amazon-image-studio",
@@ -333,8 +366,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 8.4,
-      "degraded": [],
+      "latencyMs": 693.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "868779a3-0795-4e54-b8a7-4600887291cb",
         "entity": "Basalt-Ada",
@@ -358,13 +393,15 @@
       "currentValue": false,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 9,
-      "degraded": [],
+      "latencyMs": 681.2,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "adbeb07a-9fcc-4bac-91c4-a2e966150a01",
-        "entity": "A+L03",
-        "predicate": "验证结果",
-        "value": "不合格"
+        "id": "ddf875e0-002c-4ae1-a47e-1daa114de741",
+        "entity": "sd-server",
+        "predicate": "参数核对结果",
+        "value": "运行中的命令行已不含 --vae-tiling 和 --vae-tile-size 512x512"
       }
     },
     {
@@ -383,8 +420,10 @@
       "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 9.8,
-      "degraded": [],
+      "latencyMs": 607.4,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "88612fd1-d569-45df-a993-96bad67a7f1a",
         "entity": "dsh-soul",
@@ -409,13 +448,15 @@
       "currentValue": false,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 11.5,
-      "degraded": [],
+      "latencyMs": 582.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "d0ab004b-2aef-40ff-8e6a-b3b2dffcbe2c",
+        "id": "147c8a20-565b-4578-8eb0-c09db3e8bcac",
         "entity": "Basalt-Ada",
-        "predicate": "当前运行包",
-        "value": "NVFP4 包"
+        "predicate": "现役状态",
+        "value": "当前现役服务，现役配置已核实"
       }
     },
     {
@@ -434,8 +475,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 10,
-      "degraded": [],
+      "latencyMs": 967.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "a1d8a634-80b4-4a5e-834d-64ad218dae1a",
         "entity": "strata",
@@ -459,8 +502,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 8.2,
-      "degraded": [],
+      "latencyMs": 738,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "2458611a-41ac-428f-8ce1-429ff99d3e39",
         "entity": "strata",
@@ -485,8 +530,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 8.8,
-      "degraded": [],
+      "latencyMs": 600.7,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "fbf5208a-fee4-4f16-b962-39aa34dedb4d",
         "entity": "sd-server",
@@ -510,8 +557,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 8.6,
-      "degraded": [],
+      "latencyMs": 658.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "e8da72d5-3049-4aaf-9185-d67640767c13",
         "entity": "sd-server",
@@ -535,8 +584,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 14.5,
-      "degraded": [],
+      "latencyMs": 1120.2,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "4ee4c435-561b-4afb-b0b9-2403f375be35",
         "entity": "dsh-fact-memory",
@@ -560,8 +611,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 10.7,
-      "degraded": [],
+      "latencyMs": 965.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "087e6568-5d98-426e-b64f-f89565848809",
         "entity": "dsh-fact-memory",
@@ -585,8 +638,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 13.5,
-      "degraded": [],
+      "latencyMs": 634.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "a8d7a3a0-7388-40e4-9ceb-1bfd3a41fd03",
         "entity": "dsh-soul",
@@ -610,8 +665,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 9.6,
-      "degraded": [],
+      "latencyMs": 685.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "ad533d29-23c1-4d53-a21d-4223f824d8f9",
         "entity": "dsh-soul",
@@ -635,8 +692,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 6.7,
-      "degraded": [],
+      "latencyMs": 795.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "bb145667-5b8d-4a4e-aad8-9f30cc9822bd",
         "entity": "GSQ",
@@ -660,8 +719,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 6.9,
-      "degraded": [],
+      "latencyMs": 969.3,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "dd71c348-0ad7-4f87-8bd3-ac02dd143b35",
         "entity": "GSQ",
@@ -686,8 +747,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 6.9,
-      "degraded": [],
+      "latencyMs": 872.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "ae74b4d6-249c-43a7-ae47-fe0b1f2ccc70",
         "entity": "UD-Q8_0",
@@ -712,8 +775,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 11.5,
-      "degraded": [],
+      "latencyMs": 702.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "a678e4bc-a120-4c9b-a6ab-81b3aec36ee1",
         "entity": "UD-Q8_0",
@@ -737,8 +802,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 6,
-      "degraded": [],
+      "latencyMs": 605.4,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "eb7b1644-200b-447b-90b0-c2bdb80ef416",
         "entity": "sd-server",
@@ -762,8 +829,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 10.1,
-      "degraded": [],
+      "latencyMs": 662.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "1e080d21-f486-4e76-9dbc-b68a35582858",
         "entity": "UD-Q8_0",
@@ -787,8 +856,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 11.5,
-      "degraded": [],
+      "latencyMs": 675.4,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "b8272e14-e994-4627-b955-cc2472d867d4",
         "entity": "GSQ",
@@ -812,8 +883,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 10.1,
-      "degraded": [],
+      "latencyMs": 640.4,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "d27df797-fbfb-450f-9605-23f3a6245291",
         "entity": "UD-Q8_0",
@@ -833,17 +906,19 @@
       "hit": true,
       "recall": 1,
       "precision": 0.2,
-      "rr": 1,
-      "currentValue": true,
+      "rr": 0.2,
+      "currentValue": false,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 7.5,
-      "degraded": [],
+      "latencyMs": 571.3,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "79fa85a7-5d48-4b65-9ba1-4dc3e624e6fc",
+        "id": "4eecb62a-f60a-4dda-b597-b69cd8a7458a",
         "entity": "dsh-fact-memory",
-        "predicate": "版本号",
-        "value": "user_version=16"
+        "predicate": "副本版本",
+        "value": "0.11.3"
       }
     },
     {
@@ -854,21 +929,23 @@
         "en"
       ],
       "expected": 5,
-      "hits": 0,
-      "hit": false,
-      "recall": 0,
-      "precision": 0,
-      "rr": 0,
+      "hits": 4,
+      "hit": true,
+      "recall": 0.8,
+      "precision": 0.8,
+      "rr": 1,
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 4,
-      "degraded": [],
+      "latencyMs": 749.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "6427b0e5-d4dc-471f-a27a-356b864c8a84",
-        "entity": "strata-vision",
-        "predicate": "threads",
-        "value": "14"
+        "id": "a1d8a634-80b4-4a5e-834d-64ad218dae1a",
+        "entity": "strata",
+        "predicate": "启动命令",
+        "value": "strata serve --profile /root/.local/share/strata/install/strata-qwen4-35b-a3b-gsq-rco-iq3_xxs.json --port 8080 --parallel 1"
       }
     },
     {
@@ -883,17 +960,19 @@
       "hit": true,
       "recall": 1,
       "precision": 0.2,
-      "rr": 0.5,
-      "currentValue": false,
+      "rr": 1,
+      "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 3.3,
-      "degraded": [],
+      "latencyMs": 703.5,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "2b3cd744-8fdd-4f4a-82fd-ed45ffb99d74",
+        "id": "5a050612-72f2-4e5b-bf2f-a30599dbb2c9",
         "entity": "sd-server",
-        "predicate": "current default model",
-        "value": "qwen-image-2.1-turbo-q5_k_m"
+        "predicate": "默认种子值",
+        "value": "seed = -1"
       }
     },
     {
@@ -904,21 +983,23 @@
         "en"
       ],
       "expected": 2,
-      "hits": 0,
-      "hit": false,
-      "recall": 0,
-      "precision": 0,
-      "rr": 0,
+      "hits": 1,
+      "hit": true,
+      "recall": 0.5,
+      "precision": 0.2,
+      "rr": 1,
       "currentValue": false,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 3.5,
-      "degraded": [],
+      "latencyMs": 641.5,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "337b089f-6ff6-4f2a-bf22-3816d3350e92",
+        "id": "7c53e600-fcf6-408c-b2e5-71d709ed2556",
         "entity": "Basalt-Ada",
-        "predicate": "引擎文档",
-        "value": "docs/model-file.md"
+        "predicate": "现役模型",
+        "value": "models/Qwen4-35B-A3B-MXFP8.basalt"
       }
     },
     {
@@ -929,21 +1010,23 @@
         "en"
       ],
       "expected": 1,
-      "hits": 0,
-      "hit": false,
-      "recall": 0,
-      "precision": 0,
-      "rr": 0,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 2.5,
-      "degraded": [],
+      "latencyMs": 617.5,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "fe32f1b5-ae43-4ccc-a8f1-7695c8840c51",
-        "entity": "custom",
-        "predicate": "关闭参数",
-        "value": "thinking: { type: \"disabled\" }"
+        "id": "bb145667-5b8d-4a4e-aad8-9f30cc9822bd",
+        "entity": "GSQ",
+        "predicate": "量化类型",
+        "value": "Q8_0"
       }
     },
     {
@@ -958,17 +1041,19 @@
       "hit": true,
       "recall": 1,
       "precision": 0.4,
-      "rr": 0.5,
+      "rr": 1,
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 4.9,
-      "degraded": [],
+      "latencyMs": 665.3,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "c84f1dfb-baec-492b-ac7d-bb9c9169bf97",
+        "id": "ae74b4d6-249c-43a7-ae47-fe0b1f2ccc70",
         "entity": "UD-Q8_0",
-        "predicate": "后台进程",
-        "value": "pid 640827"
+        "predicate": "质量增益",
+        "value": "无可测质量增益"
       }
     },
     {
@@ -979,21 +1064,23 @@
         "en"
       ],
       "expected": 1,
-      "hits": 0,
-      "hit": false,
-      "recall": 0,
-      "precision": 0,
-      "rr": 0,
-      "currentValue": false,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
+      "currentValue": true,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 2.4,
-      "degraded": [],
+      "latencyMs": 635.9,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "2b3cd744-8fdd-4f4a-82fd-ed45ffb99d74",
-        "entity": "sd-server",
-        "predicate": "current default model",
-        "value": "qwen-image-2.1-turbo-q5_k_m"
+        "id": "0dc62759-3c2d-47af-8256-889a73c22032",
+        "entity": "以太网",
+        "predicate": "默认网关",
+        "value": "10.220.1.254"
       }
     },
     {
@@ -1004,21 +1091,23 @@
         "en"
       ],
       "expected": 1,
-      "hits": 0,
-      "hit": false,
-      "recall": 0,
-      "precision": 0,
-      "rr": 0,
+      "hits": 1,
+      "hit": true,
+      "recall": 1,
+      "precision": 0.2,
+      "rr": 1,
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 7.5,
-      "degraded": [],
+      "latencyMs": 618,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "0ffebbcf-a37b-449c-9354-0b6ab11864c2",
+        "id": "a8d7a3a0-7388-40e4-9ceb-1bfd3a41fd03",
         "entity": "dsh-soul",
-        "predicate": "仓库地址",
-        "value": "runfali/dsh-soul"
+        "predicate": "配置键规则",
+        "value": "${pkg.name}#${rowId}，其中 pkg.name 使用包全名"
       }
     },
     {
@@ -1029,21 +1118,23 @@
         "en"
       ],
       "expected": 2,
-      "hits": 0,
-      "hit": false,
-      "recall": 0,
-      "precision": 0,
-      "rr": 0,
+      "hits": 1,
+      "hit": true,
+      "recall": 0.5,
+      "precision": 0.2,
+      "rr": 1,
       "currentValue": false,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 11.7,
-      "degraded": [],
+      "latencyMs": 673,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "0c8c3de1-1ddd-48a1-9a2f-af4ab4cc9482",
+        "id": "d21706a8-8c86-4ebd-a837-51a711f9f427",
         "entity": "dsh-amazon-image-studio",
-        "predicate": "free generation image limit",
-        "value": "9 images"
+        "predicate": "部署状态",
+        "value": "本轮未重启 DSH"
       }
     },
     {
@@ -1062,8 +1153,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 7.3,
-      "degraded": [],
+      "latencyMs": 656.2,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "4c052873-e748-41c3-81c2-d45f99611e1d",
         "entity": "dsh-fact-memory",
@@ -1087,13 +1180,15 @@
       "currentValue": null,
       "negative": true,
       "negativePass": true,
-      "latencyMs": 9.6,
-      "degraded": [],
+      "latencyMs": 682.7,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "8912176b-c0a0-49f3-8bd7-cb6c7157d683",
-        "entity": "Basalt-Ada",
-        "predicate": "显卡型号",
-        "value": "4060 Ti"
+        "id": "88ebf17c-1c4f-4ff2-867f-1b3a2b80fa79",
+        "entity": "dsh-fact-memory",
+        "predicate": "模型定位",
+        "value": "qwen4-35b-a3b-ud-q4kxl-256k-grow"
       }
     },
     {
@@ -1112,13 +1207,15 @@
       "currentValue": null,
       "negative": true,
       "negativePass": true,
-      "latencyMs": 13.4,
-      "degraded": [],
+      "latencyMs": 610.4,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "0ab654b6-b84c-4087-b5f7-0dd3891b692e",
-        "entity": "控制台",
-        "predicate": "安全提示",
-        "value": "实例详情接口返回含明文数据库账号密码的 properties"
+        "id": "f952e53f-07d7-40e2-8127-20a7d676c63f",
+        "entity": "strata",
+        "predicate": "API key",
+        "value": "已启用"
       }
     },
     {
@@ -1137,13 +1234,15 @@
       "currentValue": null,
       "negative": true,
       "negativePass": true,
-      "latencyMs": 9.8,
-      "degraded": [],
+      "latencyMs": 580.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "bff9a6b3-54e5-4a2d-a484-50f225221aca",
+        "id": "8fc1638f-c620-4bf1-9a82-79902a2190d6",
         "entity": "sd-server",
-        "predicate": "运行状态",
-        "value": "新进程 PID 为 2648752，启动时间为 09:41:43。"
+        "predicate": "兜底机制",
+        "value": "sd 模式且 10 分钟无活动时自动切回 llama-server"
       }
     },
     {
@@ -1162,13 +1261,15 @@
       "currentValue": null,
       "negative": true,
       "negativePass": true,
-      "latencyMs": 9,
-      "degraded": [],
+      "latencyMs": 642.6,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "8912176b-c0a0-49f3-8bd7-cb6c7157d683",
+        "id": "45a51680-2f6f-48e9-a36c-a479c922b42a",
         "entity": "Basalt-Ada",
-        "predicate": "显卡型号",
-        "value": "4060 Ti"
+        "predicate": "上下文窗口",
+        "value": "262144 tokens"
       }
     },
     {
@@ -1187,13 +1288,15 @@
       "currentValue": null,
       "negative": true,
       "negativePass": true,
-      "latencyMs": 9.1,
-      "degraded": [],
+      "latencyMs": 763.2,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "28cddccc-b1bd-45e2-aaa8-d7bdb9e055d9",
-        "entity": "llm-0-21",
-        "predicate": "CUDA 版本",
-        "value": "CUDA 13.5（UMD）"
+        "id": "1eb06f90-b540-419f-9542-f38701eb89ca",
+        "entity": "GSQ",
+        "predicate": "运行兼容性",
+        "value": "支持 Cuda"
       }
     },
     {
@@ -1212,13 +1315,15 @@
       "currentValue": null,
       "negative": true,
       "negativePass": true,
-      "latencyMs": 8.3,
-      "degraded": [],
+      "latencyMs": 706.9,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
-        "id": "99656270-aae5-474a-a4c1-7c9358aab997",
+        "id": "0dc62759-3c2d-47af-8256-889a73c22032",
         "entity": "以太网",
-        "predicate": "转储代码",
-        "value": "0x15E，子码 0x30（STUCK_NBL）"
+        "predicate": "默认网关",
+        "value": "10.220.1.254"
       }
     },
     {
@@ -1237,8 +1342,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 12.1,
-      "degraded": [],
+      "latencyMs": 599.2,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "644420b0-cb53-454d-8d7d-1863cfad0f5c",
         "entity": "dsh-amazon-image-studio",
@@ -1262,8 +1369,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 8.9,
-      "degraded": [],
+      "latencyMs": 560.1,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "df662812-61ba-4e75-b8c9-15ecf7c9619a",
         "entity": "dsh-amazon-image-studio",
@@ -1287,8 +1396,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 5.9,
-      "degraded": [],
+      "latencyMs": 615.3,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "d6c43496-af03-4cb2-bef3-51410f8f380c",
         "entity": "Basalt-Ada",
@@ -1312,8 +1423,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 6.2,
-      "degraded": [],
+      "latencyMs": 604.5,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "d0c12ea5-6a08-41f1-94d0-9019b25cbe0c",
         "entity": "Qwen",
@@ -1337,8 +1450,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 9.8,
-      "degraded": [],
+      "latencyMs": 681.3,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "a82aa7ec-d594-427f-801b-4a0445462cbe",
         "entity": "strata",
@@ -1362,8 +1477,10 @@
       "currentValue": null,
       "negative": false,
       "negativePass": null,
-      "latencyMs": 9.9,
-      "degraded": [],
+      "latencyMs": 668.8,
+      "degraded": [
+        "rerank_uncalibrated"
+      ],
       "top1": {
         "id": "ee2fa8af-40bd-408e-9ae7-a4ca3523a21b",
         "entity": "dsh-fact-memory",
