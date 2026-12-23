@@ -358,7 +358,9 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
       cardinality,
       confidence,
       quote: quote.slice(0, 200),
-      evidenceLevel: confidence >= confidenceMin ? "observed" : "inferred",
+      // Must stay within the facts table's CHECK set: a below-bar candidate is
+      // unverified (and pendingOnly), never the non-existent level "inferred".
+      evidenceLevel: confidence >= confidenceMin ? "observed" : "unverified",
       // Inferred content is never auto-stored: it becomes a proposal.
       pendingOnly: confidence < confidenceMin,
     });

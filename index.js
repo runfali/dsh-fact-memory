@@ -86,7 +86,7 @@ import {
   shouldExtract,
   splitText,
 } from "./src/autoextract.js";
-import { gradeCandidates, gradeEvidence, isEvidenceTool, needsConfirmation } from "./src/evidence.js";
+import { STORED_EVIDENCE_LEVELS, gradeCandidates, gradeEvidence, isEvidenceTool, needsConfirmation } from "./src/evidence.js";
 import { callCustomText, hostModelOf, modelRefOf, streamHostText } from "./src/llm.js";
 import { AUDIT_LIMITS, auditSummary, runAudit } from "./src/audit.js";
 import { JUDGE_SCHEMA, JUDGE_SYSTEM, dedupSummary, judgePrompt, parseJudgeAnswer, runConsolidation } from "./src/consolidate.js";
@@ -1347,6 +1347,11 @@ function apply(ctx, config) {
     const sink = privateValue
       ? "fact"
       : decision.category === "event" ? "event" : decision.category === "intent" ? "intent" : "fact";
+    // The database CHECK is the last line, not the error message: refuse an
+    // unknown level here, naming the field and the accepted values.
+    if (input.evidenceLevel !== undefined && input.evidenceLevel !== null && !STORED_EVIDENCE_LEVELS.includes(String(input.evidenceLevel))) {
+      throw new Error(`invalid evidenceLevel "${input.evidenceLevel}": expected ${STORED_EVIDENCE_LEVELS.join(" | ")}`);
+    }
 
     const claimKey = claimKeyOf({ entityName, predicate, qualifiers, value });
     if (store.isTombstoned({ namespace: actor, claimKey })) {
@@ -2922,7 +2927,9 @@ function apply(ctx, config) {
       const negativeOnly = needsConfirmation(candidate.value, candidate.evidenceKind ?? null);
       const kind = candidate.kind === "state" || candidate.kind === "event" ? candidate.kind : "durable_fact";
       const cardinality = kind === "state" ? "single" : candidate.cardinality;
-      if (candidate.pendingOnly || negativeOnly) {
+      // An "inferred" level can only come from a legacy/merged candidate shape;
+      // it is a proposal signal too, never a fact write.
+      if (candidate.pendingOnly || negativeOnly || candidate.evidenceLevel === "inferred") {
         try {
           // A low-confidence candidate still names the slot it would replace; the
           // review screen needs that diff, not a bare "create" with no current side.

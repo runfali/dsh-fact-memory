@@ -135,7 +135,28 @@ test("low confidence becomes a proposal candidate, not a fact", () => {
   );
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].pendingOnly, true);
-  assert.equal(candidates[0].evidenceLevel, "inferred");
+  assert.equal(candidates[0].evidenceLevel, "unverified");
+});
+
+test("a below-bar candidate is proposed, never written with an invalid level", async () => {
+  const answer = JSON.stringify({
+    facts: [{ entity: "svc", entityType: "service", predicate: "端口", value: "9901", cardinality: "single", confidence: 0.4, quote: "svc 的端口大概是 9901" }],
+  });
+  const { ctx, dataDir } = boot({ llm: scriptedLlm([answer]) });
+  const events = [userEvent("m1", "记住：svc 的端口大概是 9901")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(1, events.length));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+  const store = MemoryStore.open({ dataDir });
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE value_text = ?").get("9901").n, 0);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'").get().n, 1);
+  store.close();
+  ctx.__dispose();
 });
 
 test("four English words are a property name, not a length violation", () => {

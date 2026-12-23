@@ -86,7 +86,7 @@
 
 **完成证据（2026-12-23，代码阶段）**：schema v17 为 facts 增加 `approval`（'' / proposal_accepted）；`applyProposal` 按提案证据保留 origin（旧 model_inference/low_confidence 视为 assistant_asserted，新增 originKind 可保留 user_stated/tool_observed），保留原置信度，并写 approval=proposal_accepted；手动编辑写 user_stated。`retrieve.js` 标签改为 [用户陈述]/[工具实测]/[助手推断]/[推断·已采纳]（英文同步），目录 trusted 只计真实 user_stated 或未采纳的历史显式用户行；`client.js` 同步词条并展示「提案已采纳」。新增 `scripts/backfill-proposal-origin.mjs`（默认只读 dry-run；--apply 先 VACUUM INTO 备份再事务回填、校验字节不变与 integrity_check）。live 只读 dry-run：确认扫描 718 条（active 660 / expired 33 / superseded 25），全部有已采纳提案链接，回填后 715 条 assistant_asserted + observed、3 条 user_stated + explicit_user，661 条置信度恢复为提案原值；报告 `docs/reports/2026-12-23-proposal-origin-dryrun.{json,md}`。临时库集成测试验证 dry-run 不改字节、--apply 保留备份与来源/置信度、重跑幂等；全量测试 518 pass / 0 fail。**生产库尚未执行 --apply，待发哥确认后执行。**
 
-### [ ] P0-4 修复 evidence_level CHECK 约束写入失败
+### [x] P0-4 修复 evidence_level CHECK 约束写入失败
 
 **证据**：extract_runs 6 次 write_failed: CHECK constraint failed: evidence_level IN ('explicit_user','confirmed_user','observed','unverified')，最近一次 2026-12-23T07:00Z；src/autoextract.js:349 低置信分支返回 evidenceLevel: "inferred"，但 facts 表约束没有 inferred。这是确定性代码 bug，不是模型抖动。
 
@@ -94,6 +94,8 @@
 
 **涉及文件**：src/autoextract.js、index.js（writeFactRecord）、src/evidence.js、tests/autoextract.test.js
 **验收**：新增低置信候选测试不写库、走提案；重跑抽取不再出现该 CHECK 错误；extract_runs 无该类记录。
+
+**完成证据（2026-12-23，代码阶段）**：src/autoextract.js 低置信分支改为 evidenceLevel: "unverified"（仍 pendingOnly，只走提案）；src/evidence.js 导出 STORED_EVIDENCE_LEVELS 白名单；index.js writeFactRecord 写库前校验 evidenceLevel，非法时抛出 `invalid evidenceLevel "x": expected explicit_user | confirmed_user | observed | unverified`（不再落到 SQLite CHECK），applyCandidates 对遗留的 evidenceLevel==="inferred" 也一律走提案。tests/autoextract.test.js 旧断言 inferred→unverified，新增纯函数断言与端到端测试（低置信候选不写 facts、生成 1 条 pending 提案）；全量 519 pass / 0 fail。存量 6 条历史 error run 保留在 extract_runs 供核对，新的抽取不再产生该错误。
 
 ### [ ] P0-5 抽取失败的分类重试与可诊断性
 

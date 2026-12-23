@@ -26,6 +26,9 @@ export const EVIDENCE_KIND = Object.freeze({
   ASSISTANT_ASSERTED: "assistant_asserted",
 });
 
+/** The evidence levels the facts / fact_events CHECK constraints accept. */
+export const STORED_EVIDENCE_LEVELS = Object.freeze(["explicit_user", "confirmed_user", "observed", "unverified"]);
+
 /** Coverage strength. Higher wins silently; a lower rank never overwrites it. */
 export const EVIDENCE_RANK = Object.freeze({
   user_stated: 3,
