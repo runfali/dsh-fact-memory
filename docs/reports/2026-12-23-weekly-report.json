@@ -1,0 +1,141 @@
+{
+  "generatedAt": "2026-12-23T10:13:35.228Z",
+  "weekStart": "2026-12-16T10:13:35.185Z",
+  "db": "C:\\Users\\Doctor\\.dsh\\fact-memory\\memory.db",
+  "definitions": {
+    "window": "last 7 days for run-based metrics; point-in-time for the rest",
+    "multiValueSlots": "active rows grouped by entity_id+predicate+scope+qualifiers_key with >1 value",
+    "stateMultiValueSlots": "the same, restricted to state-like predicate names (状态/结果/版本/耗时/速度)",
+    "extractRecovered7d": "error runs in the window whose session has a later ok run",
+    "golden": "tests/fixtures/golden-retrieval.json replayed by scripts/eval-retrieval.mjs"
+  },
+  "status": "FAIL",
+  "metrics": {
+    "activeFacts": {
+      "value": 4903,
+      "pass": null,
+      "rule": "informational",
+      "delta": 0
+    },
+    "supersededFacts": {
+      "value": 699,
+      "pass": null,
+      "rule": "informational",
+      "delta": 0
+    },
+    "lowConfidenceActive": {
+      "value": 2374,
+      "pass": null,
+      "rule": "informational",
+      "delta": 0
+    },
+    "acceptedInference": {
+      "value": 611,
+      "pass": null,
+      "rule": "informational",
+      "delta": 0
+    },
+    "multiValueSlots": {
+      "value": 204,
+      "pass": true,
+      "rule": "<= 400 (distinct predicates legitimately repeat)",
+      "delta": 0
+    },
+    "stateMultiValueSlots": {
+      "value": 4,
+      "pass": false,
+      "rule": "= 0 (state slots are single-valued since P0-2)",
+      "delta": 0
+    },
+    "pendingWaiting": {
+      "value": 0,
+      "pass": true,
+      "rule": "<= 10",
+      "delta": 0
+    },
+    "extractErrors7d": {
+      "value": 32,
+      "pass": true,
+      "rule": "<= 30% of runs in 7 days",
+      "delta": 0
+    },
+    "extractRecovered7d": {
+      "value": 32,
+      "pass": null,
+      "rule": "informational: error runs whose session later succeeded",
+      "delta": 0
+    },
+    "dedupStuck": {
+      "value": 4,
+      "pass": true,
+      "rule": "<= 5 (failed pairs at the attempt cap)",
+      "delta": 0
+    },
+    "pendingProposals": {
+      "value": 0,
+      "pass": null,
+      "rule": "informational",
+      "delta": 0
+    },
+    "calibrations": {
+      "value": 0,
+      "pass": false,
+      "rule": ">= 1 (rerank may only filter when calibrated)",
+      "delta": 0
+    },
+    "vectorGenerations": {
+      "value": 1,
+      "pass": true,
+      "rule": "<= 1 (old generations are dead weight)",
+      "delta": 0
+    },
+    "goldenHit5": {
+      "value": 0.9565217391304348,
+      "pass": true,
+      "rule": ">= 0.8 (latest retrieval eval)",
+      "delta": 0
+    },
+    "goldenMrr": {
+      "value": 0.9282608695652175,
+      "pass": true,
+      "rule": ">= 0.7 (latest retrieval eval)",
+      "delta": 0
+    },
+    "dbBytes": {
+      "value": 69451776,
+      "pass": null,
+      "rule": "informational",
+      "delta": 0
+    }
+  },
+  "detail": {
+    "origin": {
+      "assistant_asserted": 4545,
+      "user_stated": 358
+    },
+    "proposals": {
+      "applied": 933,
+      "rejected": 173,
+      "stale": 15
+    },
+    "dedup": {
+      "failed": 26,
+      "proposed": 154,
+      "resolved": 455
+    },
+    "dreams": {
+      "active": 102
+    },
+    "dreamHeat": {
+      "hit": 319,
+      "read": 118
+    },
+    "errorCodes": {
+      "unrecorded": 32
+    },
+    "extractRuns": 200,
+    "vectors": 4887,
+    "previousReport": "2026-12-23-weekly-report.json",
+    "evalReport": "2026-12-23-retrieval-eval.json"
+  }
+}
