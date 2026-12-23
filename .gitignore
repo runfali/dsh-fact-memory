@@ -15,8 +15,8 @@ Thumbs.db
 /backups/
 /exports/
 
-# Scratch output from the read-only audit/metrics runners
-.tmp-report*/
+# Scratch output from the read-only audit/metrics runners (any .tmp-* dir)
+.tmp-*/
 
 # 代码图本地数据库（crg 生成，不入库）
 .code-review-graph/

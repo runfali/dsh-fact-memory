@@ -4241,6 +4241,7 @@ window.__ModuleLoader__.load({
         afterWipe: () => {
           patch({
             detail: null,
+            proposalFilter: { source: "all", confidence: "all" },
             facts: { loading: true, items: [], error: null, hasMore: false },
             proposals: { loading: false, items: [], error: null },
             conflicts: { loading: false, groups: [], error: null },
@@ -8072,11 +8073,15 @@ window.__ModuleLoader__.load({
       const label = t(key);
       // An unknown kind (a new server-side class) shows its raw id instead of
       // a translation key, which reads like a bug.
-      return label === key ? kind : label;
+      return typeof label === "string" && label !== key ? label : kind;
     }
 
     function ProposalFilters({ items, filter, t, onChange }) {
       const sources = proposalSourceOptions(items);
+      const source = filter?.source ?? "all";
+      // The selected source can vanish when its last card is accepted; keep it
+      // as a zero option so the select still shows what is filtering the list.
+      if (source !== "all" && !sources.some((option) => option.id === source)) sources.push({ id: source, count: 0 });
       const shown = filterProposals(items, filter).length;
       const active = (filter?.source ?? "all") !== "all" || (filter?.confidence ?? "all") !== "all";
       return jsxs("div", {
@@ -8085,7 +8090,7 @@ window.__ModuleLoader__.load({
           jsx("span", { className: "FM_pgFilterCount", children: t("page.proposals.showing", { shown, total: items.length }) }),
           jsx("select", {
             className: "FM_pgFilterSelect",
-            value: filter?.source ?? "all",
+            value: source,
             "aria-label": t("page.proposals.filterSource"),
             onChange: (event) => onChange("source", event.target.value),
             children: [
@@ -8581,7 +8586,7 @@ window.__ModuleLoader__.load({
                       : jsx("div", {
                           className: "FM_pgCards",
                           children: [
-                            jsx(ProposalFilters, { items: state.proposals.items, filter: state.proposalFilter, t, onChange: actions.setProposalFilter }),
+                            jsx(ProposalFilters, { key: "filters", items: state.proposals.items, filter: state.proposalFilter, t, onChange: actions.setProposalFilter }),
                             ...visibleProposals.map((proposal) =>
                             jsxs(
                               "article",

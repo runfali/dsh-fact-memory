@@ -540,4 +540,5 @@ test("proposal filters narrow by source and confidence without changing the queu
   assert.equal(proposalConfidenceBucket({ confidence: 0.6 }), "mid", "the bucket edges are inclusive");
   // An unknown server-side kind shows its raw id instead of a missing key.
   assert.equal(proposalKindLabel((key) => key, "brand_new"), "brand_new");
+  assert.equal(proposalKindLabel(() => undefined, "brand_new"), "brand_new", "a missing translation does not erase the label");
 });

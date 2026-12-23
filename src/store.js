@@ -1745,6 +1745,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         if (sinksCleared > 0) this.bumpGeneration();
         return { status: sinksCleared > 0 ? "ok" : "not_found", factIds: [], sinksCleared };
       }
+      const dropHits = this.db.prepare("DELETE FROM fact_hits WHERE fact_id = ?");
       const tombstoneId = uuid();
       this.db
         .prepare("INSERT INTO tombstones (id, origin_store_id, scope, reason_code, created_at) VALUES (?, ?, ?, ?, ?)")
@@ -1765,6 +1766,9 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
             .run(tombstoneId, source.namespace, source.evidence_key);
         }
         this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(row.id);
+        // The usage ledger is about this fact; forgetting it must not leave a
+        // hit count that outlives the content it counted.
+        dropHits.run(row.id);
       }
       this.bumpGeneration();
       return { status: "ok", tombstoneId, factIds: rows.map((row) => row.id), sinksCleared };
@@ -2880,7 +2884,12 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
 
   /** The last `days` UTC days of search aggregates, summed per counter, plus the busiest facts. */
   searchUsage({ days = 7, at = nowIso(), hitLimit = 10 } = {}) {
-    const since = new Date(Date.parse(at) - Math.max(1, days) * 86400000).toISOString().slice(0, 10);
+    // The report and the tests pass clean numbers, but a bad argument must not
+    // throw out of an observability read: fall back to the documented window.
+    const windowDays = Number.isFinite(Number(days)) ? Math.max(1, Math.trunc(Number(days))) : 7;
+    const anchor = Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.now();
+    const limit = Number.isFinite(Number(hitLimit)) ? Math.max(1, Math.trunc(Number(hitLimit))) : 10;
+    const since = new Date(anchor - windowDays * 86400000).toISOString().slice(0, 10);
     const counters = Object.fromEntries(
       this.db
         .prepare("SELECT name, SUM(value) AS value FROM search_stats WHERE day >= ? GROUP BY name")
@@ -2888,8 +2897,8 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         .map((row) => [row.name, Number(row.value)]),
     );
     const byDay = this.db.prepare("SELECT day, name, value FROM search_stats WHERE day >= ? ORDER BY day, name").all(since);
-    const facts = this.db.prepare("SELECT fact_id, hits, last_at FROM fact_hits ORDER BY hits DESC, last_at DESC LIMIT ?").all(hitLimit);
-    return { since, days, counters, byDay, facts };
+    const facts = this.db.prepare("SELECT fact_id, hits, last_at FROM fact_hits ORDER BY hits DESC, last_at DESC LIMIT ?").all(limit);
+    return { since, days: windowDays, counters, byDay, facts };
   }
 
   stats() {

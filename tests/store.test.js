@@ -413,6 +413,15 @@ test("search usage keeps aggregate counters and per-fact hits", () => {
     // Privacy by shape: there is nowhere to put a query or a value.
     const columns = store.db.prepare("PRAGMA table_info(search_stats)").all().map((row) => String(row.name));
     assert.deepEqual(columns, ["day", "name", "value"]);
+    // The ledger follows forget: no hit count outlives the content it counted.
+    const written = store.writeFact(fact());
+    store.recordSearch({ hitIds: [written.fact.id] });
+    const hitCount = () => store.db.prepare("SELECT COUNT(*) AS n FROM fact_hits WHERE fact_id = ?").get(written.fact.id).n;
+    assert.equal(Number(hitCount()), 1);
+    store.forget({ factId: written.fact.id, originStoreId: store.meta.storeId });
+    assert.equal(Number(hitCount()), 0);
+    // A bad window degrades to the documented default instead of throwing.
+    assert.equal(store.searchUsage({ days: "nope", at: "nope" }).days, 7);
   } finally {
     store.close();
   }
