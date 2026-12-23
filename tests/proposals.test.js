@@ -88,6 +88,32 @@ test("an accepted proposal keeps user-stated origin when the proposal says so", 
   assert.match(formatFact(fact), /\[用户陈述·已采纳\]/);
 });
 
+test("accepting a proposal whose value is already live records approval without rewriting origin", () => {
+  const { store } = freshStore();
+  const existing = store.writeFact({
+    entity: { name: "api", type: "project" },
+    predicate: "端口",
+    value: "8080",
+    cardinality: "single",
+    evidenceKind: "assistant_asserted",
+    evidenceLevel: "observed",
+    confidence: 0.6,
+  });
+  const created = createProposal(store, proposalInput({ confidence: 0.4 }));
+  assert.equal(created.status, "created");
+  const applied = applyProposal(store, { proposalId: created.proposal.id });
+  assert.equal(applied.status, "applied");
+  assert.equal(applied.written, "duplicate");
+  assert.equal(applied.factId, existing.fact.id);
+  const fact = store.getFact(existing.fact.id);
+  assert.equal(fact.approval, "proposal_accepted");
+  assert.equal(fact.evidenceKind, "assistant_asserted");
+  assert.equal(fact.evidenceLevel, "observed");
+  assert.equal(fact.confidence, 0.6);
+  assert.equal(store.stats().active, 1);
+  assert.match(formatFact(fact), /\[推断·已采纳\]/);
+});
+
 test("a proposal whose target changed after filing is stale, not applied", () => {
   const { store } = freshStore();
   const first = store.writeFact({

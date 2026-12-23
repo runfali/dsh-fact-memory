@@ -2990,7 +2990,18 @@ function apply(ctx, config) {
           // Private values never enter the event table (it has no privacy
           // columns); keep those behind the fact privacy gate instead.
           if (verdict.privacyClass !== "sensitive" && verdict.modelUseAllowed !== false) {
+            // A range is retried as a whole when a later candidate fails to
+            // write, so the event branch needs a deterministic operation key:
+            // the same turn anchor + evidence + claim maps to the same row.
+            // Manual paste has no anchor; it keeps append-only event ids.
+            const anchorKey = anchor && (anchor.seq != null || anchor.messageId != null)
+              ? [sessionId ?? "", anchor.seq ?? "", anchor.messageId ?? "", anchor.role ?? ""].join("\u0001")
+              : null;
+            const eventId = anchorKey === null
+              ? null
+              : `xe-${sha256(["extract-event-v1", anchorKey, evidenceHash, candidate.entity.name, candidate.predicate, String(candidate.value ?? "").trim(), candidate.scope ?? "global"].join("\u0001"))}`;
             const logged = store.insertEvent({
+              ...(eventId ? { id: eventId } : {}),
               entity: { name: candidate.entity.name, type: candidate.entity.type ?? "project" },
               predicate: candidate.predicate,
               value: candidate.value,
@@ -2999,7 +3010,7 @@ function apply(ctx, config) {
               scope: candidate.scope ?? "global",
               source,
             });
-            if (logged.status === "event") events += 1;
+            if (logged.status === "event") { if (!logged.duplicate) events += 1; }
             else refused += 1;
             continue;
           }
@@ -3987,6 +3998,12 @@ function apply(ctx, config) {
   // Parking is the end of the automatic story for a range: it becomes a visible
   // pending item and the cursor moves past it, so no timer re-reads it.
   const parkRange = (store, sessionId, { text, refs, nextSeq, reason }) => {
+    // Parking ends the automatic story for this range: drop any timer armed by
+    // an earlier failure, or it would wake up later to re-read consumed text.
+    const parkedTimer = retryTimers.get(sessionId);
+    if (parkedTimer) clearTimeout(parkedTimer);
+    retryTimers.delete(sessionId);
+    extractRetries.delete(sessionId);
     store.addPending({
       rawText: text,
       sourceRefs: refs,

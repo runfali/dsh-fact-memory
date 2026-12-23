@@ -12,6 +12,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDate, openReadOnly, parseArgs, resolveDbPath, resolveOutDir, writeJson } from "./_readonly.mjs";
+import { isStatePredicate } from "../src/state.js";
 
 const args = parseArgs(process.argv.slice(2));
 const dbPath = resolveDbPath(args.db);
@@ -34,9 +35,20 @@ try {
     ? count(db, "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND approval = 'proposal_accepted'")
     : 0;
   // A slot is entity+predicate+scope+qualifiers with more than one live value;
-  // state-like predicates should never be here after P0-2.
-  const multiSlots = count(db, "SELECT COUNT(*) AS n FROM (SELECT 1 FROM facts WHERE status = 'active' GROUP BY entity_id, predicate, scope, qualifiers_key HAVING COUNT(*) > 1)");
-  const stateMultiSlots = count(db, `SELECT COUNT(*) AS n FROM (SELECT 1 FROM facts WHERE status = 'active' AND (predicate LIKE '%状态' OR predicate LIKE '%结果' OR predicate LIKE '%版本%' OR predicate LIKE '%耗时' OR predicate LIKE '%速度') GROUP BY entity_id, predicate, scope, qualifiers_key HAVING COUNT(*) > 1)`);
+  // state-like predicates should never be here after P0-2. Group exactly like
+  // the store's slot (predicate NOCASE) and classify state predicates with the
+  // same isStatePredicate family the writer and migration use.
+  const activeRows = db.prepare("SELECT entity_id, predicate, scope, qualifiers_key FROM facts WHERE status = 'active'").all();
+  const slots = new Map();
+  for (const row of activeRows) {
+    const key = JSON.stringify([String(row.entity_id ?? ""), String(row.predicate ?? "").toLowerCase(), String(row.scope ?? ""), String(row.qualifiers_key ?? "")]);
+    const slot = slots.get(key) ?? { n: 0, state: false };
+    slot.n += 1;
+    slot.state = slot.state || isStatePredicate(row.predicate);
+    slots.set(key, slot);
+  }
+  const multiSlots = [...slots.values()].filter((slot) => slot.n > 1).length;
+  const stateMultiSlots = [...slots.values()].filter((slot) => slot.n > 1 && slot.state).length;
   const proposals = Object.fromEntries(db.prepare("SELECT status, COUNT(*) AS n FROM proposals GROUP BY status").all().map((row) => [row.status, Number(row.n)]));
   const runs = db.prepare("SELECT session_id, status, at FROM extract_runs WHERE at >= ? ORDER BY at").all(since);
   const errorRuns = runs.filter((row) => row.status === "error" || row.status === "invalid");
@@ -74,7 +86,12 @@ try {
     : null;
   const searches = usage?.counters.searches ?? 0;
   const rate = (name) => (searches > 0 ? Math.round(((usage.counters[name] ?? 0) / searches) * 1000) / 1000 : null);
-  const previous = readdirSync(outDir).filter((name) => name.endsWith("-weekly-report.json")).sort().at(-1) ?? null;
+  // Only reports older than today: a second run on the same day must not pick
+  // up today's own output as its "previous" and report a delta of zero.
+  const previous = readdirSync(outDir)
+    .filter((name) => /^\d{4}-\d{2}-\d{2}-weekly-report\.json$/.test(name) && name.slice(0, 10) < stamp)
+    .sort()
+    .at(-1) ?? null;
   const previousReport = previous ? JSON.parse(readFileSync(join(outDir, previous), "utf8")) : null;
   const evalReport = readdirSync(outDir).filter((name) => name.endsWith("-retrieval-eval.json")).sort().at(-1) ?? null;
   const golden = evalReport ? JSON.parse(readFileSync(join(outDir, evalReport), "utf8")).aggregate : null;
@@ -90,7 +107,7 @@ try {
     extractRecovered7d: { value: recovered, pass: null, rule: "informational: error runs whose session later succeeded" },
     dedupStuck: { value: dedupStuck, pass: dedupStuck <= 5, rule: "<= 5 (failed pairs at the attempt cap)" },
     pendingProposals: { value: proposals.pending ?? 0, pass: null, rule: "informational" },
-    calibrations: { value: calibrations, pass: calibrations >= 1, rule: ">= 1 (rerank may only filter when calibrated)" },
+    calibrations: { value: calibrations, pass: null, rule: "informational: calibration retired by P1-1 decision; rerank sorts only (rerank_uncalibrated)" },
     vectorGenerations: { value: vectorGenerations, pass: vectorGenerations <= 1, rule: "<= 1 (old generations are dead weight)" },
     goldenHit5: { value: golden?.hitRate ?? null, pass: golden ? golden.hitRate >= 0.8 : null, rule: ">= 0.8 (latest retrieval eval)" },
     goldenMrr: { value: golden?.mrr ?? null, pass: golden ? golden.mrr >= 0.7 : null, rule: ">= 0.7 (latest retrieval eval)" },
@@ -111,7 +128,7 @@ try {
     definitions: {
       window: "last 7 days for run-based metrics; point-in-time for the rest",
       multiValueSlots: "active rows grouped by entity_id+predicate+scope+qualifiers_key with >1 value",
-      stateMultiValueSlots: "the same, restricted to state-like predicate names (状态/结果/版本/耗时/速度)",
+      stateMultiValueSlots: "the same, restricted to predicates recognised by src/state.js isStatePredicate (状态/结果/版本/耗时/速度/显存占用/内存占用/status/version/...)",
       extractRecovered7d: "error runs in the window whose session has a later ok run",
       golden: "tests/fixtures/golden-retrieval.json replayed by scripts/eval-retrieval.mjs",
       searchUsage: "aggregate counters from memory_search (search_stats) and per-fact hit counts (fact_hits); no query text or values are stored",

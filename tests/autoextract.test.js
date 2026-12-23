@@ -848,6 +848,143 @@ test("a deterministic write failure is parked, not retried", async () => {
   }
 });
 
+test("parking a range clears the retry timer an earlier attempt armed", async () => {
+  const bad = JSON.stringify({ facts: [{ entity: "e2e", predicate: "端口", value: "9911", confidence: 0.9, quote: "这句原文里根本没有" }] });
+  const good = JSON.stringify({ facts: [{ entity: "svc", entityType: "service", predicate: "端口", value: "9901", cardinality: "single", confidence: 0.9, quote: "svc 的端口是 9901" }] });
+  // First pass: an unverifiable answer spends its answer and repair calls and
+  // arms the 60s retry. Second pass: a deterministic write failure parks the
+  // range and must cancel that timer instead of letting it wake on consumed text.
+  const llm = scriptedLlm([bad, bad, good]);
+  const { ctx, dataDir } = boot({ llm });
+  const events = [userEvent("m1", "记住：e2e 服务的端口是 9911"), assistantEvent("好的")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const armed = [];
+  const cleared = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    // Other plugin timers also use a 60s cadence; only the extraction retry
+    // timer is under test here.
+    if (ms === 60000 && String(new Error().stack).includes("scheduleRetry")) {
+      const handle = { fakeRetry: true, unref() {} };
+      armed.push(handle);
+      return handle;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  globalThis.clearTimeout = (handle) => {
+    if (handle?.fakeRetry) {
+      cleared.push(handle);
+      return;
+    }
+    return realClearTimeout(handle);
+  };
+  const originalWriteFact = MemoryStore.prototype.writeFact;
+  try {
+    ctx.__sessionEvent(session, events[1]);
+    ctx.__sessionEvent(session, turnEnd(1, events.length));
+    await until(async () => (await status(ctx)).extraction.lastRun?.status === "invalid");
+    assert.equal(armed.length, 1, "the unverifiable first pass arms one retry timer");
+    assert.equal((await postRoute(ctx, "/api/fact-memory/queue", {})).totals.retrying, 1);
+    MemoryStore.prototype.writeFact = () => {
+      throw new Error("CHECK constraint failed: evidence_level IN ('explicit_user','confirmed_user','observed','unverified')");
+    };
+    events.push(userEvent("m2", "记住：svc 的端口是 9901"), assistantEvent("已记下 svc 端口 9901。"));
+    ctx.__sessionEvent(session, events[2]);
+    ctx.__sessionEvent(session, events[3]);
+    ctx.__sessionEvent(session, turnEnd(2, events.length));
+    await until(async () => {
+      const store = MemoryStore.open({ dataDir });
+      const advanced = (store.cursor("session", session.id)?.next_seq ?? null) === events.length;
+      store.close();
+      return advanced;
+    }, { timeoutMs: 4000 });
+    const store = MemoryStore.open({ dataDir });
+    const parked = store.pending({ status: "waiting" });
+    assert.equal(parked.length, 1, "the deterministic failure parked the range");
+    assert.match(String(parked[0].reason), /write_failed/);
+    store.close();
+    assert.deepEqual(cleared, [armed[0]], "parking cancelled the timer armed by the earlier attempt");
+    const queue = await postRoute(ctx, "/api/fact-memory/queue", {});
+    assert.equal(queue.totals.retrying, 0);
+    assert.equal(queue.totals.waiting, 0);
+  } finally {
+    MemoryStore.prototype.writeFact = originalWriteFact;
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    ctx.__dispose();
+  }
+});
+
+test("a retried extraction reuses the event it already wrote instead of duplicating it", async () => {
+  const answer = JSON.stringify({
+    facts: [
+      { entity: "svc", entityType: "service", predicate: "修改内容", value: "修改了抽取逻辑", kind: "event", cardinality: "unknown", confidence: 0.9, quote: "我刚刚修改了抽取逻辑" },
+      { entity: "svc", entityType: "service", predicate: "端口", value: "7001", kind: "durable_fact", cardinality: "unknown", confidence: 0.9, quote: "svc 的端口是 7001" },
+    ],
+  });
+  const { ctx, dataDir } = boot({ llm: scriptedLlm([answer]) });
+  const events = [userEvent("m1", "记住：svc 的端口是 7001"), assistantEvent("我刚刚修改了抽取逻辑。")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const armed = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 60000 && String(new Error().stack).includes("scheduleRetry")) {
+      const handle = { fakeRetry: true, fn, unref() {} };
+      armed.push(handle);
+      return handle;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  globalThis.clearTimeout = (handle) => {
+    if (handle?.fakeRetry) return;
+    return realClearTimeout(handle);
+  };
+  const originalWriteFact = MemoryStore.prototype.writeFact;
+  let failures = 1;
+  MemoryStore.prototype.writeFact = function (...args) {
+    if (failures > 0) {
+      failures -= 1;
+      throw new Error("disk full");
+    }
+    return originalWriteFact.apply(this, args);
+  };
+  try {
+    ctx.__sessionEvent(session, events[1]);
+    ctx.__sessionEvent(session, turnEnd(1, events.length));
+    await until(async () => (await status(ctx)).extraction.lastRun?.status === "error");
+    assert.equal(armed.length, 1, "a transient write failure armed one retry");
+    let store = MemoryStore.open({ dataDir });
+    assert.equal(store.listEvents({ limit: 10 }).length, 1, "the event was appended before the later candidate failed");
+    assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE value_text = ?").get("7001").n, 0);
+    store.close();
+    MemoryStore.prototype.writeFact = originalWriteFact;
+    armed[0].fn();
+    await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok", { timeoutMs: 4000 });
+    store = MemoryStore.open({ dataDir });
+    assert.equal(store.listEvents({ limit: 10 }).length, 1, "the retry replayed the event key instead of appending a duplicate");
+    assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE value_text = ?").get("7001").n, 1);
+    assert.equal(store.cursor("session", session.id)?.next_seq, events.length);
+    store.close();
+  } finally {
+    MemoryStore.prototype.writeFact = originalWriteFact;
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    ctx.__dispose();
+  }
+});
+
 test("a quote that spans the question and the answer is filed under the answer", async () => {
   const answer = JSON.stringify({
     facts: [
@@ -1406,6 +1543,18 @@ test("a merge answer may not invent a value outside the candidates it cites", ()
   assert.equal(bare.ok, true);
   // The strict schema must require sources: without them the merge is unusable.
   assert.deepEqual(MERGE_SCHEMA.properties.facts.items.required, ["entity", "predicate", "value", "sources"]);
+});
+
+test("a merged claim keeps the kind and cardinality of the candidate that owns it", () => {
+  const candidates = [
+    { entity: { name: "svc", type: "service" }, predicate: "端口", value: "7001", kind: "durable_fact", cardinality: "unknown", qualifiers: {}, confidence: 0.9, sources: [0], quotes: [] },
+    { entity: { name: "svc", type: "service" }, predicate: "运行状态", value: "运行中", kind: "state", cardinality: "single", qualifiers: {}, confidence: 0.9, sources: [1], quotes: [] },
+  ];
+  const merged = parseMerge(JSON.stringify({ facts: [{ entity: "svc", predicate: "运行状态", value: "运行中", sources: [0, 1], confidence: 0.9 }] }), candidates);
+  assert.equal(merged.ok, true);
+  assert.equal(merged.candidates[0].kind, "state", "kind follows the cited candidate that owns predicate+value, not sources[0]");
+  assert.equal(merged.candidates[0].cardinality, "single");
+  assert.equal(merged.candidates[0].predicate, "运行状态");
 });
 
 test("one pass covers two chunks, applies once, and advances past both", async () => {

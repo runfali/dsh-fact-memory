@@ -25,15 +25,19 @@ function sortValue(row) {
   };
 }
 
-/** Newest snapshot wins; equal timestamps fall back to evidence strength, then rowid. */
+/**
+ * Strongest evidence wins first: a newer guess must never supersede an older
+ * statement from the user or a measurement (plan P0-2). Equal strength falls
+ * back to the newest snapshot, then updatedAt and rowid for determinism.
+ */
 export function chooseStateKeeper(rows = []) {
   const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
   if (list.length === 0) return null;
   const keyed = list.map((row) => ({ row, value: sortValue(row) }));
   keyed.sort((left, right) => {
+    if (right.value.rank !== left.value.rank) return right.value.rank - left.value.rank;
     const observed = right.value.observedAt.localeCompare(left.value.observedAt);
     if (observed !== 0) return observed;
-    if (right.value.rank !== left.value.rank) return right.value.rank - left.value.rank;
     const updated = right.value.updatedAt.localeCompare(left.value.updatedAt);
     if (updated !== 0) return updated;
     return right.value.rowid - left.value.rowid;

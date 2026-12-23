@@ -3511,14 +3511,19 @@ window.__ModuleLoader__.load({
         });
       };
 
-      const refreshAll = () =>
-        Promise.all([refreshStatus(), loadFacts(), loadProposals(), loadConflicts()]).then(() => {
+      const refreshAll = (options = {}) => {
+        // A manual toolbar refresh is the reviewer asking to see what is new:
+        // clear the proposal filter so nothing fresh is hidden. Automatic
+        // refreshes (mount, focus, writes) keep the filter the reviewer chose.
+        if (options && options.resetProposalFilter === true) patch({ proposalFilter: { source: "all", confidence: "all" } });
+        return Promise.all([refreshStatus(), loadFacts(), loadProposals(), loadConflicts()]).then(() => {
           const state = store.getSnapshot();
           // The graph is a projection of the facts: any refresh of the library can
           // invalidate it. Re-fetch when it is on screen (or when a stale copy is
           // held), instead of keeping a map of a store that has moved on.
           if (state.tab === "graph" || state.graph.data) loadGraph(state.graph.entity, state.graph.view);
         });
+      };
 
       // Opening the review queue is also the moment "what is new" becomes "what is
       // here": snapshot the count first, then mark it seen.
@@ -8285,7 +8290,7 @@ window.__ModuleLoader__.load({
                     className: "FM_pgIconBtn",
                     type: "button",
                     title: t("page.refresh"),
-                    onClick: () => actions.refreshAll(),
+                    onClick: () => actions.refreshAll({ resetProposalFilter: true }),
                     children: jsx(Glyph, { kind: "refresh", size: 16 }),
                   }),
                 ],

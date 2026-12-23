@@ -56,6 +56,25 @@ test("an event is append-only and returns a write-shaped receipt", () => {
   store.close();
 });
 
+test("an explicit event id makes a retried write idempotent", () => {
+  const { store } = fresh();
+  const first = store.insertEvent({ ...EVENT, id: "op-event-1" });
+  assert.equal(first.status, "event");
+  assert.equal(first.duplicate, undefined);
+  const before = store.meta.generation;
+  const replay = store.insertEvent({ ...EVENT, id: "op-event-1", value: "另一个值" });
+  assert.equal(replay.status, "event");
+  assert.equal(replay.duplicate, true, "the same operation key returns the existing event");
+  assert.equal(replay.fact.id, first.fact.id);
+  assert.equal(replay.fact.value, EVENT.value, "the stored event is never overwritten");
+  assert.equal(store.listEvents({ limit: 10 }).length, 1, "the timeline still has one row");
+  assert.equal(store.meta.generation, before, "a replay is not a new write");
+  // A fresh event with no explicit key still appends even when the text repeats.
+  store.insertEvent({ ...EVENT });
+  assert.equal(store.listEvents({ limit: 10 }).length, 2);
+  store.close();
+});
+
 test("an intent upserts on the open slot and closes once", () => {
   const { store } = fresh();
   const first = store.insertIntent(INTENT);
@@ -102,6 +121,25 @@ test("forgetting a subject clears timeline rows even when no facts are left", ()
   assert.ok(gone.sinksCleared >= 2);
   assert.equal(store.listEvents({ entity: "svc" }).length, 0);
   assert.equal(store.listIntents({ entity: "svc", status: "open" }).length, 0);
+  store.close();
+});
+
+test("forgetting a subject also forgets its superseded history and hit ledger", async () => {
+  const { store } = fresh();
+  const entity = { name: "svc", type: "service" };
+  const old = store.writeFact({ entity, predicate: "版本", value: "1.0-secret", scope: "global", evidenceKind: "user_stated", evidenceLevel: "explicit_user" });
+  const current = store.writeFact({ entity, predicate: "版本", value: "2.0", scope: "global", evidenceKind: "user_stated", evidenceLevel: "explicit_user" });
+  assert.equal(store.getFact(old.fact.id).status, "superseded");
+  store.recordSearch({ results: 2, latencyMs: 3, degraded: [], paths: {}, hitIds: [old.fact.id, current.fact.id] });
+  const gone = store.forget({ entityId: store.entityIdOf("svc"), scope: "global", reasonCode: "user_request", originStoreId: store.meta.storeId });
+  assert.equal(gone.status, "ok");
+  assert.deepEqual([...gone.factIds].sort(), [old.fact.id, current.fact.id].sort());
+  assert.equal(store.getFact(old.fact.id).status, "forgotten", "superseded history must not survive an entity forget");
+  assert.equal(store.getFact(current.fact.id).status, "forgotten");
+  const hit = store.db.prepare("SELECT COUNT(*) AS n FROM fact_hits WHERE fact_id IN (?, ?)").get(old.fact.id, current.fact.id);
+  assert.equal(Number(hit.n), 0, "usage counters for the erased history go too");
+  const res = await search(store, { query: "1.0-secret", includeHistory: true, limit: 10 });
+  assert.equal(res.items.length, 0, "history search must not resurrect a forgotten value");
   store.close();
 });
 

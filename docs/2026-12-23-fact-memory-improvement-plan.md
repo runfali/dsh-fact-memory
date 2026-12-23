@@ -70,7 +70,7 @@
 **涉及文件**：src/store.js、src/autoextract.js、index.js、src/consolidate.js、新增 scripts/ dry-run 脚本、tests/
 **验收**：状态类槽位多 active 数降为 0（或白名单多值例外有说明）；「当前版本号」类检索返回最新值、旧版本仍可查历史；清理前后库备份可恢复；单测覆盖 single/supersede/历史读取。
 
-**完成证据（2026-12-23，代码阶段）**：新增 `src/state.js` 最小状态谓词族与 newest-first keeper 选择；`src/store.js` 的 `writeFact` 对状态谓词或 kind=state 强制单值槽，写入前把存量 unknown/multi active 状态行折叠为一条当前 single 行（其余置 superseded、superseded_by、valid_to，保留历史）；`index.js` 把抽取 kind 传给 store。新增 `scripts/migrate-state-slots.mjs`（默认只读 dry-run，`--apply` 先 VACUUM INTO 备份再事务迁移，含报告 JSON/MD；布尔参数 --apply 已修复）。dry-run 报告：`docs/reports/2026-12-23-state-slots-dryrun.{json,md}`，当前 live 库 153 个多值状态槽、353 条旧行待归档（如 dsh-fact-memory 版本号保留最新快照 npm 0.13.7，归档 0.13.6 及更早；非状态 durable 事实不动）。临时库已验证 dry-run 字节不变、apply 后旧行 superseded、新 keeper single、备份可读回迁移前 2 条 active。单测 `tests/state.test.js` 与 store 回归全绿。**生产库已执行 --apply（2026-12-23，发哥确认）：** 备份 `C:/Users/Doctor/.dsh/fact-memory/backups/memory.state-cleanup.2026-12-23T093753986Z.sqlite3`，153 个槽位共 354 条旧 active 行置为 superseded，active 事实 5254→4900；执行后再次 dry-run 显示 multiStateSlots 0、rowsToSupersede 0。报告 `docs/reports/2026-12-23-state-slots-apply.{json,md}`。
+**完成证据（2026-12-23，代码阶段）**：新增 `src/state.js` 最小状态谓词族与「证据优先、同级取最新」的 keeper 选择（第二轮审计已修正原先 newest-first 导致较新猜测压过较旧用户陈述的问题）；`src/store.js` 的 `writeFact` 对状态谓词或 kind=state 强制单值槽，写入前把存量 unknown/multi active 状态行折叠为一条当前 single 行（其余置 superseded、superseded_by、valid_to，保留历史）；`index.js` 把抽取 kind 传给 store。新增 `scripts/migrate-state-slots.mjs`（默认只读 dry-run，`--apply` 先 VACUUM INTO 备份再事务迁移，含报告 JSON/MD；布尔参数 --apply 已修复）。dry-run 报告：`docs/reports/2026-12-23-state-slots-dryrun.{json,md}`，当前 live 库 153 个多值状态槽、353 条旧行待归档（如 dsh-fact-memory 版本号保留最新快照 npm 0.13.7，归档 0.13.6 及更早；非状态 durable 事实不动）。临时库已验证 dry-run 字节不变、apply 后旧行 superseded、新 keeper single、备份可读回迁移前 2 条 active。单测 `tests/state.test.js` 与 store 回归全绿。**生产库已执行 --apply（2026-12-23，发哥确认）：** 备份 `C:/Users/Doctor/.dsh/fact-memory/backups/memory.state-cleanup.2026-12-23T093753986Z.sqlite3`，153 个槽位共 354 条旧 active 行置为 superseded，active 事实 5254→4900；执行后再次 dry-run 显示 multiStateSlots 0、rowsToSupersede 0。报告 `docs/reports/2026-12-23-state-slots-apply.{json,md}`。
 
 ### [x] P0-3 证据来源（origin）与采纳状态（approval）拆开（代码、测试与生产存量回填已完成）
 
@@ -253,9 +253,35 @@
 
 - **修复 `searchUsage` 入参无防护**：`days`/`at`/`hitLimit` 传入非数字或坏日期时 `Math.max(1, NaN)` 与 `Date.parse` 会抛错，观测读不该让面板失败；现在回退到 7 天 / 当前时间 / 10 条。
 - **修复忘记事实后命中计数残留**：`fact_hits` 记录某条事实被检索命中多少次，`forget()` 只改状态和墓碑，计数会随内容一起留在库里；现在 `forget()` 在同一事务内删除该事实的使用行（只删计数，不动 `search_stats` 的匿名聚合）。
-- **修复提案筛选栏的边界**：选中的来源在最后一张卡被采纳后会从下拉里消失（select 显示一个不存在的值），现在保留为 0 条选项；翻译缺失时不再渲染 `undefined`；筛选栏加稳定 key；刷新事实列表时重置筛选，避免看不到新提案。
+- **修复提案筛选栏的边界**：选中的来源在最后一张卡被采纳后会从下拉里消失（select 显示一个不存在的值），现在保留为 0 条选项；翻译缺失时不再渲染 `undefined`；筛选栏加稳定 key。手动点击工具栏「刷新」时重置筛选，避免看不到新提案（后台自动刷新保留已选筛选；第二轮审计已补上并加回归测试，原先只在清空记忆后重置）。
 - **核对无问题**：迁移阶梯 1..19 连续，每一步把 `user_version` 与 `store_meta.schema_version` 升到自己的目标（源码里 14/13 的书写顺序与编号无关）；全仓无 `extractThinking`、`evidenceLevel: "inferred"` 残留；分支 diff 无调试输出；`DROP` 只用于 `wipe()` 和 schema 辅助，`forget()` 是状态更新 + 墓碑而不是物理删除；状态槽位折叠只在 `kind="state"` 或状态谓词族触发，旧历史保留为 superseded。
 - **临时目录**：`.gitignore` 的 `.tmp-report*/` 泛化为 `.tmp-*/`，现有 `.tmp-report/`、`.tmp-report2/` 都已被忽略，不再可能误提交。
 - **验证**：`npm test` 526 通过 / 0 失败（含新增的「忘记后计数清零 + 坏窗口回退」与翻译缺失断言）。
 
+### 第二轮复核（2026-12-23，逐项回看第一轮修复）
+
+第一轮归档后按计划验收口径重跑探针并回读改动，发现 7 处实现缺口，均已修复并补回归测试（测试基线 526 → **533 通过 / 0 失败**）：
+
+1. **P1 隐私：实体遗忘漏掉历史行**（`src/store.js` `forget`）。原查询只选 `active/scheduled/conflict`；被同名新值取代的 `superseded` 和 `expired` 行既没被置为 `forgotten`，也没清该行的 `fact_hits`。探针复现：对 svc 写入 1.0-secret 再写入 2.0，旧行 superseded 后 `forget({entityId})`，旧行仍为 superseded，`search({query:'1.0-secret',includeHistory:true})` 仍返回旧值、usage 仍列旧行命中。现在按 `entity_id = ? AND status != 'forgotten'` 覆盖该实体全部历史并清理命中计数。回归：`tests/sinks.test.js`「forgetting a subject also forgets its superseded history and hit ledger」。
+2. **P1/P2 状态槽选主次序违背写入规则**（`src/state.js` `chooseStateKeeper`）。原按 `observedAt` 优先，较新的 `assistant_asserted` 猜测可归档更早的 `user_stated` 陈述，与 P0-2「新值证据不弱于旧值才替换」相反（计划原写「最新/最高证据」有歧义）。现在先比 `rankOf`（用户陈述 > 工具实测 > 助手推断），同级再比 observedAt、updatedAt、rowid；同时修正原先把「较新猜测胜旧陈述」当预期的 `tests/state.test.js` 用例，并新增 planStateCleanup 与 writeFact 存量多行折叠两条回归。
+3. **P2 数据质量：多来源合并跟随错的寿命 kind**（`src/autoextract.js` `parseMerge`）。原 `base = referenced[0]`，如果参考答案把一条 durable_fact 候选与一条 state 候选合并，新事实沿用第 0 个候选的 `kind/cardinality`，状态值被当作可多值长期事实写入。现在按「实体+谓词+值」精确归属到被引用候选，依次退化为「谓词+值」「谓词」，都不中才回退首个引用；`kind/cardinality/qualifiers` 跟着归属候选。回归：`tests/autoextract.test.js` 新增用例。
+4. **P2 数据治理：已在线值的提案采纳后没有采纳标记**（`src/store.js` `writeFact`）。`applyProposal` 会传 `approval:'proposal_accepted'` 和原来源，但同值 duplicate / 折叠路径只升级证据、刷新 observed_at，不写 approval；界面说提案已采纳，事实仍显示未采纳的 `[助手推断]`。现在三条折叠/同值路径在行内 approval 为空时记录 `proposal_accepted`，不改 origin/confidence，也不覆盖已有标记。回归：`tests/proposals.test.js` 新增「值已在库中时采纳仍记 approval 且保持推断来源与 0.6 置信度」。
+5. **P2 调度：park 后残留更早的定时器**（`index.js` `parkRange`）。确定性写失败或达到上限时，`extractRetries` 被清但更早失败留在 `retryTimers` 的 timeout 没取消；游标已越过重试范围，定时器到点仍会醒来空跑一次并写一条 no_user_text 记录。现在 `parkRange` 统一 clearTimeout 并删 `retryTimers/extractRetries`；新增 `tests/autoextract.test.js`「parking a range clears the retry timer an earlier attempt armed」：首轮不可验证答案武装 60s 重试，次轮确定性 CHECK 失败 park，断言先前定时器被 clearTimeout。
+6. **P2 观测：周报三处口径偏差**（`scripts/weekly-report.mjs`）。① 上一期从全部 `*-weekly-report.json` 里取倒数第二个，但当天新写的报告也在目录里，同日重跑会拿自己当上期；现在只认文件名严格为 `YYYY-MM-DD-weekly-report.json` 且日期早于当期。② `calibrations` 仍要求 `>=1` 判 PASS，与 P1-1 已决定「不校准、只排序不过滤」矛盾，导致周报永远 FAIL；改为说明性指标 `pass:null`。③ 多值状态槽用 SQL `LIKE` 匹配状态词且分组区分大小写，漏掉 `显存占用/内存占用/status/version` 等 `isStatePredicate` 家族；改为 JS 内直接调用 `isStatePredicate`，按 entity + lowercase(predicate) + scope + qualifiers_key 分组（与 store 的 NOCASE 槽一致）。新增 `tests/weekly-report.test.js` 两例，真实 spawn 脚本验证同日重跑、跨日基线、状态槽与校准口径。
+7. **P2 UI：手动刷新仍看不到新提案**（`client.js`）。计划第 7 节声称「刷新事实列表时重置筛选」，代码实际只在 `afterWipe` 重置；采纳最后一张卡后筛选项仍停留在旧来源，刷新也看不到新提案。现在工具栏刷新按钮调用 `refreshAll({ resetProposalFilter: true })` 重置筛选，后台自动刷新保留审阅者已选筛选；`tests/client.test.js` 增加两条断言（带选项重置 / 不带选项保留）。
+
+**已复核无问题**：迁移 16–19 各自在事务内更新版本、可重入/幂等（v19 的 VACUUM 在提交后且失败不影响已迁移数据）；`searchUsage` 坏入参回退、v19 Float32 写入/读回、`recordSearch` 仅存聚合与已存在 fact 的命中计数；`wipe` 清 `search_stats` 与 `fact_hits`；手动刷新与自动刷新边界；提取失败分类与 provider/model/attempt 日志字段。
+
+**遗留 P3（第三轮已修 ②③，①留档）**：① 低置信 `event` 候选进提案后，采纳时 `applyProposal` 按普通事实写库——提案表未携带寿命 kind，要修需加列/迁移，而低置信事件未进入 active facts 直到人工采纳，风险低，**暂不修**；② 一轮抽取里事件先写入、后一个候选写失败触发整轮重试时，事件没有幂等键——**已修，见第三轮**；③ `settleSlotConflicts` 的对抗行查询按谓词原样匹配而未 NOCASE——**已修，见第三轮**。
+
+**验证**：`npm test`（`node --test tests/*.test.js`）**533 通过 / 0 失败**；新增/修改回归覆盖上述 1–7 项。未改 schema/config（README 无需同步）；未执行任何生产库写操作，未提交 Git。
 遗留：生产库仍是 schema v16，重启 DSH 后新插件启动时会迁移到 v20 并开始记录检索计数。
+
+### 第三轮复核（2026-12-23，按用户授权修复 P3 ②③）
+
+① 因需要给提案表加寿命列/迁移且风险低，按约定只留档不修。②③ 已修复并补回归测试（测试基线 533 → **536 通过 / 0 失败**）：
+
+1. **P3 ② 抽取重试时事件重复**（`index.js` `applyCandidates` + `src/store.js` `insertEvent`）。原先同一轮候选里事件先 `insertEvent` 成功、后面的候选写失败会触发整轮重试，事件没有幂等键会再写一条。现在会话抽取的事件用确定性操作键 `xe-<sha256>`（包含 sessionId、命中的轮次 anchor seq/messageId/role、证据哈希、实体、谓词、值、scope），`insertEvent` 收到已存在的显式 id 时返回已有回执（`duplicate: true`），不覆盖原值、不重复 `bumpGeneration`；`applyCandidates` 只在非重放时增加 `events` 计数。手动粘贴没有轮次 anchor，保持原来的追加式 id 语义。回归：`tests/sinks.test.js`「an explicit event id makes a retried write idempotent」；`tests/autoextract.test.js`「a retried extraction reuses the event it already wrote instead of duplicating it」（事件先写、后续事实首次写失败、触发重试后成功，断言事实入账且时间线仍只有一条事件）。
+2. **P3 ③ 冲突收尾谓词大小写**（`src/store.js` `settleSlotConflicts`）。对抗行查询的 `predicate = ?` 补上 `COLLATE NOCASE`，与 `findActiveBySlot` / 状态槽写路径一致；`Status` 与 `status` 这类仅大小写不同的槽，用户陈述落定后，另一侧的 conflict 行也会被置为 superseded 并关闭冲突组。回归：`tests/store.test.js`「settling a conflict matches the predicate without regard to ASCII case」。
+
+**验证**：`npm test`（`node --test tests/*.test.js`）**536 通过 / 0 失败**；未改 schema/config（README 无需同步）；未执行任何生产库写操作，未提交 Git。改动已同步至实装副本并核对。

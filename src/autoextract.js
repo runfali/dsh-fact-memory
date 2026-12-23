@@ -608,7 +608,21 @@ export function parseMerge(raw, candidates) {
     if (!matches("entity", entry.entity)) return { ok: false, error: "entity not in sources" };
     if (!matches("predicate", entry.predicate)) return { ok: false, error: "predicate not in sources" };
     if (!matches("value", entry.value)) return { ok: false, error: "value not in sources" };
-    const base = referenced[0];
+    // The merge answer only carries entity/predicate/value; kind, cardinality
+    // and qualifiers belong to the candidate that actually owns this claim.
+    // Taking them from sources[0] turns a state claim into a durable fact when
+    // the model cites a durable candidate first. Prefer the exact triple, then
+    // the predicate+value owner, before falling back to the first source.
+    const exact = referenced.find((candidate) =>
+      casefold(candidate.entity.name) === casefold(String(entry.entity ?? "")) &&
+      casefold(candidate.predicate) === casefold(String(entry.predicate ?? "")) &&
+      normValue(candidate.value) === normValue(String(entry.value ?? "")),
+    );
+    const claimOwner = exact ?? referenced.find((candidate) =>
+      casefold(candidate.predicate) === casefold(String(entry.predicate ?? "")) &&
+      normValue(candidate.value) === normValue(String(entry.value ?? "")),
+    ) ?? referenced.find((candidate) => casefold(candidate.predicate) === casefold(String(entry.predicate ?? ""))) ?? referenced[0];
+    const base = claimOwner;
     merged.push({
       ...base,
       entity: { ...base.entity, name: String(entry.entity) },

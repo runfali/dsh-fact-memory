@@ -606,6 +606,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
           // A fold is an observation too: a stronger channel must leave its mark
           // on the row the line was folded into (plan §4.6, bypass one).
           this.upgradeEvidenceKind(current.id, evidenceKind);
+          if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, current.id);
           return { ...folded, fact: this.getFact(current.id) };
         }
       } else if (!stateSlot && !current) {
@@ -615,6 +616,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         const folded = this.foldLogSlotInSlot({ entityId, predicate, scope, qualifiersKey, value, normText, observedAt, source, at });
         if (folded) {
           this.upgradeEvidenceKind(folded.fact.id, evidenceKind);
+          if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, folded.fact.id);
           return { ...folded, fact: this.getFact(folded.fact.id) };
         }
       }
@@ -627,6 +629,9 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
           // Same value, possibly from a stronger channel: only raise the grade
           // (plan §4.6, bypass two), never lower it.
           this.upgradeEvidenceKind(current.id, evidenceKind);
+          // Accepting a proposal whose value is already live still records the
+          // human approval; origin/confidence stay with the row that holds it.
+          if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, current.id);
           this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: current.id, at, observedAt, newRank });
           return { status: "duplicate", fact: this.getFact(current.id), previous: null };
         }
@@ -720,6 +725,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
           .run(observedAt, at, duplicate.id);
         if (source) this.insertSource(duplicate.id, source);
         this.upgradeEvidenceKind(duplicate.id, evidenceKind);
+        if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, duplicate.id);
         this.settleSlotConflicts({ entityId, predicate, scope, qualifiersKey, winnerId: duplicate.id, at, observedAt, newRank });
         return { status: "duplicate", fact: this.getFact(duplicate.id), previous: null };
       }
@@ -733,6 +739,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
           .prepare("UPDATE facts SET observed_at = ?, record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
           .run(observedAt, at, near.id);
         if (source) this.insertSource(near.id, source);
+        if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, near.id);
         return { status: "duplicate", fact: this.getFact(near.id), previous: null, matchedBy: near.matchedBy };
       }
 
@@ -781,7 +788,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
     const rivals = this.db
       .prepare(
         `SELECT id, conflict_group_id, evidence_kind, evidence_level FROM facts
-          WHERE entity_id = ? AND predicate = ? AND scope = ? AND qualifiers_key = ?
+          WHERE entity_id = ? AND predicate = ? COLLATE NOCASE AND scope = ? AND qualifiers_key = ?
             AND status = 'conflict' AND id != ?`,
       )
       .all(entityId, predicate, scope, qualifiersKey, winnerId);
@@ -1137,13 +1144,39 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
 
   /**
    * Append one event. Events are history: two identical lines are two
-   * observations, so there is no slot, no supersede and no dedup here - the
-   * caller's operation key is what stops a retried tool write from doubling.
+   * observations, so there is no slot and no supersede here. A caller may pass
+   * a deterministic operation key as `id`: reusing that key returns the row
+   * already written (with `duplicate: true`) instead of inserting a second
+   * copy or failing, which is what stops a retried extraction/tool write from
+   * doubling an event in the timeline.
    */
   insertEvent({ id: explicitId = null, entity, predicate, value, occurredAt = null, evidenceLevel = "observed", scope = "global", source = null }) {
     const text = String(value ?? "").trim();
     if (text === "") throw new Error("event value is empty");
     return this.tx(() => {
+      if (explicitId) {
+        const existing = this.db
+          .prepare("SELECT v.*, e.name AS entity_name FROM fact_events v JOIN entities e ON e.id = v.entity_id WHERE v.id = ?")
+          .get(String(explicitId));
+        if (existing) {
+          return {
+            status: "event",
+            duplicate: true,
+            fact: {
+              id: existing.id,
+              entity: existing.entity_name,
+              predicate: existing.predicate,
+              value: existing.value_text,
+              status: "active",
+              category: "event",
+              occurredAt: existing.occurred_at,
+              evidenceLevel: existing.evidence_level,
+              scope: existing.scope,
+            },
+            previous: null,
+          };
+        }
+      }
       const { id: entityId } = this.ensureEntity(entity);
       const level = EVENT_LEVELS.has(String(evidenceLevel)) ? String(evidenceLevel) : "observed";
       const occurred = String(occurredAt || nowIso());
@@ -1740,7 +1773,10 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       }
       const rows = factId
         ? this.db.prepare(`${FACT_SELECT} WHERE f.id = ?`).all(factId)
-        : this.db.prepare(`${FACT_SELECT} WHERE f.entity_id = ? AND f.status IN ('active','scheduled','conflict')`).all(entityId);
+        : // A forgotten subject covers its whole history: a superseded or expired
+          // row is still content the user asked to erase, and `include_history`
+          // search would otherwise hand it back while the live row is gone.
+          this.db.prepare(`${FACT_SELECT} WHERE f.entity_id = ? AND f.status != 'forgotten'`).all(entityId);
       if (rows.length === 0) {
         if (sinksCleared > 0) this.bumpGeneration();
         return { status: sinksCleared > 0 ? "ok" : "not_found", factIds: [], sinksCleared };

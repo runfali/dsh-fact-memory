@@ -510,6 +510,14 @@ test("the card mounts, renders, and drives config writes and actions", async () 
   for (const action of ["refreshAll", "setTab", "openFact", "loadGraph", "updateValue", "resolveConflict"]) {
     assert.equal(typeof pageProps.actions[action], "function", `${action} must be exposed to the page`);
   }
+  // A manual refresh clears the reviewer's proposal filter so fresh cards are
+  // not hidden; automatic refreshes keep the chosen view.
+  pageProps.actions.setProposalFilter("source", "low_confidence");
+  await pageProps.actions.refreshAll({ resetProposalFilter: true });
+  assert.deepEqual(pageProps.hooks.memoryPage.getSnapshot().proposalFilter, { source: "all", confidence: "all" });
+  pageProps.actions.setProposalFilter("source", "low_confidence");
+  await pageProps.actions.refreshAll();
+  assert.equal(pageProps.hooks.memoryPage.getSnapshot().proposalFilter.source, "low_confidence");
   const pageTree = pageSlot.component({
     ...pageProps,
     t: ctx.locale.bind("dsh-fact-memory"),

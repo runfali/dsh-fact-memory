@@ -230,6 +230,20 @@ test("a user statement settles the slot and closes the conflict group", () => {
   store.close();
 });
 
+test("settling a conflict matches the predicate without regard to ASCII case", () => {
+  const { store } = freshStore();
+  const first = store.writeFact(fact({ predicate: "Status", value: "running" }));
+  const rival = store.writeFact(fact({ predicate: "status", value: "stopped", evidenceLevel: "observed" }));
+  assert.equal(rival.status, "conflict");
+  assert.equal(store.getFact(first.fact.id).status, "conflict");
+  const settled = store.writeFact(fact({ predicate: "Status", value: "stopped" }));
+  assert.equal(settled.status, "inserted");
+  assert.equal(store.getFact(rival.fact.id).status, "superseded", "the differently-cased rival is retired too");
+  assert.equal(store.stats().conflict, 0);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM conflict_groups WHERE status = 'open'").get().n, 0);
+  store.close();
+});
+
 test("forget leaves the row, removes it from the index and writes a tombstone", () => {
   const { store } = freshStore();
   const { fact: saved } = store.writeFact(fact());

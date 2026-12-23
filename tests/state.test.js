@@ -38,10 +38,10 @@ test("the state predicate family is small and does not swallow durable propertie
   }
 });
 
-test("cleanup planning keeps the newest snapshot and skips durable slots", () => {
+test("cleanup planning keeps the newest snapshot among equally strong evidence and skips durable slots", () => {
   const rows = [
     { id: "old", entity_id: "e1", entity_name: "svc", predicate: "版本号", scope: "global", qualifiers_key: "{}", value_text: "0.9.0", evidence_kind: "user_stated", evidence_level: "observed", observed_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z", rowid: 1 },
-    { id: "new", entity_id: "e1", entity_name: "svc", predicate: "版本号", scope: "global", qualifiers_key: "{}", value_text: "1.0.0", evidence_kind: "assistant_asserted", evidence_level: "observed", observed_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z", rowid: 2 },
+    { id: "new", entity_id: "e1", entity_name: "svc", predicate: "版本号", scope: "global", qualifiers_key: "{}", value_text: "1.0.0", evidence_kind: "user_stated", evidence_level: "observed", observed_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z", rowid: 2 },
     { id: "port-a", entity_id: "e1", entity_name: "svc", predicate: "端口", scope: "global", qualifiers_key: "{}", value_text: "7001", evidence_kind: "assistant_asserted", evidence_level: "observed", observed_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z", rowid: 3 },
     { id: "port-b", entity_id: "e1", entity_name: "svc", predicate: "端口", scope: "global", qualifiers_key: "{}", value_text: "7002", evidence_kind: "assistant_asserted", evidence_level: "observed", observed_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z", rowid: 4 },
   ];
@@ -50,6 +50,32 @@ test("cleanup planning keeps the newest snapshot and skips durable slots", () =>
   assert.equal(plan[0].keep.id, "new", "current state is the latest observation");
   assert.deepEqual(plan[0].drop.map((row) => row.id), ["old"]);
   assert.equal(chooseStateKeeper(rows.slice(0, 1)).id, "old");
+});
+
+test("a newer guess never supersedes an older user statement in a state slot", () => {
+  const rows = [
+    { id: "user-old", entity_id: "e1", entity_name: "svc", predicate: "版本号", scope: "global", qualifiers_key: "{}", value_text: "v1", evidence_kind: "user_stated", evidence_level: "explicit_user", observed_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z", rowid: 1 },
+    { id: "bot-new", entity_id: "e1", entity_name: "svc", predicate: "版本号", scope: "global", qualifiers_key: "{}", value_text: "v2", evidence_kind: "assistant_asserted", evidence_level: "observed", observed_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z", rowid: 2 },
+  ];
+  const plan = planStateCleanup(rows);
+  assert.equal(plan[0].keep.id, "user-old");
+  assert.deepEqual(plan[0].drop.map((row) => row.id), ["bot-new"]);
+
+  const store = freshStore();
+  try {
+    const oldUser = store.writeFact(fact({ value: "v1", predicate: "快照甲", evidenceKind: "user_stated", evidenceLevel: "explicit_user", observedAt: "2026-01-01T00:00:00.000Z" }));
+    const newerGuess = store.writeFact(fact({ value: "v2", predicate: "快照乙", evidenceKind: "assistant_asserted", evidenceLevel: "observed", observedAt: "2026-02-01T00:00:00.000Z" }));
+    // Simulate two legacy active rows that landed in the same state slot.
+    store.db.prepare("UPDATE facts SET predicate = '版本号', cardinality = 'unknown' WHERE id IN (?, ?)").run(oldUser.fact.id, newerGuess.fact.id);
+    const triggered = store.writeFact(fact({ value: "v1", predicate: "版本号", evidenceKind: "user_stated", evidenceLevel: "explicit_user", observedAt: "2026-03-01T00:00:00.000Z" }));
+    assert.equal(triggered.status, "duplicate");
+    const kept = store.getFact(oldUser.fact.id);
+    const dropped = store.getFact(newerGuess.fact.id);
+    assert.equal(kept.status, "active");
+    assert.equal(kept.cardinality, "single");
+    assert.equal(dropped.status, "superseded");
+    assert.equal(dropped.supersededBy, oldUser.fact.id);
+  } finally { store.close(); }
 });
 
 test("writing a state predicate forces one single-valued active row and keeps history", () => {
