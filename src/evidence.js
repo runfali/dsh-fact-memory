@@ -45,6 +45,26 @@ export function rankOf(kind, level) {
 }
 
 /**
+ * Original provenance of a proposal. Older proposal evidence only named the
+ * review reason (`model_inference` / `low_confidence`), which is the assistant's
+ * inference — accepting it never made the user the source. Newer rows may carry
+ * `originKind` (or a real kind directly) so a low-confidence user statement is
+ * not mislabelled either.
+ */
+export function proposalOriginKind(evidence) {
+  const list = Array.isArray(evidence) ? evidence : [];
+  const seen = new Set();
+  for (const item of list) {
+    const kind = item?.originKind ?? item?.kind ?? "";
+    if (EVIDENCE_RANK[kind]) seen.add(kind);
+  }
+  for (const kind of [EVIDENCE_KIND.USER_STATED, EVIDENCE_KIND.TOOL_OBSERVED, EVIDENCE_KIND.ASSISTANT_ASSERTED]) {
+    if (seen.has(kind)) return kind;
+  }
+  return EVIDENCE_KIND.ASSISTANT_ASSERTED;
+}
+
+/**
  * Which tools may supply evidence (plan §4.2).
  *
  * `run_code` is deliberately absent: its stdout is produced by code the

@@ -740,7 +740,7 @@ test("the card mounts, renders, and drives config writes and actions", async () 
   assert.ok(timelineElement, "the timeline tab mounts its panel");
   const timelineText = JSON.stringify(timelineElement.type(timelineElement.props));
   assert.match(timelineText, /已修复登录超时/);
-  assert.match(timelineText, /用户明说/, "each event carries its evidence level");
+  assert.match(timelineText, /用户陈述/, "each event carries its evidence level");
   pageProps.actions.setTab("todos");
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(pageProps.hooks.memoryPage.getSnapshot().todos.items.length, 1);

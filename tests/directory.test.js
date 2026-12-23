@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { buildDirectory, directoryFooter, reminderText } from "../src/inject.js";
 import { directoryEntries } from "../src/retrieve.js";
 import { MemoryStore } from "../src/store.js";
+import { applyProposal, createProposal } from "../src/proposals.js";
 import { budgetChars } from "../src/util.js";
 
 const dirs = [];
@@ -73,6 +74,31 @@ test("the reminder makes the index/value boundary and search trigger explicit", 
   assert.match(text, /先调用 memory_search/);
   assert.match(text, /不要凭目录或印象补全/);
   assert.match(text, /现场工具为准/);
+});
+
+test("directory trusted counts user-stated origin, not an accepted inference", () => {
+  const store = MemoryStore.open({ dataDir: tempDir() });
+  try {
+    const at = "2026-11-01T00:00:00.000Z";
+    store.writeFact({
+      entity: { name: "明说服务", type: "service" }, predicate: "端口", value: "8080",
+      cardinality: "single", evidenceLevel: "explicit_user", evidenceKind: "user_stated", observedAt: at,
+    });
+    const created = createProposal(store, {
+      kind: "low_confidence", action: "create",
+      entityName: "推断服务", predicate: "端口", value: "9090",
+      cardinality: "single", scope: "global", qualifiers: {},
+      evidence: [{ kind: "model_inference", confidence: 0.5 }],
+      evidenceLevel: "unverified", confidence: 0.5, reason: "测试", baseGeneration: store.meta.generation,
+    });
+    assert.equal(created.status, "created");
+    assert.equal(applyProposal(store, { proposalId: created.proposal.id }).status, "applied");
+    const groups = directoryEntries(store, { maxEntities: 20 });
+    assert.equal(groups.find((group) => group.entity === "明说服务")?.trusted, 1);
+    assert.equal(groups.find((group) => group.entity === "推断服务")?.trusted, 0);
+  } finally {
+    store.close();
+  }
 });
 
 test("the footer names only high-signal hidden subjects", () => {

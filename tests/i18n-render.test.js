@@ -15,15 +15,16 @@ test("English fact receipts translate metadata and keep source values verbatim",
   const value = "中文值 😀";
   const rendered = renderHits([{ ...fact, value }], { lang: "en" });
   assert.ok(rendered.includes(value));
-  assert.ok(rendered.includes("[user]"));
+  assert.ok(rendered.includes("[user stated]"));
   assert.match(rendered, /2 occurrences/);
   assert.match(rendered, /not yet effective/);
   assert.match(rendered, /sensitive/);
   assert.doesNotMatch(rendered.replace(value, ""), /[㐀-鿿]/u);
   for (const [evidenceKind, evidenceLevel, expected] of [
-    ["tool_observed", null, "[observed]"], ["assistant_asserted", null, "[inferred]"],
-    [null, "confirmed_user", "[user]"], [null, "unverified", "[inferred]"],
+    ["tool_observed", null, "[tool observed]"], ["assistant_asserted", null, "[assistant inferred]"],
+    [null, "confirmed_user", "[user stated]"], [null, "unverified", "[inferred]"],
   ]) assert.ok(formatFact({ ...fact, evidenceKind, evidenceLevel }, { lang: "en" }).includes(expected));
+  assert.ok(formatFact({ ...fact, evidenceKind: "assistant_asserted", approval: "proposal_accepted" }, { lang: "en" }).includes("[inferred·accepted]"));
   assert.match(formatFact({ ...fact, status: "conflict" }, { lang: "en" }), /unresolved conflict/);
   const omitted = renderHits([fact, { ...fact, id: "second" }], { lang: "en", maxChars: 170 });
   assert.match(omitted, /more fact/);
@@ -94,7 +95,7 @@ test("English empty and hidden directories retain safety within 100 tokens", () 
 });
 
 test("Chinese defaults remain byte-identical across all changed renderers", () => {
-  assert.equal(formatFact(fact), "- api · port: 8080 [用户] · 2026-12-01 · 共 2 次（未生效，敏感） 〔abcdef12〕");
+  assert.equal(formatFact(fact), "- api · port: 8080 [用户陈述] · 2026-12-01 · 共 2 次（未生效，敏感） 〔abcdef12〕");
   assert.equal(formatDirectoryEntry(group), "- api：port 等 2 条 〔#123456 · 1 处待裁决 · 1 条未生效〕");
   assert.equal(dreamCueText([{ title: "Deploy", topicKey: "api-deploy" }]), "【梦境】这次话题在整理记录里有一篇「Deploy」，需要细节时调用 dream_read，query 用「api-deploy」。这些是当时的叙述，不是现在成立的事实。");
   assert.equal(reminderText({ dreams: 1 }), REMINDER_WITH_FACTS + REMINDER_DREAM_HINT(1));

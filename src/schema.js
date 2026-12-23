@@ -941,6 +941,25 @@ const MIGRATIONS = {
       throw error;
     }
   },
+  // v17: origin (evidence_kind) and human approval are separate facts. Accepting
+  // a model proposal is recorded as approval=proposal_accepted; it no longer
+  // rewrites the origin to the user or flattens confidence to 1.
+  16: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      addColumnIfMissing(db, "facts", "approval", "TEXT NOT NULL DEFAULT '' CHECK (approval IN ('','proposal_accepted'))");
+      db.exec("PRAGMA user_version = 17");
+      db.prepare("UPDATE store_meta SET schema_version = 17, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
 };
 
 /**

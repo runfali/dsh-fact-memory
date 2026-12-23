@@ -7,6 +7,7 @@
 - Add the 2026-12-23 improvement plan in `docs/2026-12-23-fact-memory-improvement-plan.md` (evaluation findings, prioritized fixes, acceptance criteria).
 - Classify auto-extracted candidates by lifetime (durable_fact / state / event): durable facts still write normally, states are forced into single-valued slots and supersede older snapshots, and events are appended to `fact_events` instead of piling up as active facts.
 - Collapse multi-active state slots: state predicates and extraction `kind=state` now write single-valued snapshots, superseding older active rows (including legacy `unknown`/`multi` ones) with `superseded_by`/`valid_to` history; add `scripts/migrate-state-slots.mjs` (read-only dry-run by default, `--apply` backs up first) plus state unit tests and the 2026-12-23 dry-run report.
+- Separate evidence origin from human approval (schema v17): accepting a proposal keeps the original `evidence_kind` and confidence and records `approval=proposal_accepted` instead of rewriting it to `confirmed_user`; recall tags now read `[用户陈述]/[工具实测]/[助手推断]/[推断·已采纳]` (English: `[user stated]/[tool observed]/[assistant inferred]/[inferred·accepted]`), and the directory's `trusted` count only counts real user-stated facts. Add `scripts/backfill-proposal-origin.mjs` (dry-run by default, `--apply` backs up first, idempotent) and the 2026-12-23 dry-run report; the production backfill is awaiting confirmation.
 
 ## 0.13.8 — 2026-12-15
 

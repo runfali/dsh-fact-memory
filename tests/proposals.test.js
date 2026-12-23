@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { MemoryStore } from "../src/store.js";
 import { applyProposal, createProposal, getProposal, listProposals, rejectProposal, reviseProposal } from "../src/proposals.js";
+import { formatFact } from "../src/retrieve.js";
 
 const dirs = [];
 function freshStore() {
@@ -56,7 +57,12 @@ test("a proposal is created once, carries its diff, and applies into a fact", ()
   assert.equal(applied.status, "applied");
   const fact = store.getFact(applied.factId);
   assert.equal(fact.value, "8080");
-  assert.equal(fact.evidenceLevel, "confirmed_user");
+  assert.equal(fact.evidenceLevel, "observed");
+  assert.equal(fact.evidenceKind, "assistant_asserted");
+  assert.equal(fact.approval, "proposal_accepted");
+  assert.equal(fact.confidence, 0.4);
+  assert.match(formatFact(fact), /\[推断·已采纳\]/);
+  assert.doesNotMatch(formatFact(fact), /\[用户/);
   assert.equal(getProposal(store, created.proposal.id).status, "applied");
 
   // A double accept returns the first result instead of writing a second fact.
@@ -64,6 +70,22 @@ test("a proposal is created once, carries its diff, and applies into a fact", ()
   assert.equal(replay.status, "already");
   assert.equal(replay.factId, applied.factId);
   assert.equal(store.stats().active, 1);
+});
+
+test("an accepted proposal keeps user-stated origin when the proposal says so", () => {
+  const { store } = freshStore();
+  const created = createProposal(store, proposalInput({
+    evidence: [{ kind: "low_confidence", originKind: "user_stated" }],
+    confidence: 0.5,
+  }));
+  assert.equal(created.status, "created");
+  const applied = applyProposal(store, { proposalId: created.proposal.id });
+  const fact = store.getFact(applied.factId);
+  assert.equal(fact.evidenceKind, "user_stated");
+  assert.equal(fact.evidenceLevel, "explicit_user");
+  assert.equal(fact.approval, "proposal_accepted");
+  assert.equal(fact.confidence, 0.5);
+  assert.match(formatFact(fact), /\[用户陈述·已采纳\]/);
 });
 
 test("a proposal whose target changed after filing is stale, not applied", () => {

@@ -629,7 +629,7 @@ test("a tool write is graded against the current turn, not assumed to be the use
   await write.execute({ entity: "orders", predicate: "超时", value: "37 秒", cardinality: "single" }, { agent: { session } });
   const guessed = await ctx.__tools.get("memory_search").execute({ query: "超时" });
   assert.equal(guessed.items[0].evidenceKind, "assistant_asserted");
-  assert.match(guessed.rendered ?? "", /\[推断\]/);
+  assert.match(guessed.rendered ?? "", /\[助手推断\]/);
   ctx.__dispose();
 });
 test("memory_write sends an errand to memory_todos and can close it", async () => {
@@ -1406,4 +1406,3 @@ test("legacy receipts re-render with the sink their own message recorded", async
     } finally { ctx.__dispose(); }
   }
 });
-

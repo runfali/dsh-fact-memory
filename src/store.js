@@ -185,6 +185,8 @@ export function rowToFact(row) {
     status: row.status,
     confidence: row.confidence,
     evidenceLevel: row.evidence_level,
+    // v17: approval is a human decision, not a rewrite of where the claim came from.
+    approval: row.approval ?? "",
     // v16 grading: null on rows written before the columns existed, which is the
     // honest answer - their provenance was never recorded.
     evidenceKind: row.evidence_kind ?? null,
@@ -534,6 +536,8 @@ export class MemoryStore {
       // Grading is supplied by the caller (D1/D2/D3); the store only persists it.
       evidenceKind = null,
       evidenceMiss = "",
+      approval = "",
+      confidence: inputConfidence = null,
       privacyClass: inputPrivacy = "standard",
       modelUseAllowed: inputVisible = true,
       observedAt = nowIso(),
@@ -654,7 +658,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
               id: plannedId,
               entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
               qualifiersJson, qualifiersKey, status: "scheduled", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-              observedAt, validFrom, validTo, timePrecision, claimKey, at,
+              approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision, claimKey, at,
             });
             if (source) this.insertSource(plannedId, source);
             this.rebuildFts(plannedId);
@@ -677,7 +681,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
             id,
             entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
             qualifiersJson, qualifiersKey, status: "active", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-            observedAt, validFrom, validTo, timePrecision, claimKey, at,
+            approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision, claimKey, at,
           });
           if (source) this.insertSource(id, source);
           this.rebuildFts(id);
@@ -694,7 +698,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         const id = this.insertRow({
           entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
           qualifiersJson, qualifiersKey, status: "conflict", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-          observedAt, validFrom, validTo, timePrecision, claimKey, at, conflictGroupId: groupId,
+          approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision, claimKey, at, conflictGroupId: groupId,
         });
         // C.5.8: a conflict leaves no side looking authoritative. Park the old
         // row as `conflict` before the new one lands, otherwise retrieval would
@@ -738,7 +742,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       const id = this.insertRow({
         entityId, predicate, value, normText, valueEntityId, cardinality: effectiveCardinality, scope,
         qualifiersJson, qualifiersKey, status, evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-        observedAt, validFrom, validTo, timePrecision: isDayPrecision ? "day" : timePrecision, claimKey, at,
+        approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision: isDayPrecision ? "day" : timePrecision, claimKey, at,
       });
       if (source) this.insertSource(id, source);
       this.rebuildFts(id);
@@ -817,8 +821,12 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       const row = this.db.prepare("SELECT evidence_kind, evidence_level FROM facts WHERE id = ?").get(String(factId));
       if (!row) return false;
       // The level matters for a row written before the kind column existed.
-      if (EVIDENCE_RANK[kind] <= rankOf(row.evidence_kind, row.evidence_level)) return false;
-      this.db.prepare("UPDATE facts SET evidence_kind = ? WHERE id = ?").run(String(kind), String(factId));
+      const nextRank = EVIDENCE_RANK[kind];
+      if (nextRank <= rankOf(row.evidence_kind, row.evidence_level)) return false;
+      // A stronger source settles the claim: an earlier proposal approval is no
+      // longer what explains this row, and confidence follows the new grade.
+      const nextConfidence = nextRank >= 3 ? 1.0 : nextRank === 2 ? 0.85 : 0.6;
+      this.db.prepare("UPDATE facts SET evidence_kind = ?, approval = '', confidence = ? WHERE id = ?").run(String(kind), nextConfidence, String(factId));
       return true;
     });
   }
@@ -1100,20 +1108,21 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
     // Confidence follows the provenance grade: a guess is not a user
     // statement, and a flat 1.0 made every row look equally certain.
     const rank = rankOf(row.evidenceKind, row.evidenceLevel);
-    const confidence = rank >= 3 ? 1.0 : rank === 2 ? 0.85 : 0.6;
+    const supplied = row.confidence === null || row.confidence === undefined ? NaN : Number(row.confidence);
+    const confidence = Number.isFinite(supplied) ? Math.min(1, Math.max(0, supplied)) : rank >= 3 ? 1.0 : rank === 2 ? 0.85 : 0.6;
     this.db
       .prepare(
         `INSERT INTO facts (id, entity_id, predicate, value_text, norm_text, value_entity_id, cardinality, scope,
-           qualifiers, qualifiers_key, status, confidence, evidence_level, evidence_kind, evidence_miss,
+           qualifiers, qualifiers_key, status, confidence, evidence_level, evidence_kind, evidence_miss, approval,
            privacy_class, model_use_allowed,
            observed_at, valid_from, valid_to, time_precision, time_zone, conflict_group_id, claim_key,
            record_revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       )
       .run(
         id, row.entityId, row.predicate, String(row.value).trim(), row.normText, row.valueEntityId, row.cardinality,
         row.scope, row.qualifiersJson, row.qualifiersKey, row.status, confidence, row.evidenceLevel,
-        row.evidenceKind ?? null, row.evidenceMiss ?? "", row.privacyClass,
+        row.evidenceKind ?? null, row.evidenceMiss ?? "", row.approval ?? "", row.privacyClass,
         row.modelUseAllowed ? 1 : 0, row.observedAt, row.validFrom, row.validTo,
         row.timePrecision ?? "unknown", this.timezone, row.conflictGroupId ?? null, row.claimKey, row.at, row.at,
       );
@@ -2251,6 +2260,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         scope: fact.scope,
         qualifiers: fact.qualifiers,
         evidenceLevel: "confirmed_user",
+        evidenceKind: "user_stated",
         privacyClass: personal ? "sensitive" : fact.privacyClass,
         modelUseAllowed: personal ? false : fact.modelUseAllowed,
         observedAt: at,

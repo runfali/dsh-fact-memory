@@ -97,10 +97,12 @@ test("evidence tags follow the value, and the compatibility view is byte-identic
     evidenceLevel: "observed",
     evidenceKind: null,
   };
-  assert.match(formatFact({ ...base, evidenceKind: "tool_observed" }), /端口: 8080 \[实测\] · 2026-01-01/);
-  assert.match(formatFact({ ...base, evidenceKind: "assistant_asserted" }), /\[推断\]/);
-  assert.match(formatFact({ ...base, evidenceKind: "user_stated" }), /\[用户\]/);
-  assert.match(formatFact({ ...base, evidenceLevel: "explicit_user" }), /\[用户\]/);
+  assert.match(formatFact({ ...base, evidenceKind: "tool_observed" }), /端口: 8080 \[工具实测\] · 2026-01-01/);
+  assert.match(formatFact({ ...base, evidenceKind: "assistant_asserted" }), /\[助手推断\]/);
+  assert.match(formatFact({ ...base, evidenceKind: "user_stated" }), /\[用户陈述\]/);
+  assert.match(formatFact({ ...base, evidenceLevel: "explicit_user" }), /\[用户陈述\]/);
+  assert.match(formatFact({ ...base, evidenceKind: "assistant_asserted", approval: "proposal_accepted" }), /\[推断·已采纳\]/);
+  assert.doesNotMatch(formatFact({ ...base, evidenceKind: "assistant_asserted", approval: "proposal_accepted" }), /\[用户/);
   assert.doesNotMatch(formatFact({ ...base, evidenceLevel: "observed" }), /\[/);
   assert.equal(
     formatFact({ ...base, evidenceKind: "tool_observed" }, { withEvidence: false }),

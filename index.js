@@ -1532,7 +1532,7 @@ function apply(ctx, config) {
    * the evidence that produced it — an empty target list would make the review
    * screen show a value with no "current" side.
    */
-  const queueProposal = ({ store, entity, predicate, value, cardinality, qualifiers, scope, confidence, inferred }) => {
+  const queueProposal = ({ store, entity, predicate, value, cardinality, qualifiers, scope, confidence, inferred, originKind = null }) => {
     const slotQualifiers = qualifiers && typeof qualifiers === "object" ? qualifiers : {};
     const entityId = store.entityIdOf(entity);
     const targets = [];
@@ -1563,7 +1563,11 @@ function apply(ctx, config) {
       scope,
       qualifiers: slotQualifiers,
       targets,
-      evidence: [{ kind: inferred ? "model_inference" : "low_confidence", confidence: Number.isFinite(confidence) ? confidence : null }],
+      evidence: [{
+        kind: inferred ? "model_inference" : "low_confidence",
+        confidence: Number.isFinite(confidence) ? confidence : null,
+        ...(originKind ? { originKind } : {}),
+      }],
       evidenceLevel: "unverified",
       confidence: Number.isFinite(confidence) ? confidence : 0.5,
       reason: inferred ? "模型推断，待用户确认" : "置信度低于 0.6，待用户确认",
@@ -2932,6 +2936,7 @@ function apply(ctx, config) {
             scope: candidate.scope ?? "global",
             confidence: candidate.confidence,
             inferred: candidate.evidenceLevel === "inferred" || negativeOnly,
+            originKind: candidate.evidenceKind ?? null,
           });
           if (created.status === "created") proposals += 1;
         } catch (error) {

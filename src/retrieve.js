@@ -274,18 +274,24 @@ function observedDay(iso) {
 }
 
 /**
- * The evidence tag shown after a value (plan §4.9). Old rows predate the
- * evidence_kind column: explicit/confirmed read as the user's word, observed
- * stays untagged (compatibility view), unverified is an inference. The almost
- * 95% legacy `observed` rows therefore stay untagged by design, not by bug.
+ * The evidence tag shown after a value (plan §4.9/P0-3). Origin comes from
+ * evidence_kind; approval is shown on top of it instead of rewriting the origin.
+ * Legacy rows without a kind keep the level mapping, and bare `observed` stays
+ * untagged by design.
  */
 function evidenceTag(fact, lang = "zh") {
   const kind = String(fact?.evidenceKind ?? "");
-  if (kind === "user_stated") return pick(lang, "[用户]", "[user]");
-  if (kind === "tool_observed") return pick(lang, "[实测]", "[observed]");
-  if (kind === "assistant_asserted") return pick(lang, "[推断]", "[inferred]");
+  const accepted = String(fact?.approval ?? "") === "proposal_accepted";
+  if (accepted) {
+    if (kind === "user_stated") return pick(lang, "[用户陈述·已采纳]", "[user stated·accepted]");
+    if (kind === "tool_observed") return pick(lang, "[工具实测·已采纳]", "[tool observed·accepted]");
+    return pick(lang, "[推断·已采纳]", "[inferred·accepted]");
+  }
+  if (kind === "user_stated") return pick(lang, "[用户陈述]", "[user stated]");
+  if (kind === "tool_observed") return pick(lang, "[工具实测]", "[tool observed]");
+  if (kind === "assistant_asserted") return pick(lang, "[助手推断]", "[assistant inferred]");
   const level = String(fact?.evidenceLevel ?? "");
-  if (level === "explicit_user" || level === "confirmed_user") return pick(lang, "[用户]", "[user]");
+  if (level === "explicit_user" || level === "confirmed_user") return pick(lang, "[用户陈述]", "[user stated]");
   if (level === "unverified") return pick(lang, "[推断]", "[inferred]");
   return "";
 }
@@ -380,7 +386,7 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
   const rows = store.db
     .prepare(
       `SELECT e.id AS entity_id, e.name AS entity_name, e.scope AS entity_scope,
-              f.id AS fact_id, f.predicate, f.status, f.evidence_level, f.updated_at,
+              f.id AS fact_id, f.predicate, f.status, f.evidence_level, f.evidence_kind, f.approval, f.updated_at,
               f.scope AS fact_scope, f.privacy_class, f.model_use_allowed
          FROM facts f JOIN entities e ON e.id = f.entity_id
         WHERE f.status IN ('active','scheduled','conflict') AND ${visibleSql({ alias: "f", includeSensitive })}
@@ -415,7 +421,10 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
     }
     group.facts += 1;
     if (row.status === "scheduled") group.scheduled += 1;
-    if (row.evidence_level === "explicit_user" || row.evidence_level === "confirmed_user") group.trusted += 1;
+    const originKind = row.evidence_kind ?? null;
+    const accepted = row.approval === "proposal_accepted";
+    const legacyConfirmed = originKind === null && !accepted && (row.evidence_level === "explicit_user" || row.evidence_level === "confirmed_user");
+    if (originKind === "user_stated" || legacyConfirmed) group.trusted += 1;
     const predicate = String(row.predicate ?? "");
     if (predicate === "") continue;
     const stats = group.predicateStats.get(predicate) ?? { local: 0, lastUpdated: "" };

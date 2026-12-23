@@ -35,7 +35,7 @@ const fact = (overrides = {}) => ({
 test("creates schema generation 3 and reports its identity", () => {
   const { store } = freshStore();
   const meta = store.meta;
-  assert.equal(meta.schemaVersion, 16);
+  assert.equal(meta.schemaVersion, 17);
   assert.match(meta.storeId, /[0-9a-f-]{36}/);
   assert.equal(meta.generation, 0);
   assert.equal(store.integrity().ok, true);
@@ -113,7 +113,7 @@ test("a duplicate does not close a conflict group that holds stronger evidence",
   store.close();
 });
 
-test("a v15 store upgrades to 16 with the grading columns, the gate tables and a snapshot", () => {
+test("a v15 store upgrades to 17 with the grading columns, approval, gate tables and a snapshot", () => {
   const { store, dir } = freshStore();
   const written = store.writeFact({ ...fact(), evidenceLevel: "observed" });
   // Recreate the shape 0.10.2 left behind: no grading columns, no gate tables.
@@ -126,7 +126,7 @@ test("a v15 store upgrades to 16 with the grading columns, the gate tables and a
   store.close();
 
   const reopened = MemoryStore.open({ dataDir: dir });
-  assert.equal(reopened.meta.schemaVersion, 16);
+  assert.equal(reopened.meta.schemaVersion, 17);
   const tables = reopened.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name));
   for (const table of ["fact_events", "fact_intents"]) assert.ok(tables.includes(table), table + " is missing");
   // A row written before the upgrade keeps its value and reads as ungraded:
@@ -135,6 +135,7 @@ test("a v15 store upgrades to 16 with the grading columns, the gate tables and a
   assert.equal(migrated.evidenceLevel, "observed");
   assert.equal(migrated.evidenceKind, null);
   assert.equal(migrated.evidenceMiss, "");
+  assert.equal(migrated.approval, "");
   // VACUUM INTO ran before the ladder, so a restore point exists.
   assert.equal(readdirSync(join(dir, "backups")).filter((name) => name.endsWith(".sqlite3")).length, 1);
   assert.equal(reopened.integrity().ok, true);
@@ -283,7 +284,7 @@ test("a generation 1 store migrates to the current schema in place, keeping its 
   store.close();
 
   const migrated = MemoryStore.open({ dataDir: dir });
-  assert.equal(migrated.meta.schemaVersion, 16);
+  assert.equal(migrated.meta.schemaVersion, 17);
   assert.equal(migrated.stats().active, 1);
   const tables = migrated.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('proposals','fact_vectors','calibrations')")
@@ -536,4 +537,3 @@ test("a property spelled with different case is still the same single-valued slo
   const duplicate = store.writeFact({ ...base, predicate: "PORT", value: "9090", observedAt: "2026-01-03T00:00:00.000Z" });
   assert.equal(duplicate.status, "duplicate", "the same value under another spelling is not a new fact");
 });
-

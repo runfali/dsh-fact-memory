@@ -9,6 +9,7 @@
  */
 import { nowIso, normValue, privacyHits, safeJson, sha256, uuid, casefold } from "./util.js";
 import { qualifierKey, claimKeyOf } from "./store.js";
+import { proposalOriginKind } from "./evidence.js";
 
 // A health-check proposal carries a whole class of problems at once, so the cap is
 // sized for "fifty rows, one click" rather than for a single diff.
@@ -349,6 +350,9 @@ export function applyProposal(store, { proposalId, at = nowIso() } = {}) {
   // Accepting a proposal must not launder personal data past the privacy gate:
   // the value is scanned again at write time, not trusted from submission.
   const sensitive = privacyHits(proposal.value).length > 0;
+  const originKind = proposalOriginKind(proposal.evidence);
+  const originLevel = originKind === "user_stated" ? "explicit_user" : "observed";
+  const originalConfidence = proposal.confidence === null || proposal.confidence === undefined ? null : Number(proposal.confidence);
   const written = store.tx(() => {
     const result = store.writeFact({
       entity: { name: proposal.entity, type: proposal.entity === "user" ? "person" : "project" },
@@ -357,7 +361,12 @@ export function applyProposal(store, { proposalId, at = nowIso() } = {}) {
       cardinality: proposal.cardinality,
       scope: proposal.scope,
       qualifiers: proposal.qualifiers,
-      evidenceLevel: "confirmed_user",
+      // Accepting a proposal is a human approval, not a change of origin: an
+      // inferred value keeps assistant_asserted and its original confidence.
+      evidenceLevel: originLevel,
+      evidenceKind: originKind,
+      approval: "proposal_accepted",
+      confidence: Number.isFinite(originalConfidence) ? originalConfidence : null,
       privacyClass: sensitive ? "sensitive" : "standard",
       modelUseAllowed: !sensitive,
       observedAt: at,
