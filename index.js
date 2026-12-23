@@ -207,7 +207,6 @@ const Config = z
     /** Facts one segment may yield. 8 starved real sessions: 52% of measured
      *  passes capped out. 16 covers the p90 segment without touching max_tokens. */
     extractMaxFacts: z.number().min(4).max(24).step(1).default(16),
-    extractThinking: z.boolean().default(false),
     /**
      * Host extraction model, "provider/model". Empty follows the session's own
      * model — the default, because it needs no second credential.
@@ -226,6 +225,12 @@ const Config = z
      * `extractFallbackSource` with this set still rotates, so old configs work.
      */
     extractFallbackModelRef: z.string().default(""),
+    /**
+     * Thinking effort for the fallback model, independent of the primary's.
+     * Empty lets a host spare try thinking-off ids first and makes a custom
+     * spare answer without thinking; any other value is sent as picked.
+     */
+    extractFallbackReasoningEffort: z.string().default(""),
     /** Custom fallback endpoint: base URL, model, and the env var holding its key. */
     fallbackBaseUrl: z.string().default(""),
     fallbackModel: z.string().default(""),
@@ -233,8 +238,10 @@ const Config = z
     // card could show a name it refuses to save under.
     fallbackApiKeyEnv: z.string().default("FACT_MEMORY_FALLBACK_KEY"),
     /**
-     * Exact host reasoning effort ("off"/"low"/"high"/"max" — whatever that
-     * model advertises). Empty keeps the old rule: `extractThinking` decides.
+     * Exact reasoning effort for the primary extraction model ("off"/"low"/
+     * "high"/"max" — whatever that model advertises). Empty means auto: a host
+     * model tries thinking-off ids first and a custom endpoint answers without
+     * thinking. This select is the only thinking control; there is no switch.
      */
     extractReasoningEffort: z.string().default(""),
     extractMerge: z.boolean().default(true),
@@ -1096,7 +1103,7 @@ function apply(ctx, config) {
         effort: String(cfg.extractReasoningEffort ?? ""),
         confidenceMin: Number(cfg.extractConfidenceMin ?? 0.6),
         delayMs: Number(cfg.extractDelayMs ?? 5000),
-        thinking: cfg.extractThinking === true,
+        fallbackEffort: String(cfg.extractFallbackReasoningEffort ?? ""),
         merge: cfg.extractMerge !== false,
         chunksPerPass: Math.max(1, Math.min(4, Number(cfg.extractChunksPerPass ?? 2))),
         pending: countOf("SELECT COUNT(*) AS count FROM pending_items WHERE status IN ('waiting','retrying')"),
@@ -2760,11 +2767,12 @@ function apply(ctx, config) {
       const baseUrl = String(cfg.fallbackBaseUrl ?? "").trim();
       const model = String(cfg.fallbackModel ?? "").trim();
       if (baseUrl === "" || model === "") return null;
-      return withKey({ kind: "custom", baseUrl, model, apiKeyEnv: String(cfg.fallbackApiKeyEnv ?? "").trim() });
+      const provider = await withKey({ kind: "custom", baseUrl, model, apiKeyEnv: String(cfg.fallbackApiKeyEnv ?? "").trim() });
+      return provider ? { ...provider, fallback: true } : null;
     }
     if (source === "none") return null;
     const ref = modelRefOf(cfg.extractFallbackModelRef);
-    return ref ? { kind: "host", ...ref } : null;
+    return ref ? { kind: "host", ...ref, fallback: true } : null;
   };
 
   /** The same question without touching the key store: does rotating buy a model? */
@@ -2802,33 +2810,31 @@ function apply(ctx, config) {
     return host ? { kind: "host", ...host } : null;
   };
 
-  const pickedEffortOf = (cfg) => String(cfg.extractReasoningEffort ?? "").trim();
+  const pickedEffortOf = (cfg, provider = null) =>
+    String((provider?.fallback === true ? cfg.extractFallbackReasoningEffort : cfg.extractReasoningEffort) ?? "").trim();
   const effortIsOff = (effort) => {
     const lower = effort.toLowerCase();
     return lower === "off" || lower === "none";
   };
   /**
-   * What a pass asks of the model: the legacy `extractThinking` flag plus the
-   * effort the user picked. A picked effort is authoritative on both sources:
-   * off/none stop thinking and anything else allows it. With no pick only a
-   * custom endpoint's switch enables thinking; the host path ignores that switch
-   * and lets its own effort ladder decide.
+   * What a pass asks of the model: the effort picked for that provider (primary
+   * vs fallback). A picked effort is authoritative on both sources: off/none
+   * stop thinking and anything else allows it. With no pick a custom endpoint
+   * answers without thinking and the host path lets its own effort ladder
+   * decide, starting with the thinking-off ids.
    */
-  const thinkingAllowed = (cfg, providerKind) => {
-    const effort = pickedEffortOf(cfg);
-    if (effort !== "") return !effortIsOff(effort);
-    return providerKind === "custom" && cfg.extractThinking === true;
+  const thinkingAllowed = (cfg, provider = null) => {
+    const effort = pickedEffortOf(cfg, provider);
+    return effort !== "" && !effortIsOff(effort);
   };
-  const effortArgs = (cfg) => ({
-    thinking: thinkingAllowed(cfg, "custom"),
-    reasoningEffort: pickedEffortOf(cfg),
+  const effortArgs = (cfg, provider = null) => ({
+    thinking: thinkingAllowed(cfg, provider),
+    reasoningEffort: pickedEffortOf(cfg, provider),
   });
   // Thinking and the answer share one output budget. A pass that is allowed to
   // think starts from a bigger one; the custom path doubles once more if the
   // gateway still reports the budget as spent (see src/llm.js).
-  const extractBudget = (cfg, provider) => (
-    thinkingAllowed(cfg, provider && provider.kind === "custom" ? "custom" : "host") ? 6144 : 2048
-  );
+  const extractBudget = (cfg, provider) => (thinkingAllowed(cfg, provider) ? 6144 : 2048);
 
   const callExtractModel = async (
     provider,
@@ -2838,9 +2844,9 @@ function apply(ctx, config) {
       return callCustomText(provider, { system, prompt, signal, timeoutMs, thinking, reasoningEffort, schema, maxTokens });
     }
     const llm = ctxGet("llm");
-    // `extractThinking` is a custom-endpoint switch: the host path always runs
-    // the effort ladder, headed by the picked effort when there is one. With no
-    // pick the ladder's "do not think" ids lead — extraction is mechanical.
+    // The host path always runs the effort ladder, headed by the picked effort
+    // when there is one. With no pick the ladder's "do not think" ids lead —
+    // extraction is mechanical.
     return streamHostText(llm, {
       ...provider,
       reasoningEffort: reasoningEffort || undefined,
@@ -3206,7 +3212,7 @@ function apply(ctx, config) {
             maxFacts: Number(cfg.extractMaxFacts ?? 12),
           }),
         // Extraction is a mechanical job: thinking only eats the answer budget.
-        ...effortArgs(cfg),
+        ...effortArgs(cfg, provider),
         maxTokens: extractBudget(cfg, provider),
       });
     } catch (error) {
@@ -3228,7 +3234,7 @@ function apply(ctx, config) {
             languageDirective(sourceLanguage(languageSample(text))) +
             "\n\n" +
             buildRepairPrompt({ previous: answer, error: parsed.error, text }),
-          ...effortArgs(cfg),
+          ...effortArgs(cfg, provider),
           maxTokens: extractBudget(cfg, provider),
         });
         parsed = parseExtraction(repaired);
@@ -3263,7 +3269,7 @@ function apply(ctx, config) {
               error: repairErrorText(sourceLanguage(languageSample(text)), rejected),
               text,
             }),
-          ...effortArgs(cfg),
+          ...effortArgs(cfg, provider),
           maxTokens: extractBudget(cfg, provider),
         });
         const second = parseExtraction(repaired);
@@ -3330,7 +3336,7 @@ function apply(ctx, config) {
     try {
       answer = await callExtractModel(provider, {
         prompt: buildMergePrompt({ candidates: local.candidates }),
-        ...effortArgs(cfg),
+        ...effortArgs(cfg, provider),
         maxTokens: extractBudget(cfg, provider),
         system: MERGE_SYSTEM,
         schema: MERGE_SCHEMA,

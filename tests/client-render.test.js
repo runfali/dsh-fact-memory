@@ -295,11 +295,10 @@ test("a select row renders its options and a locked row stays visible but inert"
   control.props.onChange({ target: { value: "p/m" } });
   assert.deepEqual(edits, [["extractModelRef", "p/m"]]);
 
-  // The legacy thinking switch is greyed out in host mode, not removed: the
-  // row still explains itself and a custom-endpoint user gets it back.
-  const locked = FieldRow({ ...props, field: { key: "extractThinking", type: "bool" }, value: { value: true }, options: undefined, locked: true });
-  assert.equal(locked.props.children[1].props.disabled, true);
-  assert.equal(locked.props.children[1].props.checked, true);
+  // The legacy thinking switch is gone: the effort select is the only control.
+  assert.equal(source.includes("field.extractThinking"), false, "the thinking switch label is removed from both dictionaries");
+  assert.equal(source.includes('key: "extractThinking"'), false, "the thinking switch field is removed");
+  assert.equal(source.includes("extractThinking:"), false, "the thinking switch default is removed");
 
   // The custom-endpoint rows are plain text fields: a lock has to reach the
   // input itself, or the card looks greyed while still accepting keystrokes.
@@ -338,7 +337,7 @@ test("each provider half goes inert on its own", () => {
   const host = { hostSource: true, fallbackSource: "host" };
   const custom = { hostSource: false, fallbackSource: "custom" };
   const off = { hostSource: true, fallbackSource: "none" };
-  for (const key of ["extractThinking", "llmBaseUrl", "llmModel", "llmApiKeyEnv"]) {
+  for (const key of ["llmBaseUrl", "llmModel", "llmApiKeyEnv"]) {
     assert.equal(locked(key, host), true, key + " is inert while the host model is used");
     assert.equal(locked(key, custom), false, key + " is live for a custom endpoint");
   }
@@ -350,6 +349,9 @@ test("each provider half goes inert on its own", () => {
   assert.equal(locked("extractFallbackModelRef", host), false, "live for a host spare");
   assert.equal(locked("extractFallbackModelRef", custom), true, "inert when the spare is a custom endpoint");
   assert.equal(locked("extractFallbackModelRef", off), true, "inert with no spare");
+  assert.equal(locked("extractFallbackReasoningEffort", host), false, "fallback effort is live for a host spare");
+  assert.equal(locked("extractFallbackReasoningEffort", custom), false, "fallback effort is live for a custom spare");
+  assert.equal(locked("extractFallbackReasoningEffort", off), true, "fallback effort is inert with no spare");
   for (const key of ["fallbackBaseUrl", "fallbackModel", "fallbackApiKeyEnv"]) {
     assert.equal(locked(key, custom), false, key + " is live for a custom spare");
     assert.equal(locked(key, host), true, key + " is inert when the spare is a host model");
@@ -382,6 +384,12 @@ test("the fallback model is a real select with its own empty option", () => {
   assert.ok(source.includes("fallbackOptions"));
   assert.equal(source.split('"field.extractFallbackModelRef"').length - 1, 2, "both dictionaries carry the label");
   assert.ok(source.includes('extractFallbackModelRef: ""'), "the default is off");
+  assert.ok(source.includes('{ key: "extractFallbackReasoningEffort", type: "select", group: "extraction" }'));
+  assert.equal(source.split('"field.extractFallbackReasoningEffort"').length - 1, 2, "both dictionaries carry the fallback effort label");
+  assert.equal(source.split('"hint.extractFallbackReasoningEffort"').length - 1, 2, "both dictionaries carry the fallback effort hint");
+  assert.ok(source.includes('extractFallbackReasoningEffort: ""'), "the fallback effort defaults to auto");
+  assert.ok(source.includes('field.key === "extractFallbackReasoningEffort"'), "the card wires the fallback effort options");
+  assert.ok(source.includes("const fallbackEffortOptions = effortChoices("), "the fallback effort menu is built");
 });
 
 function liftEffortChoices() {
@@ -423,6 +431,7 @@ test("the effort menu follows the configured source, not a stale model ref", () 
     assert.equal((source.match(entry) || []).length, 2, id + " label in both dictionaries");
   }
   assert.match(source, /const effortOptions = effortChoices\([^\n]*, hostSource\);/);
+  assert.ok(source.includes("fallbackSource !== \"custom\""), "the fallback effort menu follows the spare's source");
 });
 
 test("the card wires the lock table and the key row to the live source mode", () => {

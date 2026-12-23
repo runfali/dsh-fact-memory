@@ -166,6 +166,8 @@ window.__ModuleLoader__.load({
       "field.extractFallbackModelRef": "备用宿主模型",
       "hint.extractFallbackModelRef": "宿主目录里的模型，与主模型用什么无关。留空 = 不启用。",
       "option.extractFallbackModelRef.none": "不启用备用模型",
+      "field.extractFallbackReasoningEffort": "备用思考档位",
+      "hint.extractFallbackReasoningEffort": "备用模型独立设置：选了档位就按它发；选 off/none 会关掉思考，其它档位会开启思考并把备用调用的输出预算抬到 6144。自动 = 不指定档位：宿主备用依次尝试关闭档，自定义备用直接关闭思考。",
       "field.fallbackBaseUrl": "备用端点地址",
       "hint.fallbackBaseUrl": "独立于主端点的地址，例如另一台机器上的服务。注意：对话文本会发到这个地址。",
       "field.fallbackModel": "备用端点模型",
@@ -173,7 +175,7 @@ window.__ModuleLoader__.load({
       "field.fallbackApiKeyEnv": "备用密钥环境变量",
       "hint.fallbackApiKeyEnv": "存放备用端点密钥的环境变量名。密钥与主密钥分开保存，下面单独填写。",
       "field.extractReasoningEffort": "思考档位",
-      "hint.extractReasoningEffort": "两种来源都生效：选了档位就按它发；自定义端点会收到 reasoning_effort，选 off/none 会关掉思考（优先于下面的开关）。自动 = 不指定档位：宿主依次尝试关闭档，自定义端点则由下面的开关决定是否让模型先思考。",
+      "hint.extractReasoningEffort": "两种来源都生效：选了档位就按它发；自定义端点会收到 reasoning_effort，选 off/none 会关掉思考，其它档位会开启思考并把输出预算抬到 6144。自动 = 不指定档位：宿主依次尝试关闭档，自定义端点直接关闭思考。",
       "field.llmBaseUrl": "llm 基址",
       "hint.llmBaseUrl": "仅使用自定义端点时生效，例如 https://api.example.com/v1；插件向 <基址>/chat/completions 发请求。",
       "field.llmModel": "llm 模型",
@@ -245,8 +247,6 @@ window.__ModuleLoader__.load({
       "hint.extractMaxChars": "超过就切段，每次处理若干段，剩下的下一轮继续；未处理的范围不会被标记为已消费。",
       "field.extractMaxFacts": "每段最多抽几条",
       "hint.extractMaxFacts": "一段文字最多产出几条事实。调高能抽全密集长文，代价是单次输出更长；调低则每段只留最重要的几条。",
-      "field.extractThinking": "让模型先思考",
-      "hint.extractThinking": "自定义端点专用：开 = 让模型思考，输出预算从 2048 抬到 6144；档位优先于开关，选了 low/high 等档位同样开启思考（预算 6144），选了 off/none 则关闭思考。宿主模式下由档位决定，这一项不生效。",
       "field.extractMerge": "跨段糅合",
       "hint.extractMerge": "多段之间出现重复或同一属性两个值时，额外调一次模型归并；模型只能重排给定候选，越界即作废。",
       "field.extractChunksPerPass": "每次处理段数",
@@ -487,6 +487,8 @@ window.__ModuleLoader__.load({
       "field.extractFallbackModelRef": "Fallback host model",
       "hint.extractFallbackModelRef": "A model from the host catalog, independent of which one the primary uses. Empty disables it.",
       "option.extractFallbackModelRef.none": "No fallback model",
+      "field.extractFallbackReasoningEffort": "Fallback reasoning effort",
+      "hint.extractFallbackReasoningEffort": "Set independently for the fallback: a picked effort is sent as-is; off/none turns thinking off, any other effort enables it and raises the fallback call's output budget to 6144. Auto leaves the effort unspecified: a host spare tries thinking-off ids in order, while a custom spare answers without thinking.",
       "field.fallbackBaseUrl": "Fallback endpoint URL",
       "hint.fallbackBaseUrl": "An address independent of the primary, such as a service on another machine. Note: the turn's text is sent to this address.",
       "field.fallbackModel": "Fallback endpoint model",
@@ -494,7 +496,7 @@ window.__ModuleLoader__.load({
       "field.fallbackApiKeyEnv": "Fallback key env var",
       "hint.fallbackApiKeyEnv": "The environment variable holding the fallback key. It is stored separately from the primary key, so fill it in below.",
       "field.extractReasoningEffort": "Reasoning effort",
-      "hint.extractReasoningEffort": "Both sources: a picked effort is sent as-is; the custom endpoint receives it as reasoning_effort, and off/none turns thinking off (taking priority over the switch below). Auto leaves the effort unspecified: the host tries off-effort ids in order, while the custom endpoint follows the switch below.",
+      "hint.extractReasoningEffort": "Both sources: a picked effort is sent as-is; the custom endpoint receives it as reasoning_effort, off/none turns thinking off, and any other effort enables it and raises the output budget to 6144. Auto leaves the effort unspecified: the host tries off-effort ids in order, while the custom endpoint answers without thinking.",
       "field.llmBaseUrl": "LLM base URL",
       "hint.llmBaseUrl": "Only with the custom endpoint, e.g. https://api.example.com/v1; requests go to <base>/chat/completions.",
       "field.llmModel": "LLM model",
@@ -566,8 +568,6 @@ window.__ModuleLoader__.load({
       "hint.extractMaxChars": "Longer text is split into segments, a few per pass; unconsumed text is never marked consumed.",
       "field.extractMaxFacts": "Facts per segment",
       "hint.extractMaxFacts": "How many facts one segment may yield. Higher captures dense text fully at the cost of a longer answer; lower keeps only the top few.",
-      "field.extractThinking": "Let the model think first",
-      "hint.extractThinking": "Custom endpoint only: on lets the model think and raises the output budget from 2048 to 6144. A picked effort wins over the switch: low/high and other on-efforts also enable thinking (budget 6144), while off/none turns it off. In host mode the effort decides and this switch is ignored.",
       "field.extractMerge": "Merge across segments",
       "hint.extractMerge": "When segments repeat or disagree on one attribute, one extra model call consolidates them; it may only recombine the given candidates.",
       "field.extractChunksPerPass": "Segments per pass",
@@ -716,6 +716,7 @@ window.__ModuleLoader__.load({
       // endpoint: a host model, or an unrelated address with its own key.
       { key: "extractFallbackSource", type: "enum", options: ["none", "host", "custom"], group: "extraction" },
       { key: "extractFallbackModelRef", type: "select", group: "extraction" },
+      { key: "extractFallbackReasoningEffort", type: "select", group: "extraction" },
       { key: "fallbackBaseUrl", type: "text", group: "extraction" },
       { key: "fallbackModel", type: "text", group: "extraction" },
       { key: "fallbackApiKeyEnv", type: "text", group: "extraction" },
@@ -723,7 +724,6 @@ window.__ModuleLoader__.load({
       { key: "extractConfidenceMin", type: "number", min: 0, max: 1, step: 0.05, group: "extraction" },
       { key: "extractMaxChars", type: "number", min: 500, max: 200000, step: 500, group: "extraction" },
       { key: "extractMaxFacts", type: "number", min: 4, max: 24, step: 1, group: "extraction" },
-      { key: "extractThinking", type: "bool", group: "extraction" },
       { key: "extractMerge", type: "bool", group: "extraction" },
       { key: "extractChunksPerPass", type: "number", min: 1, max: 4, step: 1, group: "extraction" },
       { key: "extractPredicateHints", type: "bool", group: "extraction" },
@@ -794,6 +794,7 @@ window.__ModuleLoader__.load({
       extractModelRef: "",
       extractFallbackSource: "host",
       extractFallbackModelRef: "",
+      extractFallbackReasoningEffort: "",
       fallbackBaseUrl: "",
       fallbackModel: "",
       fallbackApiKeyEnv: "FACT_MEMORY_FALLBACK_KEY",
@@ -805,7 +806,6 @@ window.__ModuleLoader__.load({
       extractConfidenceMin: 0.6,
       extractMaxChars: 12000,
       extractMaxFacts: 16,
-      extractThinking: false,
       extractMerge: true,
       extractChunksPerPass: 2,
       extractPredicateHints: true,
@@ -1786,8 +1786,9 @@ window.__ModuleLoader__.load({
     // follow llmSource, the spare's follow extractFallbackSource.
     const lockedBySource = (key, { hostSource, fallbackSource }) => {
       if (key === "extractFallbackModelRef") return fallbackSource !== "host";
+      if (key === "extractFallbackReasoningEffort") return fallbackSource === "none";
       if (key === "fallbackBaseUrl" || key === "fallbackModel" || key === "fallbackApiKeyEnv") return fallbackSource !== "custom";
-      if (key === "extractThinking" || key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv") return hostSource;
+      if (key === "llmBaseUrl" || key === "llmModel" || key === "llmApiKeyEnv") return hostSource;
       if (key === "extractModelRef") return !hostSource;
       return false;
     };
@@ -1811,7 +1812,9 @@ window.__ModuleLoader__.load({
         };
       }, [catalog]);
       const modelRef = String((state.fields.extractModelRef && state.fields.extractModelRef.value) || "");
+      const fallbackModelRef = String((state.fields.extractFallbackModelRef && state.fields.extractFallbackModelRef.value) || "");
       const [efforts, setEfforts] = react.useState(modelEfforts.get(modelRef) || null);
+      const [fallbackEfforts, setFallbackEfforts] = react.useState(modelEfforts.get(fallbackModelRef) || null);
       react.useEffect(() => {
         let alive = true;
         const cached = modelEfforts.get(modelRef);
@@ -1827,6 +1830,21 @@ window.__ModuleLoader__.load({
           alive = false;
         };
       }, [modelRef]);
+      react.useEffect(() => {
+        let alive = true;
+        const cached = modelEfforts.get(fallbackModelRef);
+        setFallbackEfforts(cached || null);
+        if (!cached && fallbackModelRef !== "") {
+          loadModelEfforts(fallbackModelRef).then((list) => {
+            if (!alive || !list) return;
+            modelEfforts.set(fallbackModelRef, list);
+            setFallbackEfforts(list);
+          });
+        }
+        return () => {
+          alive = false;
+        };
+      }, [fallbackModelRef]);
       // Two-step confirm: the first click only arms the button, the second one
       // wipes. Nothing is destroyed by a single stray click.
       const [wipeArmed, setWipeArmed] = react.useState(false);
@@ -1902,8 +1920,8 @@ window.__ModuleLoader__.load({
       if (op && op.status === "failed") {
         opText = op.errorKey ? t(op.errorKey, { reason: String(op.detail ?? "") }) : t("op.failed", { error: op.error });
       }
-      // In host mode the effort dropdown decides whether the model thinks, so the
-      // legacy switch only applies to a custom endpoint and is greyed out here.
+      // The effort dropdown is the only thinking control for each provider;
+      // there is no separate thinking switch.
       const hostSource = String((state.fields.llmSource && state.fields.llmSource.value) || "host") === "host";
       const fallbackSource = String((state.fields.extractFallbackSource && state.fields.extractFallbackSource.value) || "none");
       const modelOptions = modelChoices(catalog, t, modelRef);
@@ -1916,6 +1934,14 @@ window.__ModuleLoader__.load({
         t("option.extractFallbackModelRef.none"),
       );
       const effortOptions = effortChoices(modelRef, efforts, catalog, t, String((state.fields.extractReasoningEffort && state.fields.extractReasoningEffort.value) || ""), hostSource);
+      const fallbackEffortOptions = effortChoices(
+        fallbackModelRef,
+        fallbackEfforts,
+        catalog,
+        t,
+        String((state.fields.extractFallbackReasoningEffort && state.fields.extractFallbackReasoningEffort.value) || ""),
+        fallbackSource !== "custom",
+      );
       return jsxs("div", {
         className: shell.dirty ? "FM_card FM_cardOpen" : "FM_card",
         children: [
@@ -1969,9 +1995,11 @@ window.__ModuleLoader__.load({
                                 ? modelOptions
                                 : field.key === "extractFallbackModelRef"
                                   ? fallbackOptions
-                                  : field.key === "extractReasoningEffort"
-                                    ? effortOptions
-                                    : undefined,
+                                : field.key === "extractReasoningEffort"
+                                  ? effortOptions
+                                  : field.key === "extractFallbackReasoningEffort"
+                                    ? fallbackEffortOptions
+                                  : undefined,
                             locked: lockedBySource(field.key, { hostSource, fallbackSource }),
                           },
                           field.key,

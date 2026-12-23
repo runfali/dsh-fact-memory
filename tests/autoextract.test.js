@@ -1045,6 +1045,52 @@ test("a fallback model takes attempts 4-6 before the range is parked", async () 
   }
 });
 
+test("the fallback extraction model has its own picked thinking effort", async () => {
+  const calls = [];
+  const failing = {
+    stream(options) {
+      calls.push(options);
+      return (async function* broken() {
+        yield { type: "finish", reason: { kind: "error", failure: { message: "connection reset" } } };
+      })();
+    },
+  };
+  const { ctx } = boot({
+    llm: failing,
+    overrides: { extractFallbackModelRef: "alt/backup-model", extractReasoningEffort: "low", extractFallbackReasoningEffort: "high" },
+  });
+  const events = [userEvent("m1", "记住：e2e 服务的端口是 9911"), assistantEvent("好")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    ctx.__sessionEvent(session, turnEnd(attempt, session.seq));
+    await until(async () => {
+      const run = (await status(ctx)).extraction.lastRun;
+      return calls.length >= attempt && (run?.attempt === attempt || run?.status === "pending");
+    });
+  }
+  try {
+    assert.equal(calls.length, 6);
+    for (const call of calls.slice(0, 3)) {
+      assert.equal(call.provider, "fake");
+      assert.equal(call.reasoningEffort, "low");
+      assert.equal(call.maxTokens, 6144);
+    }
+    for (const call of calls.slice(3, 6)) {
+      assert.equal(call.provider, "alt");
+      assert.equal(call.model, "backup-model");
+      assert.equal(call.reasoningEffort, "high");
+      assert.equal(call.maxTokens, 6144, "fallback effort opens the thinking budget");
+    }
+  } finally {
+    ctx.__dispose();
+  }
+});
+
 test("a host ref left in an old config does not rotate once the switch says none", async () => {
   const models = [];
   const failing = {
@@ -1386,7 +1432,7 @@ test("with thinking off the host is asked for the cheapest effort and falls back
       })();
     },
   };
-  const { ctx, dataDir } = boot({ llm, overrides: { extractThinking: false } });
+  const { ctx, dataDir } = boot({ llm });
   const events = [userEvent("m1", "记住：svc 端口 6001"), assistantEvent("好")];
   const session = fakeSession(events);
   ctx.__agent(session.id);
@@ -2382,9 +2428,9 @@ test("a picked host model and effort are what the extraction call uses", async (
   ctx.__dispose();
 });
 
-test("the host path ignores the custom-endpoint thinking switch", async () => {
+test("the host path with auto effort tries the cheapest effort on the small budget", async () => {
   const llm = scriptedLlm([JSON.stringify({ facts: [] })]);
-  const { ctx } = boot({ llm, overrides: { extractThinking: true } });
+  const { ctx } = boot({ llm });
   ctx.__agent("sess-think");
   await ctx.__preStep()[0](
     // Unique ids: the accepted-effort cache is module-level and keyed by
@@ -2394,10 +2440,10 @@ test("the host path ignores the custom-endpoint thinking switch", async () => {
   );
   const payload = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：aml 的端口是 7803" });
   assert.equal(payload.ok, true);
-  // The switch belongs to a custom endpoint; the host path always runs the
-  // effort ladder, so its first attempt is the first off id.
+  // No effort pick: the host path runs the effort ladder, so its first attempt
+  // is the first off id and it stays on the small output budget.
   assert.equal(llm.calls[0].reasoningEffort, "none");
-  assert.equal(llm.calls[0].maxTokens, 2048, "the host is not given the custom switch's budget");
+  assert.equal(llm.calls[0].maxTokens, 2048, "auto effort keeps the small budget");
   ctx.__dispose();
 });
 
@@ -2412,7 +2458,7 @@ test("both custom repair calls keep the thinking budget and picked effort", asyn
   ];
   for (const [index, first] of firstAnswers.entries()) {
     const gateway = await serveReplies([customReply(first), ANSWERED]);
-    const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: `repair-thinking-${index}`, llmApiKeyEnv: "", extractThinking: true, extractReasoningEffort: "low" } });
+    const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: `repair-thinking-${index}`, llmApiKeyEnv: "", extractReasoningEffort: "low" } });
     try {
       const payload = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：manual 服务的端口是 9922。" });
       assert.equal(payload.ok, true, JSON.stringify(payload));
@@ -2430,11 +2476,11 @@ test("both custom repair calls keep the thinking budget and picked effort", asyn
   }
 });
 
-test("a picked custom effort sets thinking and its budget while off overrides the switch", async () => {
+test("a picked custom effort sets thinking and its budget; auto and off both disable thinking", async () => {
   const cases = [
-    { name: "picked low with switch off", overrides: { extractThinking: false, extractReasoningEffort: "low" }, budget: 6144, effort: "low", off: false },
-    { name: "picked off with switch on", overrides: { extractThinking: true, extractReasoningEffort: "off" }, budget: 2048, effort: "none", off: true },
-    { name: "auto with switch on", overrides: { extractThinking: true, extractReasoningEffort: "" }, budget: 6144, effort: undefined, off: false },
+    { name: "picked low", overrides: { extractReasoningEffort: "low" }, budget: 6144, effort: "low", off: false },
+    { name: "picked off", overrides: { extractReasoningEffort: "off" }, budget: 2048, effort: "none", off: true },
+    { name: "auto", overrides: { extractReasoningEffort: "" }, budget: 2048, effort: "none", off: true },
   ];
   for (const [index, item] of cases.entries()) {
     const gateway = await serveReplies([customReply('{"facts":[]}')]);
@@ -2472,7 +2518,7 @@ test("the custom merge call keeps the thinking budget and picked effort", async 
     ],
   });
   const gateway = await serveReplies([customReply(first), customReply(second), customReply(merged)]);
-  const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: "merge-thinking", llmApiKeyEnv: "", extractThinking: true, extractReasoningEffort: "low", extractMaxChars: 500, extractChunksPerPass: 2, extractMerge: true } });
+  const { ctx } = boot({ overrides: { llmSource: "custom", llmBaseUrl: gateway.url, llmModel: "merge-thinking", llmApiKeyEnv: "", extractReasoningEffort: "low", extractMaxChars: 500, extractChunksPerPass: 2, extractMerge: true } });
   try {
     const pad = "说明文字".repeat(160);
     const events = [

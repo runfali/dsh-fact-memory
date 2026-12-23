@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Remove the standalone `extractThinking` switch: thinking is controlled only by the reasoning-effort select (`extractReasoningEffort`). An explicit `off`/`none` disables thinking, any other effort enables it with the 6144 budget, and an empty effort means auto: a host model tries thinking-off ids first while a custom endpoint answers without thinking.
+- Add `extractFallbackReasoningEffort`: the fallback extraction model now has its own reasoning-effort select (the host spare's own effort list, or the full ladder for a custom spare; inert when the fallback source is none), and its calls use that effort with the 6144/2048 output budget.
+- Add the 2026-12-23 improvement plan in `docs/2026-12-23-fact-memory-improvement-plan.md` (evaluation findings, prioritized fixes, acceptance criteria).
+
 ## 0.13.8 — 2026-12-15
 
 - Honor the picked thinking effort on both extraction sources: an explicit `off`/`none` disables thinking, while any other effort enables it even when the custom `extractThinking` switch is off; an empty host effort still tries to disable thinking. Custom requests now carry `reasoning_effort`, and the resolved effort is shown in status.
