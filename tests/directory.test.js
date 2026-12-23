@@ -28,8 +28,8 @@ function seed() {
   const store = MemoryStore.open({ dataDir: tempDir() });
   const entity = { name: "api", type: "service" };
   const at = "2026-11-01T00:00:00.000Z";
-  store.writeFact({ entity, predicate: "测试结果", value: "通过", cardinality: "multi", observedAt: at });
-  store.writeFact({ entity, predicate: "测试结果", value: "失败", cardinality: "multi", observedAt: at });
+  store.writeFact({ entity, predicate: "检查项", value: "通过", cardinality: "multi", observedAt: at });
+  store.writeFact({ entity, predicate: "检查项", value: "失败", cardinality: "multi", observedAt: at });
   store.writeFact({ entity, predicate: "版本", value: "1.0", cardinality: "single", observedAt: at });
   store.writeFact({ entity, predicate: "路径", value: "/srv/api", cardinality: "single", observedAt: at });
   store.writeFact({ entity, predicate: "端口", value: "8080", cardinality: "single", observedAt: at });
@@ -53,11 +53,11 @@ test("the directory caps predicates and ranks local use before global reuse", ()
     const api = groups.find((group) => group.entity === "api");
     assert.ok(api);
     assert.equal(api.predicates.length, 4);
-    assert.equal(api.predicates[0], "测试结果", "local use count wins");
+    assert.equal(api.predicates[0], "检查项", "local use count wins");
     assert.equal(api.predicates[1], "版本", "global reuse wins over one-off names");
     assert.equal(api.facts, 6);
     const text = buildDirectory(store, { tokenBudget: 800, maxPredicates: 4, footerNames: 5 }).text;
-    assert.match(text, /测试结果/);
+    assert.match(text, /检查项/);
     assert.doesNotMatch(text, /通过|失败|8080|\/srv\/api/, "the directory is value-free");
     assert.match(text, /以上为索引，不含具体值/);
     assert.match(text, /要具体值、来源或时间，先 memory_search/);

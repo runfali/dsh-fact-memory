@@ -182,8 +182,8 @@ test("a same verdict files one pending proposal and is never paid for twice", as
 
 test("a distinct verdict is remembered and files nothing", async () => {
   const { store } = freshStore();
-  const a = store.writeFact(fact({ predicate: "测试结果", value: "187 个通过" })).fact;
-  const b = store.writeFact(fact({ predicate: "测试结果", value: "188 个通过" })).fact;
+  const a = store.writeFact(fact({ predicate: "构建记录", value: "187 个通过" })).fact;
+  const b = store.writeFact(fact({ predicate: "构建记录", value: "188 个通过" })).fact;
   putVector(store, a.id, LEFT);
   putVector(store, b.id, atCosine(0.89));
   let calls = 0;
@@ -326,4 +326,3 @@ test("one subject's pile of near-duplicates cannot starve another subject", asyn
   assert.ok(seen.includes("插件"), "the other subject's pair is judged inside the same budget");
   store.close();
 });
-

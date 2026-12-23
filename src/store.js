@@ -14,6 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { DEDUP_LIMITS, buildIdfFn, canonicalEntityKey, classifyPair, factTokens, logSlotKey, vetoThetaFor } from "./dedup.js";
 import { EVIDENCE_RANK, rankOf } from "./evidence.js";
+import { chooseStateKeeper, isStatePredicate } from "./state.js";
 import { ensureSchema, checkIntegrity } from "./schema.js";
 import {
   PARSER_VERSION,
@@ -526,6 +527,7 @@ export class MemoryStore {
       value,
       valueEntityId = null,
       cardinality = "unknown",
+      kind = null,
       scope = "global",
       qualifiers = {},
       evidenceLevel = "explicit_user",
@@ -550,6 +552,11 @@ export class MemoryStore {
     // Provenance strength (plan §4.6): a guess may never silently replace a
     // measured value or a user statement, but a measurement may replace a guess.
     const newRank = rankOf(evidenceKind, evidenceLevel);
+    // State slots are single-valued even when a legacy caller (or an old row)
+    // called the predicate unknown/multi. kind="state" covers predicates the
+    // small family below does not name yet.
+    const stateSlot = kind === "state" || isStatePredicate(predicate);
+    const effectiveCardinality = stateSlot ? "single" : cardinality;
 
     const written = this.tx(() => {
       // Keep the credential mark inside the same transaction as the row it
@@ -562,11 +569,34 @@ export class MemoryStore {
       const claimKey = claimKeyOf({ entityName: entity.name, predicate, qualifiers, value });
       const at = nowIso();
 
-      const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKey });
+      if (stateSlot) {
+        // Rows written before the state rule have cardinality "unknown", so
+        // findActiveBySlot never saw them. Collapse the active snapshots into one
+        // current single-valued row before the normal write rules run; the others
+        // stay as superseded history instead of being deleted.
+        const live = this.db
+          .prepare(`${FACT_SELECT} WHERE f.entity_id = ? AND f.predicate = ? COLLATE NOCASE AND f.scope = ? AND f.qualifiers_key = ? AND f.status = 'active' ORDER BY f.rowid DESC`)
+          .all(entityId, predicate, scope, qualifiersKey)
+          .map(rowToFact);
+        if (live.length > 1 || (live.length === 1 && live[0].cardinality !== "single")) {
+          const keeper = chooseStateKeeper(live);
+          for (const row of live) {
+            if (row.id === keeper.id) continue;
+            this.db
+              .prepare("UPDATE facts SET status = 'superseded', superseded_by = ?, valid_to = COALESCE(valid_to, ?), updated_at = ?, record_revision = record_revision + 1 WHERE id = ? AND status = 'active'")
+              .run(keeper.id, observedAt, at, row.id);
+            this.db.prepare("DELETE FROM facts_fts WHERE fact_id = ?").run(row.id);
+          }
+          if (keeper.cardinality !== "single") {
+            this.db.prepare("UPDATE facts SET cardinality = 'single', updated_at = ? WHERE id = ?").run(at, keeper.id);
+          }
+        }
+      }
+const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKey });
       // A recurring job writes the same line once per run: same residue, new date.
       // Folding keeps one row per slot and still counts the runs, instead of
       // burying the library under one row per night.
-      if (current && current.status === "active" && normValue(current.value) !== normText) {
+      if (!stateSlot && current && current.status === "active" && normValue(current.value) !== normText) {
         const folded = this.foldLogSlot({ current, value, normText, observedAt, source, at });
         if (folded) {
           // A fold is an observation too: a stronger channel must leave its mark
@@ -574,7 +604,7 @@ export class MemoryStore {
           this.upgradeEvidenceKind(current.id, evidenceKind);
           return { ...folded, fact: this.getFact(current.id) };
         }
-      } else if (!current) {
+      } else if (!stateSlot && !current) {
         // No single-valued row holds this slot, but a multi-valued one may still be
         // the same recurring line. Cardinality says how many values a slot allows,
         // not whether two statements are the same statement.
@@ -706,7 +736,7 @@ export class MemoryStore {
       const status = Number.isFinite(validFromMs) && validFromMs > Date.parse(at) ? "scheduled" : "active";
       const isDayPrecision = validFrom && /^\d{4}-\d{2}-\d{2}$/.test(String(validFrom).trim());
       const id = this.insertRow({
-        entityId, predicate, value, normText, valueEntityId, cardinality, scope,
+        entityId, predicate, value, normText, valueEntityId, cardinality: effectiveCardinality, scope,
         qualifiersJson, qualifiersKey, status, evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
         observedAt, validFrom, validTo, timePrecision: isDayPrecision ? "day" : timePrecision, claimKey, at,
       });

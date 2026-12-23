@@ -20,7 +20,7 @@ export function parseArgs(argv) {
     const arg = argv[index];
     if (!arg.startsWith("--")) continue;
     const key = arg.slice(2);
-    if (key === "snapshot" || key === "help") out[key] = true;
+    if (key === "snapshot" || key === "help" || key === "apply" || key === "dry-run") out[key] = true;
     else out[key] = argv[index + 1] ?? "";
   }
   return out;
