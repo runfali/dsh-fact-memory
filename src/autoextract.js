@@ -38,6 +38,30 @@ const MAX_NAME = 80;
 export const FACT_KINDS = Object.freeze(["durable_fact", "state", "event"]);
 const kindOf = (value) => (FACT_KINDS.includes(value) ? value : "durable_fact");
 
+/**
+ * Why a pass failed decides whether asking again can help. A deterministic
+ * failure (a constraint or schema the same answer will hit again) must not burn
+ * the model retry budget; transient ones (timeout, network) get the backoff.
+ */
+export const EXTRACT_FAILURE = Object.freeze({
+  DETERMINISTIC: "deterministic",
+  TIMEOUT: "timeout",
+  NETWORK: "network",
+  MODEL: "model",
+});
+
+export function classifyExtractFailure({ status = "", error = "", errorCode = "" } = {}) {
+  const text = `${errorCode} ${error}`.toLowerCase();
+  if (/check constraint|constraint failed|invalid evidence.?level/.test(text)) {
+    return EXTRACT_FAILURE.DETERMINISTIC;
+  }
+  if (/timeout|timed out|etimedout|abort/.test(text)) return EXTRACT_FAILURE.TIMEOUT;
+  if (/econnreset|econnrefused|enotfound|eai_again|socket|network|\b50[234]\b|connect/.test(text)) {
+    return EXTRACT_FAILURE.NETWORK;
+  }
+  return EXTRACT_FAILURE.MODEL;
+}
+
 export const EXTRACT_SYSTEM = [
   "You are a fact extractor. Output JSON only, no explanation.",
   'Output format: {"facts":[{"entity":"","entityType":"person|project|host|service|convention","predicate":"","value":"","kind":"durable_fact|state|event","cardinality":"single|multi|unknown","confidence":0.0,"quote":""}]}',

@@ -97,7 +97,7 @@
 
 **完成证据（2026-12-23，代码阶段）**：src/autoextract.js 低置信分支改为 evidenceLevel: "unverified"（仍 pendingOnly，只走提案）；src/evidence.js 导出 STORED_EVIDENCE_LEVELS 白名单；index.js writeFactRecord 写库前校验 evidenceLevel，非法时抛出 `invalid evidenceLevel "x": expected explicit_user | confirmed_user | observed | unverified`（不再落到 SQLite CHECK），applyCandidates 对遗留的 evidenceLevel==="inferred" 也一律走提案。tests/autoextract.test.js 旧断言 inferred→unverified，新增纯函数断言与端到端测试（低置信候选不写 facts、生成 1 条 pending 提案）；全量 519 pass / 0 fail。存量 6 条历史 error run 保留在 extract_runs 供核对，新的抽取不再产生该错误。
 
-### [ ] P0-5 抽取失败的分类重试与可诊断性
+### [x] P0-5 抽取失败的分类重试与可诊断性
 
 **证据**：最近 200 次运行中 error 37 次（占发起尝试 25.2%）：
 - 端点 502/503/connect-timeout 12（基础设施抖动，可重试，注意退避/熔断）
@@ -115,6 +115,8 @@
 
 **涉及文件**：index.js（runExtraction 重试账本、logRun）、src/store.js（recordExtractRun）、tests/
 **验收**：错误 run 带 model；确定性错误不再重试；默认配置下抽取耗时/p95 记录改善；pending waiting 为 0 或每条有原因；保留窗口内 error 率、错误分类报告可复现。
+
+**完成证据（2026-12-23，代码阶段）**：src/autoextract.js 新增 classifyExtractFailure（deterministic / timeout / network / model）与 EXTRACT_FAILURE；index.js 对写库前的确定性错误（CHECK / constraint / 非法 evidence_level）直接 park 到 pending，不再消耗模型重试；其他错误仍按 1/5/30 分钟退避，写库失败也纳入同一 attempt 预算（此前可无限每 60s 重试），达到上限后 park；所有 error/invalid run 记录 provider、model、attempt、error_code（schema v18 为 extract_runs 增加 provider/attempt/error_code 列），模型调用异常的结果也带 provider/model。抽取的思考仍统一由 reasoning-effort 档位控制。生产库只读核对：pending waiting 现为 0（历史 4 条已全部 resolved），无需清理；extract_runs 中 6 条历史 CHECK 错误保留作证据，部署本版本后不再产生。测试：分类单测 + 确定性写失败 park 的端到端测试；全量 521 pass / 0 fail。网络抖动已有 acp-proxy 熔断，未在本插件重复实现。
 
 ## 3. P1 — 检索质量与结构
 

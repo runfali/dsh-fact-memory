@@ -1464,6 +1464,9 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
     refused = 0,
     duplicates = 0,
     model = "",
+    provider = "",
+    attempt = 0,
+    errorCode = "",
     durationMs = 0,
     at = nowIso(),
     inputText = "",
@@ -1490,6 +1493,9 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       refused: Number(refused) || 0,
       duplicates: Number(duplicates) || 0,
       model: String(model ?? "").slice(0, 120),
+      provider: String(provider ?? "").slice(0, 40),
+      attempt: Math.max(0, Number(attempt) || 0),
+      errorCode: String(errorCode ?? "").slice(0, 80),
       durationMs: Math.max(0, Number(durationMs) || 0),
       at,
       // Bounded on purpose: the page shows what was read, it is not an archive.
@@ -1507,14 +1513,15 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       this.db
         .prepare(
           `INSERT INTO extract_runs (id, session_id, session_title, status, reason, from_seq, to_seq, messages, chars, chunks,
-             candidates, saved, proposals, conflicts, refused, duplicates, model, duration_ms, at, created_at,
+             candidates, saved, proposals, conflicts, refused, duplicates, model, provider, attempt, error_code, duration_ms, at, created_at,
              input_text, rejected_json, input_truncated)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.id, row.sessionId, row.sessionTitle, row.status, row.reason, row.fromSeq, row.toSeq, row.messages,
           row.chars, row.chunks, row.candidates, row.saved, row.proposals, row.conflicts, row.refused,
-          row.duplicates, row.model, row.durationMs, row.at, row.at, row.inputText, row.rejectedJson, row.inputTruncated,
+          row.duplicates, row.model, row.provider, row.attempt, row.errorCode, row.durationMs, row.at, row.at,
+          row.inputText, row.rejectedJson, row.inputTruncated,
         );
       this.db
         .prepare(
@@ -1552,6 +1559,9 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         refused: row.refused ?? 0,
         duplicates: row.duplicates ?? 0,
         model: row.model ?? "",
+        provider: row.provider ?? "",
+        attempt: row.attempt ?? 0,
+        errorCode: row.error_code ?? "",
         durationMs: row.duration_ms ?? 0,
         at: row.at,
         hasDetail: Boolean(row.input_text) || Boolean(row.rejected_json),
@@ -1587,6 +1597,9 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       refused: row.refused ?? 0,
       duplicates: row.duplicates ?? 0,
       model: row.model ?? "",
+      provider: row.provider ?? "",
+      attempt: row.attempt ?? 0,
+      errorCode: row.error_code ?? "",
       durationMs: row.duration_ms ?? 0,
       at: row.at,
       inputText: row.input_text ?? "",

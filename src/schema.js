@@ -960,6 +960,27 @@ const MIGRATIONS = {
       throw error;
     }
   },
+  // v18: a failed pass must be diagnosable after the fact. Without provider and
+  // attempt an error row could not tell a host timeout from a custom 502, nor a
+  // first try from the last one before the range was parked.
+  17: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      addColumnIfMissing(db, "extract_runs", "provider", "TEXT NOT NULL DEFAULT ''");
+      addColumnIfMissing(db, "extract_runs", "attempt", "INTEGER NOT NULL DEFAULT 0");
+      addColumnIfMissing(db, "extract_runs", "error_code", "TEXT NOT NULL DEFAULT ''");
+      db.exec("PRAGMA user_version = 18");
+      db.prepare("UPDATE store_meta SET schema_version = 18, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
 };
 
 /**

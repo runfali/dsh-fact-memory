@@ -76,6 +76,8 @@ import {
   buildExtractPrompt,
   buildMergePrompt,
   buildRepairPrompt,
+  classifyExtractFailure,
+  EXTRACT_FAILURE,
   markUnanchoredEntities,
   mergeCandidates,
   normalizeCandidates,
@@ -3254,7 +3256,7 @@ function apply(ctx, config) {
         maxTokens: extractBudget(cfg, provider),
       });
     } catch (error) {
-      return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error" };
+      return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error", provider: provider.kind, model: provider.model ?? "" };
     }
     // Cheap local guard on the output budget: some adapters drop `maxTokens`, so
     // an oversized answer is refused here instead of being parsed.
@@ -3277,7 +3279,7 @@ function apply(ctx, config) {
         });
         parsed = parseExtraction(repaired);
       } catch (error) {
-        return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error" };
+        return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error", provider: provider.kind, model: provider.model ?? "" };
       }
       if (!parsed.ok) {
         return { status: "invalid", error: parsed.error, repaired: true, provider: provider.kind, model: provider.model ?? "" };
@@ -3317,7 +3319,7 @@ function apply(ctx, config) {
           }));
         }
       } catch (error) {
-        return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error" };
+        return { status: "error", error: oneLine(error), errorCode: error?.code ?? "model_error", provider: provider.kind, model: provider.model ?? "" };
       }
       if (candidates.length === 0) {
         // The answer was well formed — every field present, the quote verbatim in
@@ -3739,9 +3741,12 @@ function apply(ctx, config) {
       return { ...result, nextSeq };
     }
     if (Array.isArray(result.errors) && result.errors.length > 0) {
-      // A candidate that could not be written must not be skipped forever: keep
-      // the cursor where it is and retry the range after the first delay.
+      // A candidate that could not be written must not be skipped forever:
+      // either retry the range or park it for a human, never consume it silently.
       const reason = `write_failed: ${result.errors[0]}`;
+      const category = classifyExtractFailure({ error: reason, errorCode: "write_failed" });
+      const attempts = (extractAttempts.get(sessionId) ?? 0) + 1;
+      extractAttempts.set(sessionId, attempts);
       lastExtract = { at: new Date().toISOString(), status: "error", error: reason, sessionId, snapshot };
       logRun(store, sessionId, session, {
         status: "error",
@@ -3751,13 +3756,27 @@ function apply(ctx, config) {
         messages: snapshot.messages,
         chars: snapshot.chars,
         chunks: snapshot.chunks,
+        category,
+        provider: String(result.provider ?? ""),
+        model: String(result.model ?? ""),
+        attempt: attempts,
+        errorCode: "write_failed",
         durationMs: Date.now() - startedAt,
         inputText,
         rejected: sumRejected(result.rejectedDetails),
       });
-      const retryInMs = RETRY_DELAYS_MS[0];
+      // A constraint violation is a property of the answer, not of the moment:
+      // the same write fails again. Park it for a human instead of retrying.
+      const maxAttempts = hasFallback(cfg) ? MAX_EXTRACT_ATTEMPTS : RETRY_DELAYS_MS.length + 1;
+      if (category === EXTRACT_FAILURE.DETERMINISTIC || attempts >= maxAttempts) {
+        extractAttempts.delete(sessionId);
+        extractRetries.delete(sessionId);
+        parkRange(store, sessionId, { text: batchText, refs, nextSeq, reason });
+        return { ...result, error: reason, category, pending: true };
+      }
+      const retryInMs = RETRY_DELAYS_MS[(attempts - 1) % RETRY_DELAYS_MS.length];
       scheduleRetry(session, sessionId, toSeq, retryInMs);
-      return { ...result, error: reason, retryInMs };
+      return { ...result, error: reason, category, attempt: attempts, retryInMs };
     }
     if (result.status === "unconfigured") {
       // No model to ask: keep the range for the next attempt instead of silently
@@ -3779,6 +3798,7 @@ function apply(ctx, config) {
     if (result.status === "error" || result.status === "invalid") {
       const attempts = (extractAttempts.get(sessionId) ?? 0) + 1;
       extractAttempts.set(sessionId, attempts);
+      const category = classifyExtractFailure(result);
       lastExtract = { at: new Date().toISOString(), ...result, sessionId, snapshot, attempt: attempts };
       logRun(store, sessionId, session, {
         status: String(result.status ?? "error"),
@@ -3787,11 +3807,23 @@ function apply(ctx, config) {
         toSeq: snapshot.toSeq,
         chars: snapshot.chars,
         chunks: snapshot.chunks,
+        category,
+        provider: String(result.provider ?? ""),
         model: String(result.model ?? ""),
+        attempt: attempts,
+        errorCode: String(result.errorCode ?? ""),
         durationMs: Date.now() - startedAt,
         inputText,
         rejected: sumRejected(result.rejectedDetails),
       });
+      // Deterministic failures would fail the same way on every attempt: park
+      // the range at once so it stays visible and retryable by a human.
+      if (category === EXTRACT_FAILURE.DETERMINISTIC) {
+        extractAttempts.delete(sessionId);
+        extractRetries.delete(sessionId);
+        parkRange(store, sessionId, { text: batchText, refs, nextSeq, reason: String(result.error ?? result.status) });
+        return { status: "pending", error: result.error ?? result.status, category, attempt: attempts };
+      }
       // A fallback model triples the budget (3 + 3 + 3); without one the old
       // four-call ceiling applies, so an unconfigured install behaves as before.
       const fallbackApplies = hasFallback(cfg);
@@ -3807,13 +3839,7 @@ function apply(ctx, config) {
           clearTimeout(parkedTimer);
           retryTimers.delete(sessionId);
         }
-        store.addPending({
-          rawText: batchText,
-          sourceRefs: refs,
-          reason: `auto_extract_failed: ${result.error ?? result.status}`,
-          privacyClass: "standard",
-        });
-        store.setCursor({ namespace: EXTRACT_NAMESPACE, sessionId, nextSeq, lastOperationKey: null });
+        parkRange(store, sessionId, { text: batchText, refs, nextSeq, reason: String(result.error ?? result.status) });
         return { status: "pending", error: result.error ?? result.status };
       }
       const retryInMs = RETRY_DELAYS_MS[(attempts - 1) % RETRY_DELAYS_MS.length];
@@ -3936,6 +3962,17 @@ function apply(ctx, config) {
   // this the range would only be retried when the user happens to send another
   // message, so an idle session would sit half-consumed forever.
   const retryTimers = new Map(); // sessionId -> timer
+  // Parking is the end of the automatic story for a range: it becomes a visible
+  // pending item and the cursor moves past it, so no timer re-reads it.
+  const parkRange = (store, sessionId, { text, refs, nextSeq, reason }) => {
+    store.addPending({
+      rawText: text,
+      sourceRefs: refs,
+      reason: `auto_extract_failed: ${reason}`,
+      privacyClass: "standard",
+    });
+    store.setCursor({ namespace: EXTRACT_NAMESPACE, sessionId, nextSeq, lastOperationKey: null });
+  };
   const scheduleRetry = (session, sessionId, toSeq, delay) => {
     const previous = retryTimers.get(sessionId);
     if (previous) clearTimeout(previous);

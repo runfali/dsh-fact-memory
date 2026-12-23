@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../index.js";
 import { MemoryStore } from "../src/store.js";
-import { MERGE_SCHEMA, buildExtractPrompt, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, pairTranscript, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
+import { EXTRACT_FAILURE, MERGE_SCHEMA, buildExtractPrompt, classifyExtractFailure, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, pairTranscript, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
 import { callCustomText } from "../src/llm.js";
 import { buildRepairPrompt, EXTRACT_SCHEMA, EXTRACT_SYSTEM } from "../src/autoextract.js";
 
@@ -136,6 +136,16 @@ test("low confidence becomes a proposal candidate, not a fact", () => {
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].pendingOnly, true);
   assert.equal(candidates[0].evidenceLevel, "unverified");
+});
+
+test("a failure is classified by whether asking again can help", () => {
+  assert.equal(
+    classifyExtractFailure({ error: "write_failed: CHECK constraint failed: evidence_level IN ('explicit_user','confirmed_user','observed','unverified')" }),
+    EXTRACT_FAILURE.DETERMINISTIC,
+  );
+  assert.equal(classifyExtractFailure({ error: "timeout" }), EXTRACT_FAILURE.TIMEOUT);
+  assert.equal(classifyExtractFailure({ error: "custom model returned 502: connect-refused ECONNREFUSED" }), EXTRACT_FAILURE.NETWORK);
+  assert.equal(classifyExtractFailure({ error: "disk full" }), EXTRACT_FAILURE.MODEL);
 });
 
 test("a below-bar candidate is proposed, never written with an invalid level", async () => {
@@ -797,6 +807,45 @@ test("a fact in the assistant's report is extracted even when the user only aske
   assert.equal(source?.role, "assistant", "the trail says who actually said it");
   store.close();
   ctx.__dispose();
+});
+
+test("a deterministic write failure is parked, not retried", async () => {
+  const answer = JSON.stringify({ facts: [{ entity: "svc", entityType: "service", predicate: "端口", value: "9901", cardinality: "single", confidence: 0.9, quote: "svc 的端口是 9901" }] });
+  const { ctx, dataDir } = boot({ llm: scriptedLlm([answer]) });
+  const events = [userEvent("m1", "记住：svc 的端口是 9901")];
+  const session = fakeSession(events);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const original = MemoryStore.prototype.writeFact;
+  MemoryStore.prototype.writeFact = () => {
+    throw new Error("CHECK constraint failed: evidence_level IN ('explicit_user','confirmed_user','observed','unverified')");
+  };
+  try {
+    ctx.__sessionEvent(session, turnEnd(1, 1));
+    await until(() => {
+      const store = MemoryStore.open({ dataDir });
+      const advanced = (store.cursor("session", session.id)?.next_seq ?? null) !== null;
+      store.close();
+      return advanced;
+    });
+    const store = MemoryStore.open({ dataDir });
+    const parked = store.pending({ status: "waiting" });
+    assert.equal(parked.length, 1, "the range is parked for a human");
+    assert.match(String(parked[0].reason), /write_failed/);
+    const run = store.extractRuns({ limit: 1 })[0];
+    assert.equal(run.status, "error");
+    assert.equal(run.errorCode, "write_failed");
+    assert.ok(run.model, "an error run names the model that was asked");
+    assert.ok(run.provider, "and its provider");
+    assert.ok(run.attempt >= 1);
+    store.close();
+  } finally {
+    MemoryStore.prototype.writeFact = original;
+    ctx.__dispose();
+  }
 });
 
 test("a quote that spans the question and the answer is filed under the answer", async () => {
