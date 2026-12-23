@@ -502,3 +502,42 @@ test("a locked key row keeps its controls visible but inert", () => {
   const shut = KeyRow({ ...props, locked: true }).props.children[1].props.children;
   assert.deepEqual(shut.map((control) => control.props.disabled), [true, true, true], "a locked row disables typing, save and clear");
 });
+
+/**
+ * The proposal filters are pure functions in the page bundle: a wrong bucket
+ * silently hides a card from the reviewer, which no controller test would see.
+ */
+function liftProposalFilters() {
+  const start = source.indexOf("function proposalSourceOf(");
+  assert.ok(start > 0, "the proposal filter helpers exist");
+  const end = source.indexOf("function ProposalFilters(", start);
+  assert.ok(end > start, "the helpers have an end");
+  const factory = new Function(source.slice(start, end).trim() + "\nreturn { proposalSourceOf, proposalConfidenceBucket, filterProposals, proposalSourceOptions, proposalKindLabel };");
+  return factory();
+}
+
+test("proposal filters narrow by source and confidence without changing the queue", () => {
+  const { proposalConfidenceBucket, filterProposals, proposalSourceOptions, proposalKindLabel } = liftProposalFilters();
+  const items = [
+    { id: "a", kind: "low_confidence", confidence: 0.5 },
+    { id: "b", kind: "low_confidence", confidence: 0.9 },
+    { id: "c", kind: "merge", confidence: null },
+    { id: "d", kind: "audit" },
+  ];
+  const ids = (filter) => filterProposals(items, filter).map((item) => item.id);
+  assert.deepEqual(ids({ source: "all", confidence: "all" }), ["a", "b", "c", "d"]);
+  assert.deepEqual(ids({ source: "low_confidence", confidence: "all" }), ["a", "b"]);
+  assert.deepEqual(ids({ source: "all", confidence: "high" }), ["b"]);
+  assert.deepEqual(ids({ source: "all", confidence: "mid" }), []);
+  assert.deepEqual(ids({ source: "all", confidence: "low" }), ["a"]);
+  // A missing confidence is its own bucket, not "low": the card says 无置信度.
+  assert.deepEqual(ids({ source: "all", confidence: "none" }), ["c", "d"]);
+  assert.deepEqual(proposalSourceOptions(items), [
+    { id: "low_confidence", count: 2 },
+    { id: "merge", count: 1 },
+    { id: "audit", count: 1 },
+  ]);
+  assert.equal(proposalConfidenceBucket({ confidence: 0.6 }), "mid", "the bucket edges are inclusive");
+  // An unknown server-side kind shows its raw id instead of a missing key.
+  assert.equal(proposalKindLabel((key) => key, "brand_new"), "brand_new");
+});

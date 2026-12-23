@@ -22,6 +22,7 @@ const count = (db, sql, ...params) => Number(db.prepare(sql).get(...params)?.n ?
 // The live store can lag the code (a running plugin migrates on its next
 // start), so a newer column is used only when the table already has it.
 const hasColumn = (db, table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
+const hasTable = (db, table) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
 
 const db = openReadOnly(dbPath);
 let report;
@@ -52,6 +53,27 @@ try {
   const vectors = count(db, "SELECT COUNT(*) AS n FROM fact_vectors");
   const vectorGenerations = count(db, "SELECT COUNT(*) AS n FROM (SELECT fingerprint FROM fact_vectors GROUP BY fingerprint)");
   const dbBytes = Number(db.prepare("SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()").get().n);
+  // Search usage is aggregate-only (day counters plus one row per fact ever
+  // returned; no query text, no values). A store that has not run the v20
+  // migration yet simply has no tables to read.
+  const usage = hasTable(db, "search_stats")
+    ? {
+        counters: Object.fromEntries(
+          db
+            .prepare("SELECT name, SUM(value) AS n FROM search_stats WHERE day >= ? GROUP BY name")
+            .all(since.slice(0, 10))
+            .map((row) => [row.name, Number(row.n)]),
+        ),
+        factsHit: count(db, "SELECT COUNT(*) AS n FROM fact_hits"),
+        topFacts: db
+          .prepare(
+            "SELECT h.fact_id, h.hits, h.last_at, e.name AS entity, f.predicate FROM fact_hits h LEFT JOIN facts f ON f.id = h.fact_id LEFT JOIN entities e ON e.id = f.entity_id ORDER BY h.hits DESC, h.last_at DESC LIMIT 5",
+          )
+          .all(),
+      }
+    : null;
+  const searches = usage?.counters.searches ?? 0;
+  const rate = (name) => (searches > 0 ? Math.round(((usage.counters[name] ?? 0) / searches) * 1000) / 1000 : null);
   const previous = readdirSync(outDir).filter((name) => name.endsWith("-weekly-report.json")).sort().at(-1) ?? null;
   const previousReport = previous ? JSON.parse(readFileSync(join(outDir, previous), "utf8")) : null;
   const evalReport = readdirSync(outDir).filter((name) => name.endsWith("-retrieval-eval.json")).sort().at(-1) ?? null;
@@ -72,6 +94,10 @@ try {
     vectorGenerations: { value: vectorGenerations, pass: vectorGenerations <= 1, rule: "<= 1 (old generations are dead weight)" },
     goldenHit5: { value: golden?.hitRate ?? null, pass: golden ? golden.hitRate >= 0.8 : null, rule: ">= 0.8 (latest retrieval eval)" },
     goldenMrr: { value: golden?.mrr ?? null, pass: golden ? golden.mrr >= 0.7 : null, rule: ">= 0.7 (latest retrieval eval)" },
+    searchCalls7d: { value: usage ? searches : null, pass: null, rule: "informational: memory_search calls in 7 days" },
+    searchZeroRate7d: { value: usage ? rate("zero_results") : null, pass: null, rule: "informational: share of searches that returned nothing" },
+    searchDegradedRate7d: { value: usage ? rate("degraded") : null, pass: usage && searches > 0 ? (usage.counters.degraded ?? 0) / searches <= 0.2 : null, rule: "<= 0.2 (a configured channel that failed)" },
+    searchAvgMs7d: { value: usage && searches > 0 ? Math.round((usage.counters.latency_ms ?? 0) / searches) : null, pass: null, rule: "informational: mean latency per memory_search" },
     dbBytes: { value: dbBytes, pass: null, rule: "informational" },
   };
   for (const [key, metric] of Object.entries(metrics)) {
@@ -88,10 +114,11 @@ try {
       stateMultiValueSlots: "the same, restricted to state-like predicate names (状态/结果/版本/耗时/速度)",
       extractRecovered7d: "error runs in the window whose session has a later ok run",
       golden: "tests/fixtures/golden-retrieval.json replayed by scripts/eval-retrieval.mjs",
+      searchUsage: "aggregate counters from memory_search (search_stats) and per-fact hit counts (fact_hits); no query text or values are stored",
     },
     status: Object.values(metrics).some((metric) => metric.pass === false) ? "FAIL" : "PASS",
     metrics,
-    detail: { origin, proposals, dedup, dreams, dreamHeat, errorCodes, extractRuns: runs.length, vectors, previousReport: previous, evalReport },
+    detail: { origin, proposals, dedup, dreams, dreamHeat, errorCodes, extractRuns: runs.length, vectors, search: usage, previousReport: previous, evalReport },
   };
 } finally {
   db.close();
@@ -119,6 +146,13 @@ const lines = [
   `| 去重失败卡死 | ${report.metrics.dedupStuck.value} | ${report.metrics.dedupStuck.value === 0 ? "无积压" : "scripts/dedup-ledger.mjs --rearm --apply 释放可重试的对"} |`,
   "",
   "梦层承接叙事与试错，事实库承接可检索事实，两者分表（dreams / facts），互不写入。",
+  "",
+  "## 检索使用（7 天）",
+  "",
+  report.detail.search
+    ? `- 调用 ${report.metrics.searchCalls7d.value} 次：零结果率 ${report.metrics.searchZeroRate7d.value ?? "-"}、降级率 ${report.metrics.searchDegradedRate7d.value ?? "-"}、平均 ${report.metrics.searchAvgMs7d.value ?? "-"} ms；命中过的事实 ${report.detail.search.factsHit} 条`
+    : "- 本库还没有检索计数：插件尚未在 v20 schema 上运行过。",
+  ...(report.detail.search?.topFacts ?? []).map((row) => `- 最常命中：${row.entity ?? row.fact_id} · ${row.predicate ?? "?"}（${row.hits} 次，最后 ${row.last_at}）`),
   "",
   "## 明细",
   "",

@@ -260,6 +260,28 @@ test("English tool rendering includes localized search evidence labels", async (
   } finally { ctx.__dispose(); }
 });
 
+test("a search records aggregate usage but never the query text", async () => {
+  const { ctx, dataDir } = boot();
+  try {
+    await ctx.__tools.get("memory_write").execute({ entity: "api", predicate: "port", value: "8080", cardinality: "single" });
+    await ctx.__tools.get("memory_search").execute({ query: "api port" });
+    await ctx.__tools.get("memory_search").execute({ query: "zzzqqq" });
+    const store = MemoryStore.open({ dataDir });
+    try {
+      const usage = store.searchUsage();
+      assert.equal(usage.counters.searches, 2);
+      assert.equal(usage.counters.zero_results, 1);
+      assert.equal(usage.facts.length, 1);
+      assert.equal(usage.facts[0].hits, 1);
+      // Counters are keyed by day and name; the query has no column to go in.
+      const columns = store.db.prepare("PRAGMA table_info(search_stats)").all().map((row) => String(row.name));
+      assert.deepEqual(columns, ["day", "name", "value"]);
+    } finally {
+      store.close();
+    }
+  } finally { ctx.__dispose(); }
+});
+
 test("an idempotent replay uses the current output language without rewriting the fact", async () => {
   const { ctx } = boot({ outputLanguage: "zh" });
   try {

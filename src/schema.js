@@ -558,6 +558,24 @@ const DDL_V16 = [
   `CREATE UNIQUE INDEX IF NOT EXISTS fact_intents_open ON fact_intents (entity_id, predicate) WHERE status = 'open'`,
 ];
 
+// v20: what search actually did, as aggregates only. One row per (day, counter)
+// and one row per fact ever returned: no query text, no values, no session, so
+// the table cannot become a second copy of what the user searched for. Both are
+// naturally bounded (days x counters, facts), which is why nothing prunes them.
+const DDL_V20 = [
+  `CREATE TABLE IF NOT EXISTS search_stats (
+     day TEXT NOT NULL,
+     name TEXT NOT NULL,
+     value INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (day, name)
+   )`,
+  `CREATE TABLE IF NOT EXISTS fact_hits (
+     fact_id TEXT PRIMARY KEY,
+     hits INTEGER NOT NULL DEFAULT 0,
+     last_at TEXT NOT NULL
+   )`,
+];
+
 const DROP = [
   "DROP TABLE IF EXISTS dedup_judgements",
   "DROP TABLE IF EXISTS dedup_runs",
@@ -1007,6 +1025,24 @@ const MIGRATIONS = {
       addColumnIfMissing(db, "extract_runs", "error_code", "TEXT NOT NULL DEFAULT ''");
       db.exec("PRAGMA user_version = 18");
       db.prepare("UPDATE store_meta SET schema_version = 18, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
+  // v20: search usage counters (DDL_V20). New tables only, so an older build
+  // simply does not read them.
+  19: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const statement of DDL_V20) db.exec(statement);
+      db.exec("PRAGMA user_version = 20");
+      db.prepare("UPDATE store_meta SET schema_version = 20, updated_at = ?").run(nowIso());
       db.exec("COMMIT");
     } catch (error) {
       try {

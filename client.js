@@ -2339,6 +2339,10 @@ window.__ModuleLoader__.load({
       ".FM_pgEdgeRow{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;padding:7px 11px;background:var(--dsw-alias-bg-layer-1)}" +
       ".FM_pgNodeName{font-weight:500;color:var(--dsw-alias-label-primary)}" +
       ".FM_pgEdgeCount{font-size:11px;color:var(--dsw-alias-label-tertiary)}" +
+      ".FM_pgFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary)}" +
+      ".FM_pgFilterCount{font-size:11px;color:var(--dsw-alias-label-tertiary)}" +
+      ".FM_pgFilterSelect{font:inherit;font-size:12px;padding:4px 7px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}" +
+      ".FM_pgFilterEmpty{font-size:11px;color:var(--dsw-alias-label-tertiary)}" +
       ".FM_pgCards{display:flex;flex-direction:column;gap:10px}" +
       ".FM_pgCard{border:1px solid var(--dsw-alias-border-l2);border-radius:12px;padding:14px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:9px}" +
       ".FM_pgCardDanger{border-color:rgba(220,80,80,.35)}" +
@@ -2792,6 +2796,17 @@ window.__ModuleLoader__.load({
       "page.facts.emptyIntro": "记忆只在值得跨会话保留时写入，第一条可以从下面这句开始。",
       "page.proposals.empty": "没有待审提案",
       "page.proposals.emptyHint": "推断出来的事实与低置信度的写入会先进入这里，确认之后才进事实库。",
+  "page.proposals.showing": "显示 {shown} / {total} 条",
+  "page.proposals.filterSource": "按来源筛选",
+  "page.proposals.filterAllSources": "全部来源",
+  "page.proposals.filterConfidence": "按置信度筛选",
+  "page.proposals.confidence.all": "全部置信度",
+  "page.proposals.confidence.high": "置信度 ≥ 80%",
+  "page.proposals.confidence.mid": "置信度 60–80%",
+  "page.proposals.confidence.low": "置信度 < 60%",
+  "page.proposals.confidence.none": "无置信度",
+  "page.proposals.filterReset": "清除筛选",
+  "page.proposals.noMatchHint": "没有符合筛选条件的提案。",
       "page.conflicts.empty": "没有待裁决的冲突",
       "page.conflicts.emptyHint": "同一槽位出现两个可信度相近的值时会在这里让你裁决。",
       "page.graph.entityPlaceholder": "输入主体名，例如 api、user、dsh-fact-memory",
@@ -3125,6 +3140,17 @@ window.__ModuleLoader__.load({
       "page.facts.emptyIntro": "Nothing is stored unless it will still hold next session; the first one can start below.",
       "page.proposals.empty": "Nothing to review",
       "page.proposals.emptyHint": "Inferred facts and low-confidence writes queue here until you confirm them.",
+  "page.proposals.showing": "Showing {shown} of {total}",
+  "page.proposals.filterSource": "Filter by source",
+  "page.proposals.filterAllSources": "All sources",
+  "page.proposals.filterConfidence": "Filter by confidence",
+  "page.proposals.confidence.all": "Any confidence",
+  "page.proposals.confidence.high": "Confidence ≥ 80%",
+  "page.proposals.confidence.mid": "Confidence 60–80%",
+  "page.proposals.confidence.low": "Confidence < 60%",
+  "page.proposals.confidence.none": "No confidence",
+  "page.proposals.filterReset": "Clear filters",
+  "page.proposals.noMatchHint": "No proposal matches these filters.",
       "page.conflicts.empty": "No conflicts",
       "page.conflicts.emptyHint": "When two equally credible values hit one slot, the decision lands here.",
       "page.graph.entityPlaceholder": "Entity name, e.g. api, user, dsh-fact-memory",
@@ -3283,6 +3309,8 @@ window.__ModuleLoader__.load({
         recentSearches: [],
         detail: null,
         proposals: { loading: false, items: [], error: null },
+        // Pure view state: a refresh keeps the filter, a wipe does not care.
+        proposalFilter: { source: "all", confidence: "all" },
         conflicts: { loading: false, groups: [], error: null },
         graph: { entity: "", view: "current", loading: false, data: null, error: null },
         queue: { loading: false, data: null, error: null, auto: 0, retry: null, expanded: { id: "", loading: false, data: null, error: null, shown: RUN_TEXT_CHUNK } },
@@ -4255,6 +4283,10 @@ window.__ModuleLoader__.load({
         pruneProposal,
         markReviewSeen,
           rejectProposal,
+          setProposalFilter: (key, value) => {
+            const current = store.getSnapshot().proposalFilter ?? { source: "all", confidence: "all" };
+            patch({ proposalFilter: key === "reset" ? { source: "all", confidence: "all" } : { ...current, [key]: value } });
+          },
           resolveConflict,
           setGraphEntity,
           setGraphView,
@@ -8002,12 +8034,91 @@ window.__ModuleLoader__.load({
         ],
       });
     }
+    // Review filters: the queue is capped at 50 rows, and a filter changes what
+    // is shown, never what is waiting. Source is the proposal kind; confidence is
+    // the same number the card prints.
+    function proposalSourceOf(proposal) {
+      return String(proposal?.kind ?? "unknown");
+    }
+
+    function proposalConfidenceBucket(proposal) {
+      const value = proposal?.confidence;
+      if (value === null || value === undefined || !Number.isFinite(Number(value))) return "none";
+      const score = Number(value);
+      return score >= 0.8 ? "high" : score >= 0.6 ? "mid" : "low";
+    }
+
+    function filterProposals(items, filter) {
+      const source = filter?.source ?? "all";
+      const confidence = filter?.confidence ?? "all";
+      return (Array.isArray(items) ? items : []).filter(
+        (item) =>
+          (source === "all" || proposalSourceOf(item) === source) &&
+          (confidence === "all" || proposalConfidenceBucket(item) === confidence),
+      );
+    }
+
+    function proposalSourceOptions(items) {
+      const counts = new Map();
+      for (const item of items ?? []) {
+        const key = proposalSourceOf(item);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([id, count]) => ({ id, count }));
+    }
+
+    function proposalKindLabel(t, kind) {
+      const key = `page.proposalKind.${kind}`;
+      const label = t(key);
+      // An unknown kind (a new server-side class) shows its raw id instead of
+      // a translation key, which reads like a bug.
+      return label === key ? kind : label;
+    }
+
+    function ProposalFilters({ items, filter, t, onChange }) {
+      const sources = proposalSourceOptions(items);
+      const shown = filterProposals(items, filter).length;
+      const active = (filter?.source ?? "all") !== "all" || (filter?.confidence ?? "all") !== "all";
+      return jsxs("div", {
+        className: "FM_pgFilters",
+        children: [
+          jsx("span", { className: "FM_pgFilterCount", children: t("page.proposals.showing", { shown, total: items.length }) }),
+          jsx("select", {
+            className: "FM_pgFilterSelect",
+            value: filter?.source ?? "all",
+            "aria-label": t("page.proposals.filterSource"),
+            onChange: (event) => onChange("source", event.target.value),
+            children: [
+              jsx("option", { value: "all", children: t("page.proposals.filterAllSources") }, "all"),
+              ...sources.map((source) =>
+                jsx("option", { value: source.id, children: `${proposalKindLabel(t, source.id)} (${source.count})` }, source.id),
+              ),
+            ],
+          }),
+          jsx("select", {
+            className: "FM_pgFilterSelect",
+            value: filter?.confidence ?? "all",
+            "aria-label": t("page.proposals.filterConfidence"),
+            onChange: (event) => onChange("confidence", event.target.value),
+            children: ["all", "high", "mid", "low", "none"].map((bucket) =>
+              jsx("option", { value: bucket, children: t(`page.proposals.confidence.${bucket}`) }, bucket),
+            ),
+          }),
+          active
+            ? jsx("button", { type: "button", className: "FM_pgGhost", onClick: () => onChange("reset", null), children: t("page.proposals.filterReset") })
+            : null,
+          shown === 0 ? jsx("span", { className: "FM_pgFilterEmpty", children: t("page.proposals.noMatchHint") }) : null,
+        ],
+      });
+    }
+
     function MemoryPage(props) {
       const state = props.useMemoryPage((snapshot) => snapshot);
       const { t, actions } = props;
       const status = state.status;
       const zone = status?.storeTimezone || undefined;
       const stats = status?.stats || {};
+      const visibleProposals = filterProposals(state.proposals.items, state.proposalFilter);
       const tabs = [
         { id: "facts", label: t("page.tab.facts"), count: stats.facts ?? 0 },
         // The two sinks are read-only lists here: work reports accumulate, errands
@@ -8469,7 +8580,9 @@ window.__ModuleLoader__.load({
                       ? jsx(EmptyState, { icon: "spark", title: t("page.proposals.empty"), hint: t("page.proposals.emptyHint") })
                       : jsx("div", {
                           className: "FM_pgCards",
-                          children: state.proposals.items.map((proposal) =>
+                          children: [
+                            jsx(ProposalFilters, { items: state.proposals.items, filter: state.proposalFilter, t, onChange: actions.setProposalFilter }),
+                            ...visibleProposals.map((proposal) =>
                             jsxs(
                               "article",
                               {
@@ -8521,7 +8634,8 @@ window.__ModuleLoader__.load({
                               proposal.id,
                             ),
                           ),
-                        })
+                        ],
+                      })
                     : null,
                   state.tab === "conflicts"
                     ? state.conflicts.error && state.conflicts.groups.length === 0

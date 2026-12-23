@@ -1691,12 +1691,29 @@ function apply(ctx, config) {
         // outage.
         const requested = Number(args?.limit ?? cfg.searchLimit ?? 5);
         const wanted = Number.isFinite(requested) ? Math.min(10, Math.max(1, Math.trunc(requested))) : 5;
+        const startedAt = Date.now();
         const rawProviders = providersOf(cfg);
         const providers = {
           embedding: await withKey(rawProviders.embedding),
           rerank: await withKey(rawProviders.rerank),
         };
         const deadline = Number(cfg.queryTimeoutMs ?? 2500);
+        // Aggregates only (no query text, no values): the counters answer "is
+        // search used, does it find anything, how slow is it" and must never
+        // turn a search into a failure of its own.
+        const recordUsage = (outcome) => {
+          try {
+            handle.store.recordSearch({
+              results: outcome?.items?.length ?? 0,
+              latencyMs: Date.now() - startedAt,
+              degraded: outcome?.degraded ?? ["search_failed"],
+              paths: outcome?.paths ?? null,
+              hitIds: (outcome?.items ?? []).map((fact) => fact.id),
+            });
+          } catch {
+            /* best effort: the search itself already reports a broken store */
+          }
+        };
         let result;
         try {
           result = await search(handle.store, {
@@ -1712,6 +1729,7 @@ function apply(ctx, config) {
             signal: typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(Math.max(deadline + 200, 500)) : undefined,
           });
         } catch (error) {
+          recordUsage(null);
           // A broken index or a provider that throws must read as "unavailable",
           // not as a failed tool call the model has to interpret.
           return {
@@ -1722,6 +1740,7 @@ function apply(ctx, config) {
             degraded: ["search_failed"],
           };
         }
+        recordUsage(result);
         if (result.items.length === 0) {
           return {
             outcome: "not_found",

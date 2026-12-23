@@ -35,7 +35,7 @@ const fact = (overrides = {}) => ({
 test("creates schema generation 3 and reports its identity", () => {
   const { store } = freshStore();
   const meta = store.meta;
-  assert.equal(meta.schemaVersion, 19);
+  assert.equal(meta.schemaVersion, 20);
   assert.match(meta.storeId, /[0-9a-f-]{36}/);
   assert.equal(meta.generation, 0);
   assert.equal(store.integrity().ok, true);
@@ -113,7 +113,7 @@ test("a duplicate does not close a conflict group that holds stronger evidence",
   store.close();
 });
 
-test("a v15 store upgrades to 17 with the grading columns, approval, gate tables and a snapshot", () => {
+test("a v15 store upgrades to the current schema with the grading columns, approval, gate tables and a snapshot", () => {
   const { store, dir } = freshStore();
   const written = store.writeFact({ ...fact(), evidenceLevel: "observed" });
   // Recreate the shape 0.10.2 left behind: no grading columns, no gate tables.
@@ -126,7 +126,7 @@ test("a v15 store upgrades to 17 with the grading columns, approval, gate tables
   store.close();
 
   const reopened = MemoryStore.open({ dataDir: dir });
-  assert.equal(reopened.meta.schemaVersion, 19);
+  assert.equal(reopened.meta.schemaVersion, 20);
   const tables = reopened.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name));
   for (const table of ["fact_events", "fact_intents"]) assert.ok(tables.includes(table), table + " is missing");
   // A row written before the upgrade keeps its value and reads as ungraded:
@@ -284,7 +284,7 @@ test("a generation 1 store migrates to the current schema in place, keeping its 
   store.close();
 
   const migrated = MemoryStore.open({ dataDir: dir });
-  assert.equal(migrated.meta.schemaVersion, 19);
+  assert.equal(migrated.meta.schemaVersion, 20);
   assert.equal(migrated.stats().active, 1);
   const tables = migrated.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('proposals','fact_vectors','calibrations')")
@@ -388,6 +388,34 @@ test("wipe clears the vector projection along with the facts", () => {
   assert.equal(result.cleared.fact_vectors, 1);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM fact_vectors").get().n, 0, "a stale vector must not survive the wipe");
   store.close();
+});
+
+test("search usage keeps aggregate counters and per-fact hits", () => {
+  const { store } = freshStore();
+  try {
+    store.recordSearch({ at: "2026-12-01T10:00:00.000Z", results: 2, latencyMs: 12, paths: { vectorUsed: true, rerankUsed: false }, hitIds: ["f1", "f2"] });
+    store.recordSearch({ at: "2026-12-01T11:00:00.000Z", results: 0, latencyMs: 8, degraded: ["vector_timeout"], hitIds: [] });
+    store.recordSearch({ at: "2026-12-02T09:00:00.000Z", results: 1, latencyMs: 30, paths: { vectorUsed: false, rerankUsed: true }, hitIds: ["f1", "f1"] });
+    const usage = store.searchUsage({ days: 7, at: "2026-12-03T00:00:00.000Z" });
+    assert.equal(usage.counters.searches, 3);
+    assert.equal(usage.counters.results, 3);
+    assert.equal(usage.counters.zero_results, 1);
+    assert.equal(usage.counters.degraded, 1);
+    assert.equal(usage.counters.vector_used, 1);
+    assert.equal(usage.counters.rerank_used, 1);
+    assert.equal(usage.counters.latency_ms, 50);
+    // One row per fact, not per hit: the count lives in the row.
+    assert.equal(usage.facts.length, 2);
+    assert.equal(usage.facts[0].fact_id, "f1");
+    assert.equal(usage.facts[0].hits, 2);
+    // A one-day window keeps only the newer day.
+    assert.equal(store.searchUsage({ days: 1, at: "2026-12-03T00:00:00.000Z" }).counters.searches, 1);
+    // Privacy by shape: there is nowhere to put a query or a value.
+    const columns = store.db.prepare("PRAGMA table_info(search_stats)").all().map((row) => String(row.name));
+    assert.deepEqual(columns, ["day", "name", "value"]);
+  } finally {
+    store.close();
+  }
 });
 
 test("a run keeps the text it read and what it refused, bounded", () => {

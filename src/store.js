@@ -2009,6 +2009,10 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       "review_state",
       "dedup_runs",
       "dedup_judgements",
+      // Usage counters describe the library being cleared: a hit count for a fact
+      // that no longer exists would be a stale ledger of its own.
+      "search_stats",
+      "fact_hits",
       // The dream layer is content the user asked to clear, so it goes with the
       // facts. `dream_runs` goes too: a "last run" row that outlives its own feed is
       // exactly the stale-ledger problem the comment above describes.
@@ -2845,6 +2849,47 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         cursorId: Number(row.cursor_id),
         durationMs: Number(row.duration_ms),
       }));
+  }
+
+  // ── usage metrics ──────────────────────────────────────────────────────
+  /**
+   * Record one search as aggregates only: no query text, no values, no
+   * session. `search_stats` keeps one row per (day, counter) and `fact_hits`
+   * one row per fact ever returned, so both stay bounded by use and by library
+   * size. This is observability, not a fact write: it bumps no generation.
+   */
+  recordSearch({ at = nowIso(), results = 0, latencyMs = 0, degraded = [], paths = null, hitIds = [] } = {}) {
+    const day = String(at).slice(0, 10);
+    const bump = this.db.prepare(
+      "INSERT INTO search_stats (day, name, value) VALUES (?, ?, ?) ON CONFLICT(day, name) DO UPDATE SET value = value + excluded.value",
+    );
+    const hit = this.db.prepare(
+      "INSERT INTO fact_hits (fact_id, hits, last_at) VALUES (?, 1, ?) ON CONFLICT(fact_id) DO UPDATE SET hits = hits + 1, last_at = excluded.last_at",
+    );
+    this.tx(() => {
+      bump.run(day, "searches", 1);
+      bump.run(day, "results", Math.max(0, Number(results) || 0));
+      bump.run(day, "latency_ms", Math.max(0, Math.round(Number(latencyMs) || 0)));
+      if (Number(results) === 0) bump.run(day, "zero_results", 1);
+      if (Array.isArray(degraded) && degraded.length > 0) bump.run(day, "degraded", 1);
+      if (paths?.vectorUsed) bump.run(day, "vector_used", 1);
+      if (paths?.rerankUsed) bump.run(day, "rerank_used", 1);
+      for (const id of new Set((hitIds ?? []).map(String))) if (id !== "") hit.run(id, at);
+    });
+  }
+
+  /** The last `days` UTC days of search aggregates, summed per counter, plus the busiest facts. */
+  searchUsage({ days = 7, at = nowIso(), hitLimit = 10 } = {}) {
+    const since = new Date(Date.parse(at) - Math.max(1, days) * 86400000).toISOString().slice(0, 10);
+    const counters = Object.fromEntries(
+      this.db
+        .prepare("SELECT name, SUM(value) AS value FROM search_stats WHERE day >= ? GROUP BY name")
+        .all(since)
+        .map((row) => [row.name, Number(row.value)]),
+    );
+    const byDay = this.db.prepare("SELECT day, name, value FROM search_stats WHERE day >= ? ORDER BY day, name").all(since);
+    const facts = this.db.prepare("SELECT fact_id, hits, last_at FROM fact_hits ORDER BY hits DESC, last_at DESC LIMIT ?").all(hitLimit);
+    return { since, days, counters, byDay, facts };
   }
 
   stats() {
