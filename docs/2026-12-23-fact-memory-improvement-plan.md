@@ -57,7 +57,7 @@
 
 **完成证据（2026-12-23）**：src/autoextract.js 抽取提示词/schema 增加 kind（durable_fact/state/event），state 强制 cardinality=single；index.js 的 applyCandidates 将 event 直接写入 fact_events（敏感值仍走 facts 隐私通道），state 走单值槽自动 supersede。新增纯函数测试与端到端测试（durable 入库、state 二次抽取替换旧值并保留 superseded 历史、event 只进事件表）；node --test tests/autoextract.test.js 82 pass / 0 fail。存量库行为由 P0-2 迁移脚本处理。
 
-### [ ] P0-2 状态类事实单值化 + 自动 supersede（代码/迁移脚本已完成；生产存量清理待发哥确认）
+### [x] P0-2 状态类事实单值化 + 自动 supersede（代码、迁移脚本与生产存量清理已完成）
 
 **证据**：357 个槽位多 active（1109 条）；dsh-fact-memory「版本号」12 条、「测试结果」11 条；Basalt-Ada「运行状态」10 条；store.js:565–690 仅 single 槽走 supersede；audit 明确不做过期猜测。
 
@@ -70,9 +70,9 @@
 **涉及文件**：src/store.js、src/autoextract.js、index.js、src/consolidate.js、新增 scripts/ dry-run 脚本、tests/
 **验收**：状态类槽位多 active 数降为 0（或白名单多值例外有说明）；「当前版本号」类检索返回最新值、旧版本仍可查历史；清理前后库备份可恢复；单测覆盖 single/supersede/历史读取。
 
-**完成证据（2026-12-23，代码阶段）**：新增 `src/state.js` 最小状态谓词族与 newest-first keeper 选择；`src/store.js` 的 `writeFact` 对状态谓词或 kind=state 强制单值槽，写入前把存量 unknown/multi active 状态行折叠为一条当前 single 行（其余置 superseded、superseded_by、valid_to，保留历史）；`index.js` 把抽取 kind 传给 store。新增 `scripts/migrate-state-slots.mjs`（默认只读 dry-run，`--apply` 先 VACUUM INTO 备份再事务迁移，含报告 JSON/MD；布尔参数 --apply 已修复）。dry-run 报告：`docs/reports/2026-12-23-state-slots-dryrun.{json,md}`，当前 live 库 153 个多值状态槽、353 条旧行待归档（如 dsh-fact-memory 版本号保留最新快照 npm 0.13.7，归档 0.13.6 及更早；非状态 durable 事实不动）。临时库已验证 dry-run 字节不变、apply 后旧行 superseded、新 keeper single、备份可读回迁移前 2 条 active。单测 `tests/state.test.js` 与 store 回归全绿。**生产库尚未执行 --apply，待发哥确认后执行。**
+**完成证据（2026-12-23，代码阶段）**：新增 `src/state.js` 最小状态谓词族与 newest-first keeper 选择；`src/store.js` 的 `writeFact` 对状态谓词或 kind=state 强制单值槽，写入前把存量 unknown/multi active 状态行折叠为一条当前 single 行（其余置 superseded、superseded_by、valid_to，保留历史）；`index.js` 把抽取 kind 传给 store。新增 `scripts/migrate-state-slots.mjs`（默认只读 dry-run，`--apply` 先 VACUUM INTO 备份再事务迁移，含报告 JSON/MD；布尔参数 --apply 已修复）。dry-run 报告：`docs/reports/2026-12-23-state-slots-dryrun.{json,md}`，当前 live 库 153 个多值状态槽、353 条旧行待归档（如 dsh-fact-memory 版本号保留最新快照 npm 0.13.7，归档 0.13.6 及更早；非状态 durable 事实不动）。临时库已验证 dry-run 字节不变、apply 后旧行 superseded、新 keeper single、备份可读回迁移前 2 条 active。单测 `tests/state.test.js` 与 store 回归全绿。**生产库已执行 --apply（2026-12-23，发哥确认）：** 备份 `C:/Users/Doctor/.dsh/fact-memory/backups/memory.state-cleanup.2026-12-23T093753986Z.sqlite3`，153 个槽位共 354 条旧 active 行置为 superseded，active 事实 5254→4900；执行后再次 dry-run 显示 multiStateSlots 0、rowsToSupersede 0。报告 `docs/reports/2026-12-23-state-slots-apply.{json,md}`。
 
-### [ ] P0-3 证据来源（origin）与采纳状态（approval）拆开（代码/测试/dry-run 完成；生产存量回填待发哥确认）
+### [x] P0-3 证据来源（origin）与采纳状态（approval）拆开（代码、测试与生产存量回填已完成）
 
 **证据**：proposals.js:360 采纳后统一写 confirmed_user、confidence=1、evidence_kind=null，检索渲染 retrieve.js:282–291 显示 [用户]；739 条低置信提案被采纳，729 条变 confirmed_user；有的原置信度 0.6–0.8、原因为「模型推断，待用户确认」。例：「cordis.patch.yml 生效方式: 热生效，无需重启 DSH」原为 0.9 模型推断，现显示 [用户]。当前 active confirmed_user 657 条。
 
@@ -84,7 +84,7 @@
 **涉及文件**：src/proposals.js、src/store.js、src/retrieve.js、src/evidence.js、src/schema.js（迁移）、client.js（展示）、测试
 **验收**：采纳一条模型推断提案后，检索仍显示「推断·已采纳」而非用户；原用户陈述不受影响；回填脚本可重复运行且幂等；测试覆盖。
 
-**完成证据（2026-12-23，代码阶段）**：schema v17 为 facts 增加 `approval`（'' / proposal_accepted）；`applyProposal` 按提案证据保留 origin（旧 model_inference/low_confidence 视为 assistant_asserted，新增 originKind 可保留 user_stated/tool_observed），保留原置信度，并写 approval=proposal_accepted；手动编辑写 user_stated。`retrieve.js` 标签改为 [用户陈述]/[工具实测]/[助手推断]/[推断·已采纳]（英文同步），目录 trusted 只计真实 user_stated 或未采纳的历史显式用户行；`client.js` 同步词条并展示「提案已采纳」。新增 `scripts/backfill-proposal-origin.mjs`（默认只读 dry-run；--apply 先 VACUUM INTO 备份再事务回填、校验字节不变与 integrity_check）。live 只读 dry-run：确认扫描 718 条（active 660 / expired 33 / superseded 25），全部有已采纳提案链接，回填后 715 条 assistant_asserted + observed、3 条 user_stated + explicit_user，661 条置信度恢复为提案原值；报告 `docs/reports/2026-12-23-proposal-origin-dryrun.{json,md}`。临时库集成测试验证 dry-run 不改字节、--apply 保留备份与来源/置信度、重跑幂等；全量测试 518 pass / 0 fail。**生产库尚未执行 --apply，待发哥确认后执行。**
+**完成证据（2026-12-23，代码阶段）**：schema v17 为 facts 增加 `approval`（'' / proposal_accepted）；`applyProposal` 按提案证据保留 origin（旧 model_inference/low_confidence 视为 assistant_asserted，新增 originKind 可保留 user_stated/tool_observed），保留原置信度，并写 approval=proposal_accepted；手动编辑写 user_stated。`retrieve.js` 标签改为 [用户陈述]/[工具实测]/[助手推断]/[推断·已采纳]（英文同步），目录 trusted 只计真实 user_stated 或未采纳的历史显式用户行；`client.js` 同步词条并展示「提案已采纳」。新增 `scripts/backfill-proposal-origin.mjs`（默认只读 dry-run；--apply 先 VACUUM INTO 备份再事务回填、校验字节不变与 integrity_check）。live 只读 dry-run：确认扫描 718 条（active 660 / expired 33 / superseded 25），全部有已采纳提案链接，回填后 715 条 assistant_asserted + observed、3 条 user_stated + explicit_user，661 条置信度恢复为提案原值；报告 `docs/reports/2026-12-23-proposal-origin-dryrun.{json,md}`。临时库集成测试验证 dry-run 不改字节、--apply 保留备份与来源/置信度、重跑幂等；全量测试 518 pass / 0 fail。**生产库已执行 --apply（2026-12-23，发哥确认）：** 备份 `C:/Users/Doctor/.dsh/fact-memory/backups/memory.proposal-origin.2026-12-23T093846431Z.sqlite3`，回填 719 行（716 observed / 3 explicit_user；705 low_confidence + 14 low_confidence+merge）。生产库当时仍是 schema v16，脚本在备份后按迁移 16 的同一 DDL 补 `approval` 列、但不提升 user_version，因此运行中的旧插件进程继续按 v16 工作（新插件启动时迁移会幂等跳过）。重跑 dry-run 为 toBackfill 0；报告 `docs/reports/2026-12-23-proposal-origin-apply.{json,md}`。
 
 ### [x] P0-4 修复 evidence_level CHECK 约束写入失败
 

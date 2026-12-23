@@ -128,11 +128,16 @@ let facts;
 let plan;
 let skippedNoProposal;
 let scanned;
+let needsApprovalColumn = false;
 try {
   if (readonly) db.exec("PRAGMA query_only = ON");
   const columns = db.prepare("PRAGMA table_info(facts)").all().map((col) => col.name);
   const hasApproval = columns.includes("approval");
-  if (apply && !hasApproval) throw new Error("facts.approval is missing: let the plugin migrate to schema v17 before --apply");
+  // A v16 store may still be served by the running (old) plugin process. --apply
+  // adds the v17 column exactly as migration 16 would, but leaves user_version
+  // alone: the old process keeps reading schema 16, and the plugin migrates it
+  // on its next start (addColumnIfMissing makes that a no-op).
+  needsApprovalColumn = apply && !hasApproval;
   const factsSql = `SELECT f.id, f.predicate, f.value_text, f.status, f.evidence_kind, f.evidence_level,
          ${hasApproval ? "f.approval" : "'' AS approval"}, f.confidence, e.name AS entity_name
     FROM facts f JOIN entities e ON e.id = f.entity_id
@@ -173,6 +178,9 @@ if (apply) {
   }
   const writer = new DatabaseSync(dbPath);
   try {
+    if (needsApprovalColumn) {
+      writer.exec("ALTER TABLE facts ADD COLUMN approval TEXT NOT NULL DEFAULT '' CHECK (approval IN ('','proposal_accepted'))");
+    }
     writer.exec("BEGIN IMMEDIATE");
     try {
       const at = nowIso();
