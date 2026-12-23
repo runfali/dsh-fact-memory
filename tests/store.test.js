@@ -35,7 +35,7 @@ const fact = (overrides = {}) => ({
 test("creates schema generation 3 and reports its identity", () => {
   const { store } = freshStore();
   const meta = store.meta;
-  assert.equal(meta.schemaVersion, 18);
+  assert.equal(meta.schemaVersion, 19);
   assert.match(meta.storeId, /[0-9a-f-]{36}/);
   assert.equal(meta.generation, 0);
   assert.equal(store.integrity().ok, true);
@@ -126,7 +126,7 @@ test("a v15 store upgrades to 17 with the grading columns, approval, gate tables
   store.close();
 
   const reopened = MemoryStore.open({ dataDir: dir });
-  assert.equal(reopened.meta.schemaVersion, 18);
+  assert.equal(reopened.meta.schemaVersion, 19);
   const tables = reopened.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name));
   for (const table of ["fact_events", "fact_intents"]) assert.ok(tables.includes(table), table + " is missing");
   // A row written before the upgrade keeps its value and reads as ungraded:
@@ -284,7 +284,7 @@ test("a generation 1 store migrates to the current schema in place, keeping its 
   store.close();
 
   const migrated = MemoryStore.open({ dataDir: dir });
-  assert.equal(migrated.meta.schemaVersion, 18);
+  assert.equal(migrated.meta.schemaVersion, 19);
   assert.equal(migrated.stats().active, 1);
   const tables = migrated.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('proposals','fact_vectors','calibrations')")

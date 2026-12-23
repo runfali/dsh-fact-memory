@@ -960,6 +960,42 @@ const MIGRATIONS = {
       throw error;
     }
   },
+  // v19: vectors move from Float64 to Float32 (half the bytes, same ranking).
+  // The conversion is here, inside the one transaction that also raises the
+  // version, so a reader never sees a mix of widths: the fingerprint is a hash
+  // of the provider config, not of the storage, so it stays valid.
+  18: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const rows = db.prepare("SELECT fact_id, fingerprint, vector FROM fact_vectors").all();
+      const update = db.prepare("UPDATE fact_vectors SET vector = ? WHERE fact_id = ? AND fingerprint = ?");
+      for (const row of rows) {
+        const bytes = Buffer.from(row.vector);
+        const wide = new Float64Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 8);
+        update.run(Buffer.from(Float32Array.from(wide).buffer), row.fact_id, row.fingerprint);
+      }
+      db.exec("PRAGMA user_version = 19");
+      db.prepare("UPDATE store_meta SET schema_version = 19, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+      // Free pages from the narrower blobs stay on the freelist otherwise; the
+      // file is rewritten once so the saving is real on disk. A vacuum that
+      // fails costs nothing - the data is already migrated.
+      if (rows.length > 0) {
+        try {
+          db.exec("VACUUM");
+        } catch {
+          /* the space stays reclaimable on the next vacuum */
+        }
+      }
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
   // v18: a failed pass must be diagnosable after the fact. Without provider and
   // attempt an error row could not tell a host timeout from a custom 502, nor a
   // first try from the last one before the range was parked.

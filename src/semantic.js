@@ -112,13 +112,17 @@ export function cosine(left, right) {
   return sum;
 }
 
+// Float32 is exact enough for a 1024-dim cosine (the score moves by ~1e-7) and
+// halves the dominant table: 44 MB of Float64 was 65% of the whole database.
 export function vectorToBlob(vector) {
-  return Buffer.from(Float64Array.from(vector).buffer);
+  return Buffer.from(Float32Array.from(vector).buffer);
 }
 
 export function blobToVector(blob) {
-  const bytes = Buffer.from(blob);
-  return Array.from(new Float64Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 8));
+  // Copy into an owned buffer first: a SQLite blob can sit at any byte offset,
+  // and a Float32Array view requires a 4-byte-aligned one.
+  const bytes = new Uint8Array(Buffer.from(blob));
+  return Array.from(new Float32Array(bytes.buffer, 0, bytes.byteLength / 4));
 }
 
 /** Embed one batch. Returns unit-length vectors in input order or throws. */
