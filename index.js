@@ -1138,7 +1138,7 @@ function apply(ctx, config) {
         order: 40,
         required: true,
         interpolate: false,
-        text: () => {
+        text: (assembly) => {
           const cfg = live();
           if (cfg.enabled === false) return "";
           if (cfg.injectDirectory === false) return "";
@@ -1153,6 +1153,9 @@ function apply(ctx, config) {
           }
           try {
             return buildDirectory(handle.store, {
+              // Facts written in this conversation are scoped to its session;
+              // the directory is assembled per session, so it may show them.
+              sessionId: assembly?.agent?.session?.id ?? null,
               tokenBudget: Number(cfg.directoryBudget ?? 800),
               maxPredicates: Number(cfg.directoryMaxPredicates ?? 4),
               footerNames: Number(cfg.directoryFooterNames ?? 5),

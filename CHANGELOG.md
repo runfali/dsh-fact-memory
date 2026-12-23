@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Directory ordering: entries are now classed as user-stated (40% of the slots), recently active (30%) or busy projects (the rest), ranked by trust, recency and fact count, and round-robined in that display order so one class cannot own the first lines; the current session's own `session:<id>` facts are included too. No long-tail rotation, because the directory is part of the prompt prefix and rotating it would break the cache every turn - the footer already names the hidden high-signal subjects.
 - Retrieval evaluation: a 52-query golden set (`tests/fixtures/golden-retrieval.json`) and `scripts/eval-retrieval.mjs` (`npm run eval:retrieval`) replay it against a snapshot of the real library and report hit/recall/precision/MRR, current-value accuracy, negative pass rate and latency. Baseline: hit@5 0.826, MRR 0.783, current-value 0.579, negatives 1.0, ~8.5 ms average; Chinese queries hit 0.972 while English ones only 0.300, the gap the vector channel has to close.
 - Retrieval evaluation: with the real SiliconFlow embedding + rerank providers configured, hit@5 rises to 0.957 and MRR to 0.928 (from 0.826 / 0.783 lexical). The reranker cannot be calibrated to the documented 95% precision / 80% recall bar on 1040 scored pairs (P≥0.95 caps recall at 0.46), so no calibration record is written and reranking keeps ordering-only.
 

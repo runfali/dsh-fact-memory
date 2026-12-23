@@ -140,6 +140,49 @@ test("the search tail survives a tight budget even when footer names are long", 
   }
 });
 
+test("the directory gives user-stated, hot and recent subjects each a turn", () => {
+  const store = MemoryStore.open({ dataDir: tempDir() });
+  try {
+    const old = "2026-11-01T00:00:00.000Z";
+    const fresh = new Date().toISOString();
+    store.writeFact({
+      entity: { name: "用户偏好", type: "service" }, predicate: "端口", value: "1",
+      cardinality: "single", evidenceKind: "user_stated", evidenceLevel: "explicit_user", observedAt: old,
+    });
+    for (let index = 0; index < 12; index += 1) {
+      store.writeFact({ entity: { name: "大项目", type: "service" }, predicate: `属性${index}`, value: String(index), cardinality: "multi", evidenceKind: "assistant_asserted", evidenceLevel: "observed", observedAt: old });
+    }
+    store.writeFact({ entity: { name: "刚碰过", type: "service" }, predicate: "端口", value: "2", cardinality: "single", evidenceKind: "assistant_asserted", evidenceLevel: "observed", observedAt: fresh });
+    // updated_at is the write time; age the two old subjects so recency means
+    // what it means in a real library.
+    store.db.prepare("UPDATE facts SET updated_at = ? WHERE entity_id IN (SELECT id FROM entities WHERE name IN ('用户偏好','大项目'))").run(old);
+    assert.deepEqual(directoryEntries(store, { maxEntities: 3 }).map((group) => group.entity), ["用户偏好", "大项目", "刚碰过"]);
+    // Even with two slots the user-stated subject and the recently touched one keep a turn.
+    assert.deepEqual(directoryEntries(store, { maxEntities: 2 }).map((group) => group.entity), ["用户偏好", "刚碰过"]);
+    // One subject never renders more predicates than the cap.
+    assert.ok(directoryEntries(store, { maxEntities: 3, maxPredicates: 5 }).every((group) => group.predicates.length <= 5));
+    // The user-stated subject survives rendering inside the default budget.
+    assert.match(buildDirectory(store, { tokenBudget: 800, maxPredicates: 4 }).text, /- 用户偏好：/);
+  } finally {
+    store.close();
+  }
+});
+
+test("the directory shows the current session's own facts", () => {
+  const store = MemoryStore.open({ dataDir: tempDir() });
+  try {
+    store.writeFact({
+      entity: { name: "会话内服务", type: "service" }, predicate: "端口", value: "1",
+      cardinality: "single", scope: "session:s-1", observedAt: "2026-11-01T00:00:00.000Z",
+    });
+    assert.equal(directoryEntries(store, { maxEntities: 10 }).some((group) => group.entity === "会话内服务"), false);
+    assert.equal(directoryEntries(store, { maxEntities: 10, sessionId: "s-1" }).some((group) => group.entity === "会话内服务"), true);
+    assert.match(buildDirectory(store, { tokenBudget: 800, sessionId: "s-1" }).text, /会话内服务/);
+  } finally {
+    store.close();
+  }
+});
+
 test("the reminder does not claim a directory when the directory is off", () => {
   const text = reminderText({ empty: false, dreams: 0, directory: false });
   assert.doesNotMatch(text, /目录已在动态上下文中/);

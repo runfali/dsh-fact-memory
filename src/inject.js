@@ -97,12 +97,12 @@ export function directoryFooter(hidden, footerNames, hiddenCount = hidden.length
 /** Render the resident directory within a token budget (chars are estimated). */
 export function buildDirectory(
   store,
-  { tokenBudget = 800, maxItems = 40, includeSensitive = false, maxPredicates = 4, footerNames = 5, lang = "zh" } = {},
+  { tokenBudget = 800, maxItems = 40, includeSensitive = false, maxPredicates = 4, footerNames = 5, lang = "zh", sessionId = null } = {},
 ) {
   const texts = textsOf(lang);
   const budget = budgetChars(tokenBudget);
   if (budget <= 0) return { text: "", count: 0, truncated: true };
-  const groups = directoryEntries(store, { maxEntities: maxItems, maxPredicates, includeSensitive });
+  const groups = directoryEntries(store, { maxEntities: maxItems, maxPredicates, includeSensitive, sessionId });
   if (groups.length === 0) {
     // "Nothing visible" is not the same claim as "nothing stored": an empty
     // directory must not tell the model the user has never told it anything.

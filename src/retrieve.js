@@ -380,6 +380,11 @@ export function renderHits(items, { maxChars = 1200, lang = "zh" } = {}) {
   return lines.join("\n");
 }
 
+/** Rows touched within this window count as "recent work" for the directory. */
+const DIRECTORY_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+/** Share of the directory each class may take before the others get a turn. */
+const DIRECTORY_QUOTA = { user: 0.4, recent: 0.3 };
+
 /**
  * The resident directory: what memory knows, grouped by entity, with predicate
  * names only. Deliberately value-free (I.1) — the frame says "there is
@@ -416,9 +421,12 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
         scheduled: 0,
         conflicts: 0,
         trusted: 0,
+        lastUpdated: "",
       };
       byEntity.set(key, group);
     }
+    const seenAt = String(row.updated_at ?? "");
+    if (seenAt > group.lastUpdated) group.lastUpdated = seenAt;
     if (row.status === "conflict") {
       group.conflicts += 1;
       continue;
@@ -459,10 +467,53 @@ export function directoryEntries(store, { maxEntities = 24, maxPredicates = 8, i
       .map((item) => item.predicate);
     delete group.predicateStats;
   }
-  return [...byEntity.values()]
+  const limit = Math.max(0, Number(maxEntities) || 0);
+  if (limit === 0) return [];
+  // Rank by what the directory is for: a subject the user spoke about comes
+  // first, then the one touched most recently, then the one with the most to say.
+  const ranked = [...byEntity.values()]
     .filter((group) => group.facts > 0 || group.conflicts > 0)
-    .sort((a, b) => b.facts - a.facts || a.entity.localeCompare(b.entity))
-    .slice(0, maxEntities);
+    .sort(
+      (a, b) =>
+        b.trusted - a.trusted ||
+        String(b.lastUpdated).localeCompare(String(a.lastUpdated)) ||
+        b.facts - a.facts ||
+        a.entity.localeCompare(b.entity),
+    );
+  const now = Date.now();
+  const classOf = (group) =>
+    group.trusted > 0 ? "user" : now - Date.parse(group.lastUpdated || 0) <= DIRECTORY_RECENT_MS ? "recent" : "hot";
+  const buckets = { user: [], hot: [], recent: [] };
+  for (const group of ranked) buckets[classOf(group)].push(group);
+  // Quotas keep one class from eating the whole directory (a busy project or a
+  // flood of fresh rows would otherwise hide everything else); unused quota is
+  // handed back to the remaining classes below.
+  const quota = { user: Math.ceil(limit * DIRECTORY_QUOTA.user), hot: limit, recent: Math.ceil(limit * DIRECTORY_QUOTA.recent) };
+  const picked = new Set();
+  const taken = { user: 0, hot: 0, recent: 0 };
+  for (const key of ["user", "recent", "hot"]) {
+    for (const group of buckets[key]) {
+      if (picked.size >= limit || taken[key] >= quota[key]) break;
+      picked.add(group);
+      taken[key] += 1;
+    }
+  }
+  for (const group of ranked) {
+    if (picked.size >= limit) break;
+    picked.add(group);
+  }
+  const queues = { user: [], hot: [], recent: [] };
+  for (const group of ranked) if (picked.has(group)) queues[classOf(group)].push(group);
+  // Round-robin so each class gets a turn near the top instead of one class
+  // owning the first lines.
+  const ordered = [];
+  while (ordered.length < limit && (queues.user.length > 0 || queues.hot.length > 0 || queues.recent.length > 0)) {
+    for (const key of ["user", "hot", "recent"]) {
+      if (ordered.length >= limit) break;
+      if (queues[key].length > 0) ordered.push(queues[key].shift());
+    }
+  }
+  return ordered;
 }
 
 /** One directory line: entity, scope, predicate names, counts, locator id. */
