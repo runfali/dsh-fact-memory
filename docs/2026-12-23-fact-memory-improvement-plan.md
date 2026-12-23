@@ -177,6 +177,11 @@
 **涉及文件**：src/dedup.js、src/consolidate.js、src/proposals.js、src/audit.js、脚本与测试
 **验收**：top 高频变体清单产出提案；采纳后旧名可检索到新实体；不产生未经确认的自动 merge；failed 去重要么重试成功要么可解释关闭。
 
+**进展（2026-12-23）**：
+- **实体变体**：live 库只有一例版本族：A+L03 / A+L03 v5 / v6 / v7 / v9（另有「A+L03 v5与A+L03 v6」比较实体）；大小写重复为 0（`norm_name` 写入时已合并）。版本后缀很可能是刻意区分，没有强行提案合并。现有 `audit` 的 entity_fragment（最短 6 字、覆盖 60%）继续自动产出 alias 提案，人工在面板采纳。
+- **谓词同义**：`npm run report:audit` 产出 `docs/reports/2026-12-23-predicate-audit.{json,md}`：3055 个谓词、2621 个只用一次、134 组近同义提示、15 个超级实体。只提示、不自动归一。
+- **失败去重**：新增 `scripts/dedup-ledger.mjs`（默认只读报告；`--rearm` 列出可重试；`--rearm --apply` 先备份再把卡死对的 attempts 归零）。live 台账 180 行：failed 26（19 对卡在 3 次上限、11 对一侧已不活跃、0 对向量代际不符），其中 15 对两侧仍活跃，已 rearm（备份 `memory.dedup-rearm.2026-12-23T100636889Z.sqlite3`，integrity ok），下一轮自动 consolidate（默认 6 小时）会重试：成功则出提案，再失败则回到 3 次上限。报告 `docs/reports/2026-12-23-dedup-ledger-rearm.{json,md}`。
+
 ## 4. P2 — 性能、规模与观测
 
 ### [ ] P2-1 向量存储格式与扩展性

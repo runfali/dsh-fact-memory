@@ -1,0 +1,148 @@
+{
+  "generatedAt": "2026-12-23T10:06:37.588Z",
+  "db": "C:\\Users\\Doctor\\.dsh\\fact-memory\\memory.db",
+  "mode": "rearm",
+  "summary": {
+    "ledgerRows": 180,
+    "failed": 26,
+    "stuck": 19,
+    "inert": 11,
+    "otherGeneration": 0,
+    "rearmable": 15,
+    "proposed": 154,
+    "currentFingerprint": "eacde3e8b15d67f6ca270b7fe3e5669080c6f82473dadda923ae021efb5d7687"
+  },
+  "plan": [
+    {
+      "pairKey": "b3e09a930366b5a1ed72975d3a34dcf3d52f2069f68804807a24ed08a8b74723",
+      "left": "5cad85a4-91ca-4d15-a024-f78bdc9f4c57",
+      "right": "07debb18-f443-4a2d-84ef-009a57da8b7b",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "e6cc215e9e8fbd5b1e63567458d875c204fa16a59ed6cabe921b8cb9eb631e00",
+      "left": "cbbc7747-1d16-4afb-8376-20f84ec267c5",
+      "right": "361596eb-0c7a-48d5-b6c7-e58e3226a6f8",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "ac0be66beb5eef32d543c92d38f0c6a1bfb243d35d7d0afc12422dcd2ed49a06",
+      "left": "ae74b4d6-249c-43a7-ae47-fe0b1f2ccc70",
+      "right": "a50512fa-2af8-46de-9399-0416147a8cf1",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "7ac7410382aa54401b2a5e49a4224a82eea7e878e60cfe15701668e516271446",
+      "left": "5dc7cb50-fc67-4d48-afea-3b77f4e9fd3e",
+      "right": "be2eea54-3f3b-4b73-ae95-e8c17957b8a9",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "ca6f36229b1a25a9e97fa46cfbf588c10f6c226b9ab514d306fb809e7f7a023d",
+      "left": "b50c252b-b0d7-4cf3-8e35-c248dc98a043",
+      "right": "331eacae-f4be-4bc3-b8a3-66b712fb8d2b",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "e38c3e7d585a4215723540fcd49e15f07f7e3a07a0538b53c6bc3b4c7be3e866",
+      "left": "be2eea54-3f3b-4b73-ae95-e8c17957b8a9",
+      "right": "47f6b872-eec6-4339-a31b-ee5677f22fb8",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "cf9d04d25afe6da8add37aa74fbff1aa824bf2e2212420502676bffdaf512bac",
+      "left": "3ecabee4-a570-4b40-8461-add4d927a81e",
+      "right": "5c19f502-0643-4f03-b8ea-048fb9768e77",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "8254346a658be8c4b999601fc129ca880b97df5284c1b9bca9ccdeacaa62b604",
+      "left": "2ccaca7f-a52e-41d2-b1bd-590e7cfbb0ff",
+      "right": "344d219f-64c6-4871-827b-0d408a5afb51",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "7b0aafcebbea475851d9bd6fa90135b1ff71a6078b640d5f60ecbbee7d3bf4c8",
+      "left": "cbbc7747-1d16-4afb-8376-20f84ec267c5",
+      "right": "29a1a18c-697b-477f-8eb7-f6cde039c7e6",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "6f6db931df0d58190de20acfd738c6d9637e45ac21e98045cef8a8805729048f",
+      "left": "2be283fa-47dd-49d9-8334-9e9e51f376d3",
+      "right": "344d219f-64c6-4871-827b-0d408a5afb51",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "c6d4d3a8f280a0f9016c6fbbb68523445d0502fc56ff47692a8547f9da542d3e",
+      "left": "361596eb-0c7a-48d5-b6c7-e58e3226a6f8",
+      "right": "663931a9-3155-4fa1-b36a-c1aafb063036",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "ba6f71fc6b132093195600d51fcc2cec028240b5ab66801f5c1dcf3461c41727",
+      "left": "c047a1f5-54a3-4b35-882f-5a333f679382",
+      "right": "344d219f-64c6-4871-827b-0d408a5afb51",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "dc8dd9992b02a9d98f39c556d9a980b85492cbe396b266834ca10fb349a67d84",
+      "left": "2be283fa-47dd-49d9-8334-9e9e51f376d3",
+      "right": "1e9d5c8c-0b21-4ad9-94c3-767b11b2065f",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "f99188b08af739069fd6fff8525816ac85a63d5517f2adbc1a44594831d7b3bf",
+      "left": "3c0cd392-86a4-4740-9fff-06d8ace1c976",
+      "right": "7f2fde32-e913-4fc6-b97b-7af834a1b966",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-13T01:55:22.947Z"
+    },
+    {
+      "pairKey": "465263fdba30aafd8c5948949c8f88f441b0ebf029db09a9d8f4cc3619faf597",
+      "left": "c591ed55-5291-4f73-825f-09741f917640",
+      "right": "e37d0023-78af-4ebb-9fd7-2b3508e70750",
+      "attempts": 3,
+      "reason": "model stopped early: Request timed out.",
+      "updatedAt": "2026-12-12T19:51:20.175Z"
+    }
+  ],
+  "applied": {
+    "changed": 15,
+    "backup": "C:\\Users\\Doctor\\.dsh\\fact-memory\\backups\\memory.dedup-rearm.2026-12-23T100636889Z.sqlite3",
+    "integrity": "ok"
+  },
+  "dbBefore": {
+    "sha256": "132239ea42430172b8287b14d126954b12489f79f01c5bc507b904c1c35012b3"
+  },
+  "dbAfter": {
+    "sha256": "132239ea42430172b8287b14d126954b12489f79f01c5bc507b904c1c35012b3"
+  }
+}
