@@ -5,6 +5,7 @@
 - Remove the standalone `extractThinking` switch: thinking is controlled only by the reasoning-effort select (`extractReasoningEffort`). An explicit `off`/`none` disables thinking, any other effort enables it with the 6144 budget, and an empty effort means auto: a host model tries thinking-off ids first while a custom endpoint answers without thinking.
 - Add `extractFallbackReasoningEffort`: the fallback extraction model now has its own reasoning-effort select (the host spare's own effort list, or the full ladder for a custom spare; inert when the fallback source is none), and its calls use that effort with the 6144/2048 output budget.
 - Add the 2026-12-23 improvement plan in `docs/2026-12-23-fact-memory-improvement-plan.md` (evaluation findings, prioritized fixes, acceptance criteria).
+- Classify auto-extracted candidates by lifetime (durable_fact / state / event): durable facts still write normally, states are forced into single-valued slots and supersede older snapshots, and events are appended to `fact_events` instead of piling up as active facts.
 
 ## 0.13.8 — 2026-12-15
 

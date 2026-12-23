@@ -34,11 +34,18 @@ const SIGNAL_CONFIG = /((端口|路径|版本|地址|域名|仓库|分支|目录
 
 const MAX_FACT_TEXT = 500;
 const MAX_NAME = 80;
+/** Lifetime of a candidate. Only durable facts and states may occupy a fact slot; events are history. */
+export const FACT_KINDS = Object.freeze(["durable_fact", "state", "event"]);
+const kindOf = (value) => (FACT_KINDS.includes(value) ? value : "durable_fact");
 
 export const EXTRACT_SYSTEM = [
   "You are a fact extractor. Output JSON only, no explanation.",
-  'Output format: {"facts":[{"entity":"","entityType":"person|project|host|service|convention","predicate":"","value":"","cardinality":"single|multi|unknown","confidence":0.0,"quote":""}]}',
-  "Extract only stable statements that will still be true next session and will actually be reused: facts, configuration, decisions, conventions, preferences, constraints.",
+  'Output format: {"facts":[{"entity":"","entityType":"person|project|host|service|convention","predicate":"","value":"","kind":"durable_fact|state|event","cardinality":"single|multi|unknown","confidence":0.0,"quote":""}]}',
+  "Extract statements worth remembering next session, and classify each by lifetime with kind:",
+  "  durable_fact: stable configuration, decisions, conventions, preferences, constraints; it stays true until changed.",
+  "  state: a current status, version, test/verification result, deployment/adoption/commit status, memory/VRAM usage or timing; it is the latest snapshot of one slot and replaces the previous snapshot.",
+  "  event: a one-off action or process step (changed, attempted, failed then succeeded, adopted this time); it belongs in history, not the active fact library.",
+  "Use state, not durable_fact, for test results and status snapshots; use event for process narration even when it mentions a concrete change.",
   'The text may carry both "问：" and "答：" turns. 问 turns are requests, questions or confirmations and do not always carry facts; 答 turns are conclusions after checking or changing something, and facts are more often there. "【第N轮】" marks the turn number.',
   "An explicit report with a concrete value (found / changed / deployed / confirmed) may be a fact. Suggestions, guesses, plans and self-restatements are not; anything hedged with might / suggest / could try / if you want is never extracted.",
   'One-off runtime values (process PID, random port, temp directory, this command\'s output) and observed timings ("about 40 seconds", "took 2 minutes") are not stable facts.',
@@ -68,12 +75,13 @@ export const EXTRACT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["entity", "entityType", "predicate", "value", "confidence", "quote"],
+        required: ["entity", "entityType", "predicate", "value", "kind", "confidence", "quote"],
         properties: {
           entity: { type: "string" },
           entityType: { type: "string", enum: ["person", "project", "host", "service", "convention"] },
           predicate: { type: "string" },
           value: { type: "string" },
+          kind: { type: "string", enum: ["durable_fact", "state", "event"] },
           cardinality: { type: "string", enum: ["single", "multi", "unknown"] },
           confidence: { type: "number" },
           quote: { type: "string" },
@@ -94,7 +102,7 @@ export function buildRepairPrompt({ previous, error, text }) {
     String(text ?? "").slice(0, 12_000),
     "",
     "Output only an object like this — no array, no explanation, no translated keys:",
-    '{"facts":[{"entity":"...","entityType":"project","predicate":"...","value":"...","cardinality":"single","confidence":0.8,"quote":"a span that appears verbatim in the source"}]}',
+    '{"facts":[{"entity":"...","entityType":"project","predicate":"...","value":"...","kind":"durable_fact|state|event","cardinality":"single","confidence":0.8,"quote":"a span that appears verbatim in the source"}]}',
     "Check every row against the source text before answering. If the evidence is there but the quote was not copied exactly, replace the quote with the exact span from the source and keep the row. Drop a row only when the source truly does not support it.",
   ].join("\n");
 }
@@ -174,7 +182,7 @@ export function buildExtractPrompt({
     "【待抽取文本】",
     String(text ?? ""),
     "",
-    `最多输出 ${maxFacts} 条；候选超过上限时均匀覆盖全文各段，不要只取开头的几条。只输出一个 JSON 对象，形如 {"facts":[{"entity":"","entityType":"project","predicate":"","value":"","confidence":0.0,"quote":"原文逐字片段"}]}；没有就输出 {"facts":[]}。`,
+    `最多输出 ${maxFacts} 条；候选超过上限时均匀覆盖全文各段，不要只取开头的几条。每条必须带 kind（durable_fact=长期成立的配置/决策/约定/偏好；state=当前状态、版本、测试/验证/采用/提交状态、占用或耗时快照，同一槽只保留最新值；event=一次性的修改/尝试/部署过程，只进事件历史）。只输出一个 JSON 对象，形如 {"facts":[{"entity":"","entityType":"project","predicate":"","value":"","kind":"durable_fact","confidence":0.0,"quote":"原文逐字片段"}]}；没有就输出 {"facts":[]}。`,
     "\n【拆分要求】同一轮回答里若包含多条彼此独立的事实（不同属性名），必须逐条分别列出，不得为了简洁合并、也不得只保留其中最显眼的一条。",
     "【主语缺失】若同一轮的问句和答句都没有写出主体，entity 写 unknown，不要用 user 或上一轮的实体顶替。",
   ]
@@ -329,7 +337,10 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
       rejected.push({ index, reason: shape.reason });
       continue;
     }
-    const cardinality = ["single", "multi", "unknown"].includes(item.cardinality) ? item.cardinality : "unknown";
+    const kind = kindOf(item.kind);
+    const cardinality = kind === "state"
+      ? "single"
+      : ["single", "multi", "unknown"].includes(item.cardinality) ? item.cardinality : "unknown";
     const confidence = Math.max(0, Math.min(1, Number(item.confidence ?? 0.5)));
     // Must stay within the facts table's CHECK set, or the write fails at SQLite.
     const entityType = ["person", "project", "host", "service", "convention"].includes(item.entityType) ? item.entityType : "project";
@@ -343,6 +354,7 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
       entity: { name: entity, type: entityType },
       predicate,
       value,
+      kind,
       cardinality,
       confidence,
       quote: quote.slice(0, 200),

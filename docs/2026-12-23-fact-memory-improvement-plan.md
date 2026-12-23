@@ -42,7 +42,7 @@
 
 ## 2. P0 — 数据治理与正确性（先做）
 
-### [ ] P0-1 抽取结果按寿命分流：durable_fact / state / event
+### [x] P0-1 抽取结果按寿命分流：durable_fact / state / event
 
 **证据**：抽取 schema 只有扁平 facts[]；助手回答按设计进入抽取，但过程叙事与状态快照也被写成长期事实。活跃事实中按谓词粗筛有 1632/5175（31.5%）是状态/结果类（运行状态 124、测试结果 129、修改内容 147、验证结果 123、采用状态 105 等）；assistant_asserted 占活跃 80.9%。
 
@@ -54,6 +54,8 @@
 
 **涉及文件**：src/autoextract.js、index.js（applyCandidates）、src/store.js、src/schema.js、tests/autoextract.test.js
 **验收**：同一轮含「测试通过 508 项」→ 不再生成新的 active「测试结果」堆叠；durable_fact 仍正常入库；event 可在 timeline/dream 查到；回归测试通过；dry-run 抽样报告无高价值配置丢失。
+
+**完成证据（2026-12-23）**：src/autoextract.js 抽取提示词/schema 增加 kind（durable_fact/state/event），state 强制 cardinality=single；index.js 的 applyCandidates 将 event 直接写入 fact_events（敏感值仍走 facts 隐私通道），state 走单值槽自动 supersede。新增纯函数测试与端到端测试（durable 入库、state 二次抽取替换旧值并保留 superseded 历史、event 只进事件表）；node --test tests/autoextract.test.js 82 pass / 0 fail。存量库行为由 P0-2 迁移脚本处理。
 
 ### [ ] P0-2 状态类事实单值化 + 自动 supersede（存量清理 + 增量约束）
 

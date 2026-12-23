@@ -8,7 +8,7 @@ import plugin from "../index.js";
 import { MemoryStore } from "../src/store.js";
 import { MERGE_SCHEMA, buildExtractPrompt, markUnanchoredEntities, mergeCandidates, normalizeCandidates, packChunks, pairTranscript, parseExtraction, parseMerge, shouldExtract, splitText } from "../src/autoextract.js";
 import { callCustomText } from "../src/llm.js";
-import { buildRepairPrompt, EXTRACT_SYSTEM } from "../src/autoextract.js";
+import { buildRepairPrompt, EXTRACT_SCHEMA, EXTRACT_SYSTEM } from "../src/autoextract.js";
 
 test("the extract prompts keep rows instead of teaching the model to drop them", () => {
   // The old repair line said "Drop every row ... that has no verbatim evidence";
@@ -149,6 +149,29 @@ test("four English words are a property name, not a length violation", () => {
   assert.deepEqual(rejected, []);
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].predicate, "staging deployment status");
+});
+
+test("extraction assigns each candidate a lifetime kind and states are single-valued", () => {
+  assert.ok(EXTRACT_SCHEMA.properties.facts.items.required.includes("kind"));
+  assert.deepEqual(EXTRACT_SCHEMA.properties.facts.items.properties.kind.enum, ["durable_fact", "state", "event"]);
+  const prompt = buildExtractPrompt({ text: "测试结果和端口" });
+  assert.match(prompt, /durable_fact/);
+  assert.match(prompt, /state/);
+  assert.match(prompt, /event/);
+  const source = "记住：svc 的端口是 7001，测试通过 508 项，我刚刚修改了抽取逻辑。";
+  const { candidates, rejected } = normalizeCandidates(
+    [
+      { entity: "svc", predicate: "端口", value: "7001", kind: "durable_fact", cardinality: "unknown", quote: "svc 的端口是 7001", confidence: 0.9 },
+      { entity: "svc", predicate: "测试结果", value: "508 项通过", kind: "state", cardinality: "multi", quote: "测试通过 508 项", confidence: 0.9 },
+      { entity: "svc", predicate: "修改内容", value: "修改了抽取逻辑", kind: "event", cardinality: "unknown", quote: "我刚刚修改了抽取逻辑", confidence: 0.9 },
+    ],
+    source,
+  );
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(candidates.map((item) => item.kind), ["durable_fact", "state", "event"]);
+  assert.equal(candidates[0].cardinality, "unknown");
+  assert.equal(candidates[1].cardinality, "single", "state always occupies a single-valued slot");
+  assert.equal(candidates[2].cardinality, "unknown");
 });
 
 test("chunks keep whole messages and split on the budget", () => {
@@ -2569,4 +2592,59 @@ test("the model picker route lists configured providers and resolves one model",
   assert.equal(withSession.session.provider, "alpha");
   assert.deepEqual(withSession.session.efforts, [{ id: "low", name: "Low" }, { id: "high", name: "High" }]);
   ctx.__dispose();
+});
+
+test("extracted durable facts, states and events land in their own sinks", async () => {
+  const llm = scriptedLlm([
+    JSON.stringify({
+      facts: [
+        { entity: "svc", entityType: "service", predicate: "端口", value: "7001", kind: "durable_fact", cardinality: "unknown", confidence: 0.9, quote: "svc 的端口是 7001" },
+        { entity: "svc", entityType: "service", predicate: "测试结果", value: "508 项通过", kind: "state", cardinality: "multi", confidence: 0.9, quote: "测试通过 508 项" },
+        { entity: "svc", entityType: "service", predicate: "修改内容", value: "修改了抽取逻辑", kind: "event", cardinality: "unknown", confidence: 0.9, quote: "我刚刚修改了抽取逻辑" },
+      ],
+    }),
+    JSON.stringify({
+      facts: [
+        { entity: "svc", entityType: "service", predicate: "测试结果", value: "499 项通过", kind: "state", cardinality: "unknown", confidence: 0.9, quote: "测试通过 499 项" },
+      ],
+    }),
+  ]);
+  const { ctx, dataDir } = boot({ llm });
+  try {
+    const events = [
+      userEvent("m1", "记住：svc 的端口是 7001，测试通过 508 项"),
+      assistantEvent("我刚刚修改了抽取逻辑。"),
+    ];
+    const session = fakeSession(events);
+    ctx.__agent(session.id);
+    await ctx.__preStep()[0](
+      { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+      async () => ({ kind: "enter", messages: [] }),
+    );
+    ctx.__sessionEvent(session, events[1]);
+    ctx.__sessionEvent(session, turnEnd(1, events.length));
+    await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+    const updated = await postRoute(ctx, "/api/fact-memory/extract", { text: "记住：测试通过 499 项" });
+    assert.equal(updated.ok, true, JSON.stringify(updated));
+    const store = MemoryStore.open({ dataDir });
+    try {
+      const active = store.db
+        .prepare("SELECT predicate, value_text, cardinality FROM facts WHERE status = 'active' ORDER BY predicate")
+        .all();
+      assert.deepEqual(active.map((row) => [row.predicate, row.value_text, row.cardinality]), [
+        ["测试结果", "499 项通过", "single"],
+        ["端口", "7001", "unknown"],
+      ]);
+      const history = store.listFacts({ status: "all", limit: 20 }).filter((row) => row.predicate === "测试结果");
+      assert.ok(history.some((row) => row.status === "superseded" && row.value === "508 项通过"), "old state stays in history");
+      assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE predicate = '修改内容'").get().n, 0, "events do not enter facts");
+      const logged = store.listEvents({ limit: 10 });
+      assert.ok(logged.some((row) => row.predicate === "修改内容" && row.value === "修改了抽取逻辑"), "event is in the event log");
+      assert.ok(logged.every((row) => row.predicate !== "测试结果"));
+    } finally {
+      store.close();
+    }
+  } finally {
+    ctx.__dispose();
+  }
 });

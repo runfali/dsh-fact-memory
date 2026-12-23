@@ -2890,6 +2890,7 @@ function apply(ctx, config) {
     let proposals = 0;
     let refused = 0;
     let conflicts = 0;
+    let events = 0;
     const errors = [];
     for (const candidate of candidates) {
       const chunkIndex = candidate.sources?.[0] ?? 0;
@@ -2914,6 +2915,8 @@ function apply(ctx, config) {
       // witness for an absence. It waits for the user; a measured or user-stated
       // "不支持" still goes straight in.
       const negativeOnly = needsConfirmation(candidate.value, candidate.evidenceKind ?? null);
+      const kind = candidate.kind === "state" || candidate.kind === "event" ? candidate.kind : "durable_fact";
+      const cardinality = kind === "state" ? "single" : candidate.cardinality;
       if (candidate.pendingOnly || negativeOnly) {
         try {
           // A low-confidence candidate still names the slot it would replace; the
@@ -2923,7 +2926,7 @@ function apply(ctx, config) {
             entity: candidate.entity.name,
             predicate: candidate.predicate,
             value: candidate.value,
-            cardinality: candidate.cardinality,
+            cardinality,
             qualifiers: candidate.qualifiers,
             scope: candidate.scope ?? "global",
             confidence: candidate.confidence,
@@ -2944,6 +2947,26 @@ function apply(ctx, config) {
         continue;
       }
       try {
+        if (kind === "event") {
+          // Events are append-only history: they never occupy an active fact
+          // slot, so a process narrative cannot pile up as a current value.
+          // Private values never enter the event table (it has no privacy
+          // columns); keep those behind the fact privacy gate instead.
+          if (verdict.privacyClass !== "sensitive" && verdict.modelUseAllowed !== false) {
+            const logged = store.insertEvent({
+              entity: { name: candidate.entity.name, type: candidate.entity.type ?? "project" },
+              predicate: candidate.predicate,
+              value: candidate.value,
+              occurredAt: nowIso(),
+              evidenceLevel: candidate.evidenceLevel,
+              scope: candidate.scope ?? "global",
+              source,
+            });
+            if (logged.status === "event") events += 1;
+            else refused += 1;
+            continue;
+          }
+        }
         const receipt = writeFactRecord({
           store,
           actor: "auto",
@@ -2951,12 +2974,13 @@ function apply(ctx, config) {
             entity: candidate.entity,
             predicate: candidate.predicate,
             value: candidate.value,
-            cardinality: candidate.cardinality,
+            cardinality,
             evidenceLevel: candidate.evidenceLevel,
             evidenceKind: candidate.evidenceKind ?? null,
             evidenceMiss: candidate.evidenceMiss ?? "",
             privacyClass: verdict.privacyClass,
             modelUseAllowed: verdict.modelUseAllowed,
+            ...(kind === "event" ? { route: "fact" } : {}),
           },
           source,
         });
@@ -2970,7 +2994,7 @@ function apply(ctx, config) {
         refused += 1;
       }
     }
-    const counts = { saved, proposals, conflicts, refused };
+    const counts = { saved, proposals, conflicts, refused, events };
     return errors.length > 0 ? { ...counts, errors } : counts;
   };
 
