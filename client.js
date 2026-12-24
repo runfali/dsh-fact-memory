@@ -2938,6 +2938,7 @@ window.__ModuleLoader__.load({
       "page.quality.refresh": "刷新数据",
       "page.quality.pass": "达标",
       "page.quality.fail": "需关注",
+      "page.quality.noSamples": "暂无样本",
       "page.quality.noPrev": "首次记录，无上期可比",
       "page.quality.flat": "与上期持平",
       "page.quality.notComparable": "暂无同口径上期数据",
@@ -3385,6 +3386,7 @@ window.__ModuleLoader__.load({
       "page.quality.refresh": "Refresh",
       "page.quality.pass": "OK",
       "page.quality.fail": "Attention",
+      "page.quality.noSamples": "No samples yet",
       "page.quality.noPrev": "First record — nothing to compare yet",
       "page.quality.flat": "unchanged from previous",
       "page.quality.notComparable": "No comparable prior value",
@@ -8543,10 +8545,12 @@ window.__ModuleLoader__.load({
       // unknown extras in an older payload still render after the known keys.
       const keys = Object.keys(defs).filter((key) => metrics[key]);
       for (const key of Object.keys(metrics)) if (!keys.includes(key)) keys.push(key);
-      const judged = keys.filter((key) => metrics[key] && metrics[key].pass !== null && metrics[key].pass !== undefined);
-      const info = keys.filter((key) => metrics[key] && (metrics[key].pass === null || metrics[key].pass === undefined));
+      const isReference = (key) => defs[key]?.kind === "reference" || (defs[key]?.kind !== "threshold" && (metrics[key].pass === null || metrics[key].pass === undefined));
+      const judged = keys.filter((key) => metrics[key] && !isReference(key));
+      const info = keys.filter((key) => metrics[key] && isReference(key));
       const failing = judged.filter((key) => metrics[key].pass === false);
-      const passing = judged.length - failing.length;
+      const passing = judged.filter((key) => metrics[key].pass === true).length;
+      const compared = judged.filter((key) => metrics[key].pass !== null && metrics[key].pass !== undefined).length;
       const failed = failing.length > 0 || report.status === "FAIL";
       const deltaOf = (key) => {
         const shown = qualityFormatDelta(key, metrics[key], report);
@@ -8564,6 +8568,7 @@ window.__ModuleLoader__.load({
       const metricCard = (key, informational) => {
         const metric = metrics[key] || {};
         const bad = metric.pass === false;
+        const unmeasured = !informational && (metric.pass === null || metric.pass === undefined);
         return jsxs(
           "article",
           {
@@ -8576,12 +8581,12 @@ window.__ModuleLoader__.load({
                   informational
                     ? null
                     : jsx("span", {
-                        className: "FM_pgPill " + (bad ? "FM_pgPill_danger" : "FM_pgPill_ok"),
-                        children: t(bad ? "page.quality.fail" : "page.quality.pass"),
+                        className: "FM_pgPill " + (bad ? "FM_pgPill_danger" : unmeasured ? "FM_pgPill_muted" : "FM_pgPill_ok"),
+                        children: t(bad ? "page.quality.fail" : unmeasured ? "page.quality.noSamples" : "page.quality.pass"),
                       }),
                 ],
               }),
-              jsx("strong", { className: informational ? "FM_pgQValue FM_pgQValue_info" : "FM_pgQValue", children: qualityFormatValue(key, metric.value) }),
+              jsx("strong", { className: informational || unmeasured ? "FM_pgQValue FM_pgQValue_info" : "FM_pgQValue", children: qualityFormatValue(key, metric.value) }),
               jsx("div", { className: "FM_pgQDelta", children: deltaOf(key) }),
               jsx("p", { className: "FM_pgQHint", children: t("page.quality.metric." + key + ".hint") }),
             ],
@@ -8719,7 +8724,7 @@ window.__ModuleLoader__.load({
                 jsx("h2", { className: "FM_pgQHeroTitle", children: t(failed ? "page.quality.needAttention" : "page.quality.allGood", { n: failing.length }) }),
                 jsx("p", { className: "FM_pgQHeroSub", children: t("page.quality.subtitle") }),
                 jsxs("div", { className: "FM_pgQMeta", children: [
-                  jsx("span", { children: t("page.quality.checks", { pass: passing, total: judged.length }) }),
+                  jsx("span", { children: t("page.quality.checks", { pass: passing, total: compared }) }),
                   jsx("span", { className: "FM_pgQDot", children: "·" }),
                   jsx("span", { children: t("page.quality.updated", { time: shortTime(report.generatedAt, zone) }) }),
                 ] }),
@@ -8753,7 +8758,7 @@ window.__ModuleLoader__.load({
             children: [
               jsxs("div", { className: "FM_pgQSectionHead", children: [
                 jsx("h3", { className: "FM_pgQSectionTitle", children: t("page.quality.metricsTitle") }),
-                jsx("span", { className: "FM_pgQSectionMeta", children: t("page.quality.metricsMeta", { pass: passing, total: judged.length }) }),
+                jsx("span", { className: "FM_pgQSectionMeta", children: t("page.quality.metricsMeta", { pass: passing, total: compared }) }),
               ] }),
               jsx("div", { className: "FM_pgQGrid", children: judged.map((key) => metricCard(key, false)) }),
             ],

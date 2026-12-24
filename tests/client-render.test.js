@@ -715,6 +715,7 @@ test("M2 QualityPanel shows model coverage and provenance without changing the v
       modelConfidenceKnown: { kind: "reference" },
       modelLowConfidenceActive: { kind: "reference" },
       stateMultiValueSlots: { kind: "threshold" },
+      searchDegradedRate7d: { kind: "threshold" },
     },
   };
   const report = {
@@ -729,6 +730,7 @@ test("M2 QualityPanel shows model coverage and provenance without changing the v
       modelConfidenceKnown: { value: 4, pass: null, delta: null },
       modelLowConfidenceActive: { value: 1, pass: null, delta: null },
       stateMultiValueSlots: { value: 0, pass: true, delta: null },
+      searchDegradedRate7d: { value: null, pass: null, delta: null },
     },
     provenance: {
       origin: { assistant_asserted: 500, user_stated: 12, tool_observed: 3, none: 1 },
@@ -744,7 +746,9 @@ test("M2 QualityPanel shows model coverage and provenance without changing the v
     assert.ok(body.includes("page.quality.metric." + key + ".label"), key + " label renders");
     assert.ok(body.includes("page.quality.metric." + key + ".hint"), key + " hint renders");
   }
-  assert.ok(body.includes("page.quality.allGood"), "reference values do not turn the hero red");
+  assert.ok(body.includes("page.quality.allGood"), "reference values and sample-less thresholds do not turn the hero red");
+  assert.equal((body.match(/page\.quality\.noSamples/g) || []).length, 1, "a threshold with no samples is labelled instead of shown as passing");
+  assert.ok(body.includes('page.quality.checks{"pass":1,"total":1}'), "sample-less thresholds stay out of the pass/total denominator");
   assert.ok(body.includes("page.quality.provenanceTitle"));
   assert.ok(body.includes("page.quality.provenanceNote"));
   for (const key of ["user_stated", "tool_observed", "assistant_asserted", "none"]) assert.ok(body.includes("page.quality.origin." + key), key + " origin row");

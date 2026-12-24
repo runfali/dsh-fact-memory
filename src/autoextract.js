@@ -232,8 +232,11 @@ export function markUnanchoredEntities(candidates, { text = "", knownEntities = 
   // otherwise mergeAcrossChunks (which keeps the first candidate's flags) turns
   // a named subject into a proposal.
   const allow = (candidate) => {
-    if (candidate.pendingOnly !== true && candidate.pendingReason === undefined) return candidate;
+    if (candidate.pendingReason === undefined) return candidate;
     const { pendingOnly, pendingReason, ...rest } = candidate;
+    // Releasing an anchor must not bypass the confidence gate: a below-bar
+    // candidate stays pending even when its entity is named in the text.
+    if (pendingReason === "entity_not_named_in_text" && rest.evidenceLevel !== "observed") return { ...rest, pendingOnly: true };
     return rest;
   };
   // The writer resolves names with canonicalEntityKey (case, separators and a
@@ -484,7 +487,19 @@ export function packChunks(items, { maxChars = 24_000, separator = "\n---\n" } =
 // ── merging chunks ────────────────────────────────────────────────────────
 
 /** One candidate per claim, regardless of which chunk produced it. */
-export function mergeCandidates(candidates) {
+function applyConfidenceGate(candidate, confidenceMin) {
+  const min = Number.isFinite(Number(confidenceMin)) ? Number(confidenceMin) : 0.6;
+  const score = modelConfidenceOf(candidate.modelConfidence === undefined ? candidate.confidence : candidate.modelConfidence);
+  return {
+    ...candidate,
+    modelConfidence: score,
+    confidence: score,
+    evidenceLevel: score !== null && score >= min ? "observed" : "unverified",
+    pendingOnly: candidate.pendingReason !== undefined || score === null || score < min,
+  };
+}
+
+export function mergeCandidates(candidates, { confidenceMin = 0.6 } = {}) {
   const byKey = new Map();
   for (const candidate of Array.isArray(candidates) ? candidates : []) {
     // Dedupe on the full claim *including* the value: `claimKeyOf` drops the
@@ -526,7 +541,11 @@ export function mergeCandidates(candidates) {
   const collisions = [...slots.entries()]
     .filter(([, values]) => values.size > 1)
     .map(([slot, values]) => ({ slot, values: [...values] }));
-  return { candidates: [...byKey.values()], duplicates: candidates.length - byKey.size, collisions };
+  return {
+    candidates: [...byKey.values()].map((candidate) => applyConfidenceGate(candidate, confidenceMin)),
+    duplicates: candidates.length - byKey.size,
+    collisions,
+  };
 }
 
 export const MERGE_SYSTEM = [
@@ -576,7 +595,7 @@ export function buildMergePrompt({ candidates }) {
  * field, out-of-range source, or empty source list makes the whole answer
  * unusable — the deterministic merge is then kept instead.
  */
-export function parseMerge(raw, candidates) {
+export function parseMerge(raw, candidates, { confidenceMin = 0.6 } = {}) {
   const text = String(raw ?? "");
   const trimmed = text.trim();
   const arrayStart = trimmed.indexOf("[");
@@ -629,19 +648,20 @@ export function parseMerge(raw, candidates) {
       normValue(candidate.value) === normValue(String(entry.value ?? "")),
     ) ?? referenced.find((candidate) => casefold(candidate.predicate) === casefold(String(entry.predicate ?? ""))) ?? referenced[0];
     const base = claimOwner;
+    const score = modelConfidenceOf(entry.confidence !== undefined ? entry.confidence : (base.modelConfidence !== undefined ? base.modelConfidence : base.confidence));
     merged.push({
       ...base,
       entity: { ...base.entity, name: String(entry.entity) },
       predicate: String(entry.predicate),
       value: String(entry.value),
-      modelConfidence: modelConfidenceOf(entry.confidence !== undefined ? entry.confidence : (base.modelConfidence !== undefined ? base.modelConfidence : base.confidence)),
-      confidence: modelConfidenceOf(entry.confidence !== undefined ? entry.confidence : (base.modelConfidence !== undefined ? base.modelConfidence : base.confidence)),
+      modelConfidence: score,
+      confidence: score,
       sources: [...new Set(sources.flatMap((index) => candidates[index].sources ?? []))],
       quotes: [...new Set(sources.flatMap((index) => candidates[index].quotes ?? []))].slice(0, 3),
     });
   }
   if (merged.length === 0) return { ok: false, error: "empty result" };
-  return { ok: true, candidates: merged };
+  return { ok: true, candidates: merged.map((candidate) => applyConfidenceGate(candidate, confidenceMin)) };
 }
 
 /** Split one long text at paragraph boundaries, never above the budget. */

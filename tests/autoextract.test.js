@@ -1647,6 +1647,46 @@ test("a model merge runs on duplicated chunks and reports modelMerged", async ()
   ctx.__dispose();
 });
 
+test("a model merge that lowers confidence sends the claim to review instead of auto-writing", async () => {
+  const first = JSON.stringify({
+    facts: [
+      { entity: "alpha", entityType: "project", predicate: "端口", value: "7001", cardinality: "single", confidence: 0.9, quote: "alpha 的端口是 7001" },
+      { entity: "beta", entityType: "project", predicate: "端口", value: "7002", cardinality: "single", confidence: 0.9, quote: "beta 的端口是 7002" },
+    ],
+  });
+  const second = JSON.stringify({ facts: [{ entity: "alpha", entityType: "project", predicate: "端口", value: "7001", cardinality: "single", confidence: 0.4, quote: "alpha 的端口是 7001" }] });
+  const merge = JSON.stringify({
+    facts: [
+      { entity: "alpha", predicate: "端口", value: "7001", sources: [0], confidence: 0.4 },
+      { entity: "beta", predicate: "端口", value: "7002", sources: [1], confidence: 0.9 },
+    ],
+  });
+  const llm = scriptedLlm([first, second, merge]);
+  const { ctx, dataDir } = boot({ llm, overrides: { extractMaxChars: 500, extractChunksPerPass: 2, extractMerge: true } });
+  const pad = "说明文字".repeat(160);
+  const session = fakeSession([userEvent("m1", `记住：alpha 的端口是 7001，beta 的端口是 7002。${pad}`), userEvent("m2", `记住：alpha 的端口是 7001。${pad}`)]);
+  ctx.__agent(session.id);
+  await ctx.__preStep()[0](
+    { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  ctx.__sessionEvent(session, turnEnd(2, 2));
+  await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+  assert.equal(llm.calls.length, 3, "two extraction calls plus one merge call");
+  const store = MemoryStore.open({ dataDir });
+  try {
+    const facts = store.db.prepare("SELECT value_text FROM facts WHERE status = 'active'").all();
+    assert.deepEqual(facts.map((row) => row.value_text), ["7002"], "merged low confidence must not auto-write");
+    const proposal = store.db.prepare("SELECT model_confidence, confidence, kind, status FROM proposals").get();
+    assert.equal(proposal?.status, "pending");
+    assert.equal(proposal?.model_confidence, 0.4);
+    assert.equal(proposal?.confidence, 0.4);
+  } finally {
+    store.close();
+    ctx.__dispose();
+  }
+});
+
 test("a signal in one chunk does not drop the signal-free chunks of the same range", async () => {
   const llm = scriptedLlm([
     JSON.stringify({ facts: [{ entity: "alpha", entityType: "project", predicate: "端口", value: "7001", cardinality: "single", confidence: 0.9, quote: "alpha 的端口是 7001" }] }),
@@ -1924,6 +1964,11 @@ test("an anchored candidate drops a stale pending mark from an earlier chunk", (
     sessionSubject: "dsh-amazon-image-studio",
   });
   assert.equal(subjectAllowed.pendingOnly, undefined, "the session subject must clear it too");
+
+  const lowConfidence = { ...candidate, confidence: 0.4, modelConfidence: 0.4, evidenceLevel: "unverified", pendingOnly: true };
+  assert.equal(markUnanchoredEntities([lowConfidence], { text: "dsh-amazon-image-studio 的测试是 96", knownEntities: ["dsh-amazon-image-studio"], sessionSubject: "dsh-web-custom" })[0].pendingOnly, true, "an anchored entity never clears a low-confidence pending gate");
+  const anchoredLow = { ...lowConfidence, pendingReason: "entity_not_named_in_text" };
+  assert.equal(markUnanchoredEntities([anchoredLow], { text: "dsh-amazon-image-studio 的测试是 96", knownEntities: ["dsh-amazon-image-studio"], sessionSubject: "dsh-web-custom" })[0].pendingOnly, true, "releasing an anchor keeps the low-confidence pending gate");
 });
 
 test("merge keeps the first flags, and the full-text guard releases them", () => {
@@ -2939,6 +2984,44 @@ test("merging keeps the highest finite model score and ignores missing or malfor
   assert.equal(unknown.candidates[0].confidence, null);
   const legacy = mergeCandidates([base("7070", 0, { confidence: 0.9 }), base("7070", 1, { confidence: 0.4 })]);
   assert.equal(legacy.candidates[0].modelConfidence, 0.9);
+});
+
+test("merge and parse reapply the confidence gate to the final score, in either order", () => {
+  const base = (value, chunk, score) => ({
+    entity: { name: "svc", type: "service" }, predicate: "端口", value, cardinality: "single", qualifiers: {}, scope: "global",
+    sources: [chunk], quote: `svc ${value}`, modelConfidence: score, confidence: score,
+    evidenceLevel: score !== null && score >= 0.6 ? "observed" : "unverified", pendingOnly: score === null || score < 0.6,
+  });
+  for (const scores of [[0.9, 0.4], [0.4, 0.9]]) {
+    const merged = mergeCandidates([base("8080", 0, scores[0]), base("8080", 1, scores[1])]);
+    assert.equal(merged.candidates[0].modelConfidence, 0.9);
+    assert.equal(merged.candidates[0].pendingOnly, false, "highest score decides pendingOnly regardless of order");
+    assert.equal(merged.candidates[0].evidenceLevel, "observed");
+  }
+  const strict = mergeCandidates([base("8080", 0, 0.9), base("8080", 1, 0.4)], { confidenceMin: 0.95 });
+  assert.equal(strict.candidates[0].pendingOnly, true, "configured threshold is applied to the merged score");
+  assert.equal(strict.candidates[0].evidenceLevel, "unverified");
+  const unknown = mergeCandidates([base("8080", 0, null), base("8080", 1, 0.9)], { confidenceMin: 0.95 });
+  assert.equal(unknown.candidates[0].pendingOnly, true);
+  assert.equal(unknown.candidates[0].evidenceLevel, "unverified");
+
+  const candidate = (score) => ({
+    entity: { name: "svc", type: "service" }, predicate: "端口", value: "8080", cardinality: "single", qualifiers: {},
+    sources: [0], quotes: [], modelConfidence: score, confidence: score,
+    evidenceLevel: score !== null && score >= 0.6 ? "observed" : "unverified", pendingOnly: score === null || score < 0.6,
+  });
+  const answer = (confidence) => JSON.stringify({ facts: [{ entity: "svc", predicate: "端口", value: "8080", sources: [0], confidence }] });
+  const up = parseMerge(answer(0.9), [candidate(0.4)]);
+  assert.equal(up.candidates[0].modelConfidence, 0.9);
+  assert.equal(up.candidates[0].pendingOnly, false, "merge model raising the score clears pendingOnly");
+  assert.equal(up.candidates[0].evidenceLevel, "observed");
+  const down = parseMerge(answer(0.4), [candidate(0.9)]);
+  assert.equal(down.candidates[0].modelConfidence, 0.4);
+  assert.equal(down.candidates[0].pendingOnly, true, "merge model lowering the score sends the claim to review");
+  assert.equal(down.candidates[0].evidenceLevel, "unverified");
+  const clear = parseMerge(answer(null), [candidate(0.9)]);
+  assert.equal(clear.candidates[0].pendingOnly, true, "unknown score can never auto-write");
+  assert.equal(clear.candidates[0].evidenceLevel, "unverified");
 });
 
 test("parseMerge only trusts a finite numeric confidence from the merge model", () => {

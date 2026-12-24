@@ -3419,7 +3419,8 @@ function apply(ctx, config) {
    * drops the whole answer in favour of the deterministic merge.
    */
   const mergeAcrossChunks = async ({ candidates, cfg }) => {
-    const local = mergeCandidates(candidates);
+    const gate = { confidenceMin: Number(cfg.extractConfidenceMin ?? 0.6) };
+    const local = mergeCandidates(candidates, gate);
     const result = { ...local, modelMerged: false };
     if (cfg.extractMerge === false) return result;
     if (local.candidates.length < 2) return result;
@@ -3439,7 +3440,7 @@ function apply(ctx, config) {
     } catch (error) {
       return { ...result, mergeError: oneLine(error) };
     }
-    const parsed = parseMerge(answer, local.candidates);
+    const parsed = parseMerge(answer, local.candidates, gate);
     if (!parsed.ok) return { ...result, mergeError: parsed.error };
     return { ...result, candidates: parsed.candidates, modelMerged: true };
   };
@@ -4962,7 +4963,7 @@ function apply(ctx, config) {
           report,
           files,
           advice: current,
-          staleAdvice: stored && !sameReport ? { generatedAt: String(stored.generatedAt ?? ""), reportDate: String(stored.reportDate ?? "") } : null,
+          staleAdvice: stored && samePolicy && !sameReport ? { generatedAt: String(stored.generatedAt ?? ""), reportDate: String(stored.reportDate ?? "") } : null,
         };
       } catch (error) {
         warn(ctx, `dsh-fact-memory: weekly report failed: ${oneLine(error)}`);

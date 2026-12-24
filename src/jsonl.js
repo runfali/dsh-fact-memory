@@ -52,6 +52,8 @@ function factRecord(fact) {
       evidence_level: fact.evidenceLevel,
       evidence_kind: fact.evidenceKind ?? null,
       evidence_miss: fact.evidenceMiss ?? "",
+      model_confidence: fact.modelConfidence ?? null,
+      approval: fact.approval ?? "",
       privacy_class: fact.privacyClass,
       model_use_allowed: fact.modelUseAllowed,
       observed_at: fact.observedAt,
@@ -442,6 +444,9 @@ export function commitImport(store, { path, token, applyConflicts = true }) {
         evidenceLevel: EVIDENCE_LEVELS.has(record.data.evidence_level) ? record.data.evidence_level : "observed",
         evidenceKind: EVIDENCE_KINDS.has(record.data.evidence_kind) ? record.data.evidence_kind : null,
         evidenceMiss: cleanMiss(record.data.evidence_miss),
+        modelConfidence: record.data.model_confidence ?? null,
+        // Human approval is a decision, never inferred from an imported grade.
+        approval: record.data.approval === "proposal_accepted" ? "proposal_accepted" : "",
         privacyClass: sensitive ? "sensitive" : "standard",
         modelUseAllowed: !sensitive && record.data.model_use_allowed !== false,
         observedAt: record.data.observed_at ?? nowIso(),

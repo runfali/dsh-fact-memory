@@ -306,7 +306,7 @@ test("quality advice is generated once by the configured model, persisted and re
     assert.equal(reopened.body.staleAdvice, null);
     assert.equal(llm.calls.length, 1);
     // Advice from an older policy version is dropped, not shown as current or stale.
-    writeQualityAdvice(dataDir, { ...first.body.advice, policyVersion: QUALITY_ADVICE_POLICY_VERSION - 1 });
+    writeQualityAdvice(dataDir, { ...first.body.advice, policyVersion: QUALITY_ADVICE_POLICY_VERSION - 1, reportSignature: "older-policy-and-signature" });
     const oldPolicy = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });
     assert.equal(oldPolicy.body.advice, null);
     assert.equal(oldPolicy.body.staleAdvice, null);
@@ -414,7 +414,7 @@ test("advice is language-specific: another UI language never receives the cached
     assert.equal(zhAfter.body.advice, null, "English cache is not served to the Chinese UI either");
     assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" })).body.advice.summary, QUALITY_ADVICE_ALL_CLEAR.en);
     // Same signature, older stored label vs a changed report signature.
-    writeQualityAdvice(dataDir, { reportSignature: "older-signature", generatedAt: "2026-12-23T01:00:00.000Z", reportDate: "2026-12-23", lang: "zh", summary: "旧", items: [] });
+    writeQualityAdvice(dataDir, { reportSignature: "older-signature", policyVersion: QUALITY_ADVICE_POLICY_VERSION, generatedAt: "2026-12-23T01:00:00.000Z", reportDate: "2026-12-23", lang: "zh", summary: "旧", items: [] });
     const stale = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });
     assert.equal(stale.body.advice, null);
     assert.equal(stale.body.staleAdvice.reportDate, "2026-12-23");

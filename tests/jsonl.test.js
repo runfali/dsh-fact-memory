@@ -156,22 +156,53 @@ test("evidence kind and miss survive an export and import", () => {
     evidenceLevel: "observed",
     evidenceKind: "tool_observed",
     evidenceMiss: "9.9GB",
+    modelConfidence: 0.72,
   });
   const out = exportFile(source.store, { dir: source.dir });
   const record = JSON.parse(readFileSync(out.path, "utf8").trimEnd().split("\n")[1]);
   assert.equal(record.data.evidence_kind, "tool_observed");
   assert.equal(record.data.evidence_miss, "9.9GB");
+  assert.equal(record.data.model_confidence, 0.72, "model self-score travels with the exported fact");
   source.store.close();
 
   const target = store();
   const preview = previewImport(target.store, out.path);
   const committed = commitImport(target.store, { path: out.path, token: preview.token });
   assert.equal(committed.applied, 1);
-  const row = target.store.db.prepare("SELECT evidence_level, evidence_kind, evidence_miss FROM facts").get();
+  const row = target.store.db.prepare("SELECT evidence_level, evidence_kind, evidence_miss, model_confidence FROM facts").get();
   assert.equal(row.evidence_level, "observed");
   assert.equal(row.evidence_kind, "tool_observed");
   assert.equal(row.evidence_miss, "9.9GB");
+  assert.equal(row.model_confidence, 0.72, "restored fact keeps its recorded model score");
   target.store.close();
+});
+
+test("proposal approval survives an export and import, while an invented label is ignored", () => {
+  const source = store();
+  source.store.writeFact({
+    entity: { name: "svc", type: "service" }, predicate: "部署状态", value: "running",
+    evidenceLevel: "observed", evidenceKind: "assistant_asserted", modelConfidence: 0.4, approval: "proposal_accepted",
+  });
+  const out = exportFile(source.store, { dir: source.dir });
+  const line = JSON.parse(readFileSync(out.path, "utf8").trimEnd().split("\n")[1]);
+  assert.equal(line.data.approval, "proposal_accepted");
+  source.store.close();
+  const target = store();
+  const preview = previewImport(target.store, out.path);
+  assert.equal(commitImport(target.store, { path: out.path, token: preview.token }).applied, 1);
+  assert.equal(target.store.db.prepare("SELECT approval FROM facts").get().approval, "proposal_accepted");
+  target.store.close();
+  // A hand-edited export cannot mint an approval label the schema does not know.
+  const lines = readFileSync(out.path, "utf8").trimEnd().split("\n");
+  const forgedLine = JSON.parse(lines[1]);
+  forgedLine.data.approval = "not-a-real-approval";
+  const tampered = join(source.dir, "tampered.jsonl");
+  writeFileSync(tampered, [lines[0], JSON.stringify(forgedLine)].join("\n") + "\n", "utf8");
+  const clean = store();
+  const forgedPreview = previewImport(clean.store, tampered);
+  assert.equal(commitImport(clean.store, { path: tampered, token: forgedPreview.token }).applied, 1);
+  assert.equal(clean.store.db.prepare("SELECT approval FROM facts").get().approval, "");
+  clean.store.close();
 });
 
 test("a stale token refuses instead of applying half a file", () => {
