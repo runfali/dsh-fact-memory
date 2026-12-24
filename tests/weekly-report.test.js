@@ -126,3 +126,75 @@ test("weekly report separates source metrics from old confidence and only counts
   assert.equal(report.metrics.acceptedInference, undefined);
   assert.equal(report.status, "PASS", "reference metrics never drive the verdict");
 });
+
+test("M2 report carries definitions, provenance and independent model self-score coverage", () => {
+  const { store, dbPath, outDir } = freshEnv();
+  let report;
+  try {
+    for (const [entity, predicate, score] of [
+      ["mc-a", "分数", 0.6],
+      ["mc-b", "分数", 0.59],
+      ["mc-c", "分数", 0.9],
+      ["mc-d", "分数", null],
+    ]) store.writeFact({ ...durable(predicate, String(score)), entity: { name: entity, type: "service" }, cardinality: "single", modelConfidence: score });
+    store.writeFact(durable("负责人", "张三", { entity: { name: "mc-user", type: "service" }, cardinality: "single", evidenceKind: "user_stated", evidenceLevel: "explicit_user" }));
+    store.writeFact(durable("实测值", "17", { entity: { name: "mc-tool", type: "service" }, cardinality: "single", evidenceKind: "tool_observed" }));
+    const accepted = store.writeFact(durable("约定", "每天", { entity: { name: "mc-ok", type: "service" }, cardinality: "single", modelConfidence: 0.8 })).fact;
+    store.db.prepare("UPDATE facts SET approval = 'proposal_accepted' WHERE id = ?").run(accepted.id);
+  } finally { store.close(); }
+  report = runReport(dbPath, outDir);
+  assert.equal(report.reportVersion, REPORT_VERSION);
+  assert.equal(report.ruleVersion, "2026-12-24.2");
+  assert.equal(report.status, "PASS");
+  assert.equal(report.metrics.modelConfidenceKnown.value, 4, "0.6, 0.59, 0.9 and 0.8 are known; NULL is not");
+  assert.equal(report.metrics.modelConfidenceKnown.pass, null);
+  assert.equal(report.metrics.modelLowConfidenceActive.value, 1, "0.59 is low; the 0.6 boundary is not");
+  assert.equal(report.metrics.modelLowConfidenceActive.pass, null);
+  assert.deepEqual(report.provenance.origin, { assistant_asserted: 5, user_stated: 1, tool_observed: 1, none: 0 });
+  assert.deepEqual(report.provenance.approval, { proposal_accepted: 1, none: 6 });
+  assert.deepEqual(report.provenance.modelConfidence, { known: 4, unknown: 3, lt060: 1, gte060: 3 });
+  assert.deepEqual(report.detail.origin, { assistant_asserted: 5, user_stated: 1, tool_observed: 1 }, "detail.origin stays compatible");
+  assert.equal(report.detail.governance.pendingWaiting, report.metrics.pendingWaiting.value);
+  assert.equal(typeof report.detail.governance.proposals.byStatus, "object");
+  assert.equal(typeof report.detail.governance.dedup.byStatus, "object");
+  assert.equal(report.detail.governance.extract.runs7d, report.detail.extractRuns);
+  assert.equal(report.detail.governance.dreams.hit, report.detail.dreamHeat.hit);
+  assert.deepEqual(Object.keys(report.definitions.metrics), Object.keys(report.metrics), "definitions cover every metric in one order");
+  for (const [key, def] of Object.entries(report.definitions.metrics)) {
+    assert.equal(def.label, key);
+    assert.equal(def.rule, report.metrics[key].rule, key + " shares its rule with the definition table");
+    assert.ok(["threshold", "reference"].includes(def.kind), key + " has a kind");
+    assert.equal(typeof def.unit, "string");
+    assert.equal(typeof def.description, "string");
+  }
+  assert.equal(report.definitions.metrics.stateMultiValueSlots.kind, "threshold");
+  assert.equal(report.definitions.metrics.modelConfidenceKnown.kind, "reference");
+});
+
+test("M2 delta needs the same report version and metric rule", () => {
+  const { store, dbPath, outDir } = freshEnv();
+  try { store.writeFact(durable("端口", "7001", { cardinality: "single" })); } finally { store.close(); }
+  writeFileSync(join(outDir, "2000-01-01-weekly-report.json"), JSON.stringify({
+    reportVersion: REPORT_VERSION,
+    ruleVersion: "old-rule",
+    status: "PASS",
+    metrics: { activeFacts: { value: 0, pass: null, rule: "old rule text" } },
+  }), "utf8");
+  const report = runReport(dbPath, outDir);
+  assert.equal(report.detail.previousReport, "2000-01-01-weekly-report.json");
+  assert.equal(report.metrics.activeFacts.value, 1);
+  assert.equal(report.metrics.activeFacts.delta, null, "an older rule wording is not silently compared");
+});
+
+test("M2 report without the model_confidence column reports zero known without failing", async () => {
+  const { store, dbPath, outDir } = freshEnv();
+  try { store.writeFact(durable("端口", "7001", { cardinality: "single" })); } finally { store.close(); }
+  // Simulate a reader pointed at a v21-era database that has no new column.
+  const { DatabaseSync } = await import("node:sqlite");
+  const raw = new DatabaseSync(dbPath);
+  try { raw.exec("ALTER TABLE facts DROP COLUMN model_confidence"); } finally { raw.close(); }
+  const report = runReport(dbPath, outDir);
+  assert.equal(report.metrics.modelConfidenceKnown.value, 0);
+  assert.equal(report.metrics.modelLowConfidenceActive.value, 0);
+  assert.deepEqual(report.provenance.modelConfidence, { known: 0, unknown: 1, lt060: 0, gte060: 0 });
+});

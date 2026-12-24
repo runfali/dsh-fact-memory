@@ -619,6 +619,11 @@ test("expired facts expose restore on the row and in the detail pane", () => {
   const activeDetail = FactDetail({ detail: { data: { fact: { ...baseFact, status: "active" }, history: [], sources: [] } }, t, zone: "Asia/Shanghai", actions });
   assert.equal(buttons(activeDetail).some((button) => JSON.stringify(button.props.children).includes("page.restore")), false);
   assert.ok(buttons(activeDetail).some((button) => JSON.stringify(button.props.children).includes("page.expire")), "active facts still offer expire");
+  assert.equal(JSON.stringify(activeDetail).includes("page.metaModelConfidence"), false, "no model self-score row when the score was never recorded");
+  const scoredDetail = FactDetail({ detail: { data: { fact: { ...baseFact, status: "active", modelConfidence: 0.87 }, history: [], sources: [] } }, t, zone: "Asia/Shanghai", actions });
+  const scoredText = JSON.stringify(scoredDetail);
+  assert.ok(scoredText.includes("page.metaModelConfidence"), "model self-score is labelled in metadata");
+  assert.ok(scoredText.includes("0.87"), "model self-score is shown alongside provenance, not as evidence level");
 });
 
 test("QualityPanel shows the verdict, cards, advice and its states", () => {
@@ -685,4 +690,80 @@ test("QualityPanel shows the verdict, cards, advice and its states", () => {
   assert.ok(btns.length >= 3);
   btns.forEach((b) => b.props.onClick && b.props.onClick());
   assert.ok(calls.includes("load") && calls.includes("advice"));
+});
+
+test("M2 QualityPanel shows model coverage and provenance without changing the verdict", () => {
+  const start = source.indexOf("const QUALITY_PERCENT");
+  const end = source.indexOf("function MemoryPage(", start);
+  const errStart = source.indexOf("function loadErrorText(");
+  const errEnd = source.indexOf("function StatusPill(", errStart);
+  const jsx = (type, props) => ({ type, props });
+  const factory = new Function("jsx", "jsxs", "LoadError", "shortTime", source.slice(errStart, errEnd) + source.slice(start, end) + "\nreturn QualityPanel;");
+  const QualityPanel = factory(jsx, jsx, ({ error }) => ({ type: "error", props: { children: String(error) } }), (value) => String(value ?? ""));
+  const texts = (node, out = []) => {
+    if (node === null || node === undefined || typeof node === "boolean") return out;
+    if (typeof node === "string" || typeof node === "number") { out.push(String(node)); return out; }
+    if (Array.isArray(node)) { node.forEach((child) => texts(child, out)); return out; }
+    if (typeof node.type === "function") return texts(node.type(node.props), out);
+    if (node.props && node.props.children !== undefined) texts(node.props.children, out);
+    return out;
+  };
+  const t = (key, params) => key + (params ? JSON.stringify(params) : "");
+  const definitions = {
+    metrics: {
+      assistantOnlyActive: { kind: "reference" },
+      modelConfidenceKnown: { kind: "reference" },
+      modelLowConfidenceActive: { kind: "reference" },
+      stateMultiValueSlots: { kind: "threshold" },
+    },
+  };
+  const report = {
+    reportVersion: 2,
+    ruleVersion: "2026-12-24.2",
+    stamp: "2026-12-24",
+    generatedAt: "2026-12-24T01:00:00.000Z",
+    status: "PASS",
+    definitions,
+    metrics: {
+      assistantOnlyActive: { value: 500, pass: null, delta: null },
+      modelConfidenceKnown: { value: 4, pass: null, delta: null },
+      modelLowConfidenceActive: { value: 1, pass: null, delta: null },
+      stateMultiValueSlots: { value: 0, pass: true, delta: null },
+    },
+    provenance: {
+      origin: { assistant_asserted: 500, user_stated: 12, tool_observed: 3, none: 1 },
+      approval: { proposal_accepted: 7, none: 509 },
+      modelConfidence: { known: 4, unknown: 512, lt060: 1, gte060: 3 },
+    },
+    detail: { previousReport: "2026-12-23-weekly-report.json" },
+  };
+  const actions = { loadQuality: () => {}, generateQualityAdvice: () => {}, notifyCopied: () => {}, notifyCopyFailed: () => {} };
+  const node = QualityPanel({ quality: { loading: false, busy: "", error: null, adviceError: "", adviceCode: "", data: { report, advice: null, staleAdvice: null } }, t, zone: "UTC", actions });
+  const body = texts(node).join("|");
+  for (const key of ["modelConfidenceKnown", "modelLowConfidenceActive", "assistantOnlyActive"]) {
+    assert.ok(body.includes("page.quality.metric." + key + ".label"), key + " label renders");
+    assert.ok(body.includes("page.quality.metric." + key + ".hint"), key + " hint renders");
+  }
+  assert.ok(body.includes("page.quality.allGood"), "reference values do not turn the hero red");
+  assert.ok(body.includes("page.quality.provenanceTitle"));
+  assert.ok(body.includes("page.quality.provenanceNote"));
+  for (const key of ["user_stated", "tool_observed", "assistant_asserted", "none"]) assert.ok(body.includes("page.quality.origin." + key), key + " origin row");
+  for (const key of ["proposal_accepted", "none"]) assert.ok(body.includes("page.quality.approval." + key), key + " approval row");
+  assert.ok(body.includes('{"known":4,"low":1}'), "model coverage shows known and low counts");
+  assert.ok(body.includes('{"unknown":512}'), "model coverage shows unknown count");
+  assert.ok(body.includes('page.quality.provenanceKnown{"known":4,"low":1}'), "model coverage renders one translated line with its counts, not a placeholder label");
+  assert.ok(body.includes('page.quality.provenanceUnknown{"unknown":512}'), "unknown count follows the same single-line translation");
+  assert.ok(body.includes("page.quality.notComparable"), "a null delta with a prior report is not called flat");
+  const zhStart = source.indexOf("const zhPage = {");
+  const enStart = source.indexOf("const enPage = {", zhStart);
+  const enEnd = source.indexOf("const useState = react.useState", enStart);
+  const zhDict = source.slice(zhStart, enStart);
+  const enDict = source.slice(enStart, enEnd);
+  // Both dictionaries carry every new key.
+  for (const key of ["page.quality.provenanceTitle", "page.quality.provenanceNote", "page.quality.provenanceOrigin", "page.quality.provenanceApproval", "page.quality.provenanceModel", "page.quality.provenanceKnown", "page.quality.provenanceUnknown", "page.quality.origin.user_stated", "page.quality.origin.tool_observed", "page.quality.origin.assistant_asserted", "page.quality.origin.none", "page.quality.approval.proposal_accepted", "page.quality.approval.none", "page.quality.metric.modelConfidenceKnown.label", "page.quality.metric.modelConfidenceKnown.hint", "page.quality.metric.modelLowConfidenceActive.label", "page.quality.metric.modelLowConfidenceActive.hint", "page.metaModelConfidence"]) {
+    assert.ok(zhDict.includes('"' + key + '":'), key + " exists in the zh dictionary");
+    assert.ok(enDict.includes('"' + key + '":'), key + " exists in the en dictionary");
+  }
+  assert.ok(source.includes("模型自评覆盖") && source.includes("Model self-score coverage"));
+  assert.ok(source.includes("未经提案采纳") || source.includes("not proposal-accepted"));
 });

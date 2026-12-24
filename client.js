@@ -2565,6 +2565,10 @@ window.__ModuleLoader__.load({
       ".FM_pgQBusy::before{content:'';width:12px;height:12px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-brand-primary);animation:FM_pgQSpin .8s linear infinite;display:inline-block}" +
       "@keyframes FM_pgQSpin{to{transform:rotate(360deg)}}" +
       ".FM_pgQNote{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-tertiary)}" +
+      ".FM_pgQProvCard{gap:5px}" +
+      ".FM_pgQProvRow{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;line-height:1.55}" +
+      ".FM_pgQProvLabel{color:var(--dsw-alias-label-secondary)}" +
+      ".FM_pgQProvValue{font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}" +
       "@media (prefers-reduced-motion:reduce){.FM_pgQCard,.FM_pgQBusy::before{transition:none;animation:none}}" +
       "@media (max-width:720px){.FM_pgQGrid{grid-template-columns:minmax(0,1fr)}.FM_pgQHero{padding:15px}}";
 
@@ -2656,6 +2660,7 @@ window.__ModuleLoader__.load({
       "page.metaValid": "有效区间",
       "page.metaFromStart": "起始",
       "page.metaOpen": "至今",
+      "page.metaModelConfidence": "模型自评",
       "page.entityCount": "这个主体共有 {n} 条事实",
       "page.proposalNone": "无现值",
       "page.proposalConfidence": "置信度 {n}%",
@@ -2942,6 +2947,19 @@ window.__ModuleLoader__.load({
       "page.quality.metricsTitle": "阈值指标",
       "page.quality.metricsMeta": "{pass}/{total} 达标",
       "page.quality.infoTitle": "参考指标（不计入达标判定）",
+      "page.quality.provenanceTitle": "来源构成（活跃事实）",
+      "page.quality.provenanceNote": "仅展示来源与模型自评分；模型自评分不是质量结论，未记录自评的事实不显示该分。",
+      "page.quality.provenanceOrigin": "事实来源",
+      "page.quality.provenanceApproval": "审批标记",
+      "page.quality.provenanceModel": "模型自评覆盖",
+      "page.quality.origin.assistant_asserted": "助手陈述",
+      "page.quality.origin.user_stated": "用户陈述",
+      "page.quality.origin.tool_observed": "工具实测",
+      "page.quality.origin.none": "未知",
+      "page.quality.approval.proposal_accepted": "经提案采纳",
+      "page.quality.approval.none": "未标记",
+      "page.quality.provenanceKnown": "已知 {known} 条（低分 {low} 条）",
+      "page.quality.provenanceUnknown": "未知 {unknown} 条",
       "page.quality.aiTitle": "AI 处理建议",
       "page.quality.aiHint": "只读分析：AI 看到的是上面的汇总指标、错误码和实体/属性名（不含事实值和会话原文），不会修改任何数据；涉及生产数据的操作请先 dry-run、备份并确认。",
       "page.quality.aiGenerate": "让 AI 分析",
@@ -2974,6 +2992,10 @@ window.__ModuleLoader__.load({
       "page.quality.metric.assistantOnlyActive.hint": "由助手回复写入、尚未经提案采纳或升级为其他来源的事实条数；仅表示来源，不代表质量差或过期。",
       "page.quality.metric.proposalAcceptedActive.label": "经提案采纳的活跃事实",
       "page.quality.metric.proposalAcceptedActive.hint": "审批来源为提案采纳的活跃条目，包含用户陈述、工具实测与助手陈述等所有原始来源。",
+      "page.quality.metric.modelConfidenceKnown.label": "记录模型自评的事实",
+      "page.quality.metric.modelConfidenceKnown.hint": "活跃事实中记录了模型自评分的条数；只反映覆盖率，旧数据、手动写入或模型未返回分数时为空，不代表质量差。",
+      "page.quality.metric.modelLowConfidenceActive.label": "模型自评偏低仍活跃",
+      "page.quality.metric.modelLowConfidenceActive.hint": "活跃事实中模型自评低于 0.6 的条数；低分通常先进入待审提案，采纳后可能保留低分，仅作观察、不直接判异常。",
       "page.quality.metric.multiValueSlots.label": "同槽多值",
       "page.quality.metric.multiValueSlots.hint": "同一主体的同一属性有多个当前值；不同属性的值重复不算问题。",
       "page.quality.metric.stateMultiValueSlots.label": "状态类多值槽",
@@ -3085,6 +3107,7 @@ window.__ModuleLoader__.load({
       "page.metaValid": "Valid window",
       "page.metaFromStart": "start",
       "page.metaOpen": "open",
+      "page.metaModelConfidence": "Model self-score",
       "page.entityCount": "{n} facts about this subject",
       "page.proposalNone": "nothing",
       "page.proposalConfidence": "{n}% confidence",
@@ -3371,6 +3394,19 @@ window.__ModuleLoader__.load({
       "page.quality.metricsTitle": "Threshold checks",
       "page.quality.metricsMeta": "{pass}/{total} passing",
       "page.quality.infoTitle": "Reference metrics (not counted in pass/fail)",
+      "page.quality.provenanceTitle": "Provenance (active facts)",
+      "page.quality.provenanceNote": "Shows origin and model self-scores only; a self-score is not a quality verdict, and facts without one show no score.",
+      "page.quality.provenanceOrigin": "Origin",
+      "page.quality.provenanceApproval": "Approval",
+      "page.quality.provenanceModel": "Model self-score coverage",
+      "page.quality.origin.assistant_asserted": "Assistant stated",
+      "page.quality.origin.user_stated": "User stated",
+      "page.quality.origin.tool_observed": "Tool observed",
+      "page.quality.origin.none": "Unknown",
+      "page.quality.approval.proposal_accepted": "Proposal accepted",
+      "page.quality.approval.none": "Unmarked",
+      "page.quality.provenanceKnown": "{known} known ({low} low)",
+      "page.quality.provenanceUnknown": "{unknown} unknown",
       "page.quality.aiTitle": "AI recommendations",
       "page.quality.aiHint": "Read-only analysis: the model sees the metrics above plus error codes and entity/attribute names (no fact values or raw conversation text) and changes nothing. Any production-data action still needs a dry-run, a backup and your confirmation.",
       "page.quality.aiGenerate": "Ask AI",
@@ -3403,6 +3439,10 @@ window.__ModuleLoader__.load({
       "page.quality.metric.assistantOnlyActive.hint": "Facts written from assistant replies without proposal acceptance or a source upgrade; a source count, not a quality or expiry judgement.",
       "page.quality.metric.proposalAcceptedActive.label": "Proposal-accepted active facts",
       "page.quality.metric.proposalAcceptedActive.hint": "Active rows approved through a proposal, covering user-stated, tool-observed and assistant-stated origins alike.",
+      "page.quality.metric.modelConfidenceKnown.label": "Facts with a model self-score",
+      "page.quality.metric.modelConfidenceKnown.hint": "Active facts that carry a recorded model self-score; coverage only. Legacy rows, manual writes or replies without a parsable score have none and are not a quality verdict.",
+      "page.quality.metric.modelLowConfidenceActive.label": "Active facts with low model self-score",
+      "page.quality.metric.modelLowConfidenceActive.hint": "Active facts whose model self-score is below 0.6; low scores usually become proposals and may stay after acceptance. For observation only, not a failing gate.",
       "page.quality.metric.multiValueSlots.label": "Multi-value slots",
       "page.quality.metric.multiValueSlots.hint": "One subject and attribute with several current values; repeated values across different attributes are fine.",
       "page.quality.metric.stateMultiValueSlots.label": "State slots with multiple values",
@@ -4972,6 +5012,12 @@ window.__ModuleLoader__.load({
                   jsx("dd", { children: String(fact.recordRevision) }),
                   jsx("dt", { children: t("page.metaValid") }),
                   jsx("dd", { children: `${fact.validFrom ? shortTime(fact.validFrom, zone) : t("page.metaFromStart")} → ${fact.validTo ? shortTime(fact.validTo, zone) : t("page.metaOpen")}` }),
+                  fact.modelConfidence === null || fact.modelConfidence === undefined
+                    ? null
+                    : jsx("dt", { children: t("page.metaModelConfidence") }),
+                  fact.modelConfidence === null || fact.modelConfidence === undefined
+                    ? null
+                    : jsx("dd", { children: Number(fact.modelConfidence).toFixed(2) }),
                 ],
               }),
             ],
@@ -8492,7 +8538,11 @@ window.__ModuleLoader__.load({
         return jsx("div", { className: "FM_pgQuality", children: jsx("p", { className: "FM_pgMuted", children: t("page.loading") }) });
       }
       const metrics = report.metrics || {};
-      const keys = Object.keys(metrics);
+      const defs = report.definitions && typeof report.definitions.metrics === "object" ? report.definitions.metrics : {};
+      // Definitions own the metric order and threshold/reference classification;
+      // unknown extras in an older payload still render after the known keys.
+      const keys = Object.keys(defs).filter((key) => metrics[key]);
+      for (const key of Object.keys(metrics)) if (!keys.includes(key)) keys.push(key);
       const judged = keys.filter((key) => metrics[key] && metrics[key].pass !== null && metrics[key].pass !== undefined);
       const info = keys.filter((key) => metrics[key] && (metrics[key].pass === null || metrics[key].pass === undefined));
       const failing = judged.filter((key) => metrics[key].pass === false);
@@ -8615,6 +8665,49 @@ window.__ModuleLoader__.load({
           ] }),
         ];
       }
+      const provenance = report.provenance && typeof report.provenance === "object" ? report.provenance : null;
+      const provRow = (label, value) => jsxs("div", {
+        className: "FM_pgQProvRow",
+        children: [
+          jsx("span", { className: "FM_pgQProvLabel", children: t(label) }),
+          jsx("strong", { className: "FM_pgQProvValue", children: String(value) }),
+        ],
+      });
+      const provText = (text) => jsx("div", { className: "FM_pgQProvRow", children: jsx("span", { className: "FM_pgQProvLabel", children: text }) });
+      const provenanceNode = provenance ? jsxs("section", {
+        className: "FM_pgQSection FM_pgQProvenance",
+        children: [
+          jsx("div", { className: "FM_pgQSectionHead", children: jsx("h3", { className: "FM_pgQSectionTitle", children: t("page.quality.provenanceTitle") }) }),
+          jsxs("div", {
+            className: "FM_pgQGrid",
+            children: [
+              jsxs("article", {
+                className: "FM_pgQCard FM_pgQProvCard",
+                children: [
+                  jsx("span", { className: "FM_pgQLabel", children: t("page.quality.provenanceOrigin") }),
+                  ...["user_stated", "tool_observed", "assistant_asserted", "none"].map((key) => provRow("page.quality.origin." + key, Number(provenance.origin?.[key] ?? 0))),
+                ],
+              }),
+              jsxs("article", {
+                className: "FM_pgQCard FM_pgQProvCard",
+                children: [
+                  jsx("span", { className: "FM_pgQLabel", children: t("page.quality.provenanceApproval") }),
+                  ...["proposal_accepted", "none"].map((key) => provRow("page.quality.approval." + key, Number(provenance.approval?.[key] ?? 0))),
+                ],
+              }),
+              jsxs("article", {
+                className: "FM_pgQCard FM_pgQProvCard",
+                children: [
+                  jsx("span", { className: "FM_pgQLabel", children: t("page.quality.provenanceModel") }),
+                  provText(t("page.quality.provenanceKnown", { known: Number(provenance.modelConfidence?.known ?? 0), low: Number(provenance.modelConfidence?.lt060 ?? 0) })),
+                  provText(t("page.quality.provenanceUnknown", { unknown: Number(provenance.modelConfidence?.unknown ?? 0) })),
+                ],
+              }),
+            ],
+          }),
+          jsx("p", { className: "FM_pgQNote", children: t("page.quality.provenanceNote") }),
+        ],
+      }) : null;
       return jsxs("div", {
         className: "FM_pgQuality",
         children: [
@@ -8674,6 +8767,7 @@ window.__ModuleLoader__.load({
                 ],
               })
             : null,
+          provenanceNode,
           jsxs("section", {
             className: "FM_pgQSection",
             children: [

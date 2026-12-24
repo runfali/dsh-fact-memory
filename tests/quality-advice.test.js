@@ -200,6 +200,54 @@ test("no-failing report scope overrides any model action item deterministically"
   assert.equal(scopeAdviceToReport(model, failing), model, "a real threshold failure keeps the model advice for review");
 });
 
+test("M2 advice policy treats provenance and model self-scores as reference data only", () => {
+  assert.equal(QUALITY_ADVICE_POLICY_VERSION, 3);
+  for (const system of [QUALITY_ADVICE_SYSTEM, QUALITY_ADVICE_SYSTEM_EN]) {
+    assert.match(system, /modelConfidenceKnown/);
+    assert.match(system, /assistantOnlyActive/);
+    assert.match(system, /参考项一律不进 action items|No reference metric may ever become an action item/);
+  }
+  assert.match(QUALITY_ADVICE_SYSTEM, /绝不能推断事实质量差/);
+  assert.match(QUALITY_ADVICE_SYSTEM, /未记录自评的事实不显示该分/);
+  assert.match(QUALITY_ADVICE_SYSTEM, /不得仅因为这两个数字大就建议按来源批量删除/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /never implies poor quality/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /Never suggest bulk deletion, expiry or rewriting by origin/);
+  const report = {
+    reportVersion: 2,
+    ruleVersion: "2026-12-24.2",
+    status: "PASS",
+    definitions: { metrics: { assistantOnlyActive: { kind: "reference", rule: "informational" } } },
+    metrics: {
+      stateMultiValueSlots: { value: 0, pass: true, rule: "= 0", delta: null },
+      assistantOnlyActive: { value: 999, pass: null, rule: "informational", delta: 500 },
+      modelConfidenceKnown: { value: 0, pass: null, rule: "informational", delta: -12 },
+      modelLowConfidenceActive: { value: 40, pass: null, rule: "informational", delta: 40 },
+    },
+    provenance: {
+      origin: { assistant_asserted: 999, user_stated: 0, tool_observed: 0, none: 0 },
+      approval: { proposal_accepted: 0, none: 999 },
+      modelConfidence: { known: 0, unknown: 999, lt060: 0, gte060: 0 },
+    },
+    detail: {
+      origin: { assistant_asserted: 999 },
+      governance: { proposals: { pending: 30 }, dedup: { stuck: 0 }, extract: { errors7d: 0 }, dreams: { hit: 0, read: 0 }, pendingWaiting: 0 },
+      previousReport: "2026-12-23-weekly-report.json",
+    },
+  };
+  const prompt = buildQualityAdvicePrompt(report, { lang: "zh" });
+  assert.ok(prompt.includes('"reportVersion": 2'));
+  assert.ok(prompt.includes('"ruleVersion": "2026-12-24.2"'));
+  assert.ok(prompt.includes('"provenance"'));
+  assert.ok(prompt.includes('"governance"'));
+  assert.ok(prompt.includes('"modelConfidenceKnown": {'));
+  assert.match(prompt, /"known": 0/);
+  assert.match(prompt, /"unknown": 999/);
+  // Even a wildly populated reference metric never yields an action item.
+  const fromModel = { summary: "清理 999 条助手事实", items: [{ severity: "high", title: "清理", evidence: "assistantOnlyActive=999", advice: "批量失效", command: "" }] };
+  assert.deepEqual(scopeAdviceToReport(fromModel, report, { lang: "zh" }), { summary: QUALITY_ADVICE_ALL_CLEAR.zh, items: [] });
+  assert.deepEqual(scopeAdviceToReport(fromModel, report, { lang: "en" }), { summary: QUALITY_ADVICE_ALL_CLEAR.en, items: [] });
+});
+
 test("the panel route returns the live report and saves it with the shared report files", async () => {
   const { ctx, dataDir } = boot({ llm: scriptedLlm(["{}"]) });
   try {

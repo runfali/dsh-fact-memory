@@ -11,7 +11,36 @@ import { sha256 } from "./util.js";
 import { isStatePredicate } from "./state.js";
 
 export const REPORT_VERSION = 2;
-export const RULE_VERSION = "2026-12-24.1";
+export const RULE_VERSION = "2026-12-24.2";
+
+// One table defines every report metric: its rule (also used for delta
+// compatibility), kind, unit and plain description. The JSON report, Markdown
+// output and the AI brief all derive from this; the panel localises labels and
+// hints via client i18n and reads the metric order from the report's definitions.
+export const WEEKLY_METRIC_DEFINITIONS = {
+  activeFacts: { kind: "reference", unit: "count", rule: "informational", description: "Currently active facts." },
+  supersededFacts: { kind: "reference", unit: "count", rule: "informational", description: "Historical facts replaced by a newer value." },
+  assistantOnlyActive: { kind: "reference", unit: "count", rule: "informational: assistant_asserted active rows not accepted through a proposal", description: "Active facts originating from assistant statements and not accepted through a proposal; source count only, not a quality judgement." },
+  proposalAcceptedActive: { kind: "reference", unit: "count", rule: "informational: active rows with approval=proposal_accepted (any origin)", description: "Active facts approved through a proposal, of any original origin." },
+  modelConfidenceKnown: { kind: "reference", unit: "count", rule: "informational: active rows with a recorded model_confidence", description: "Active facts carrying a real model self-score; NULL means no parsable score was recorded, not a low score." },
+  modelLowConfidenceActive: { kind: "reference", unit: "count", rule: "informational: active rows with model_confidence < 0.6", description: "Active facts whose recorded model self-score is below 0.6; observation only, not a failing gate." },
+  multiValueSlots: { kind: "threshold", unit: "slots", rule: "<= 400 (distinct predicates legitimately repeat)", description: "Active rows grouped by entity_id+predicate+scope+qualifiers_key with more than one value." },
+  stateMultiValueSlots: { kind: "threshold", unit: "slots", rule: "= 0 (state slots are single-valued since P0-2)", description: "Multi-value slots whose predicate is recognised as state-like by src/state.js isStatePredicate." },
+  pendingWaiting: { kind: "threshold", unit: "count", rule: "<= 10", description: "Extraction pending items still waiting." },
+  extractErrors7d: { kind: "threshold", unit: "count", rule: "<= 30% of runs in 7 days", description: "Error or invalid extraction runs in the window." },
+  extractRecovered7d: { kind: "reference", unit: "count", rule: "informational: error runs whose session later succeeded", description: "Failed runs in the window recovered by a later successful run of the same session." },
+  dedupStuck: { kind: "threshold", unit: "count", rule: "<= 5 (failed pairs at the attempt cap)", description: "Failed dedup judgement pairs that reached the attempt cap." },
+  pendingProposals: { kind: "reference", unit: "count", rule: "informational", description: "Proposals waiting for the user's decision." },
+  calibrations: { kind: "reference", unit: "count", rule: "informational: calibration retired by P1-1 decision; rerank sorts only (rerank_uncalibrated)", description: "Stored rerank calibrations; retired as a gate, shown for context only." },
+  vectorGenerations: { kind: "threshold", unit: "generations", rule: "<= 1 (old generations are dead weight)", description: "Distinct embedding generations present in fact_vectors." },
+  goldenHit5: { kind: "threshold", unit: "ratio", rule: ">= 0.8 (latest retrieval eval)", description: "Golden retrieval hit rate at top 5 from the latest evaluation file." },
+  goldenMrr: { kind: "threshold", unit: "ratio", rule: ">= 0.7 (latest retrieval eval)", description: "Golden retrieval mean reciprocal rank from the latest evaluation file." },
+  searchCalls7d: { kind: "reference", unit: "count", rule: "informational: memory_search calls in 7 days", description: "memory_search calls recorded in the window." },
+  searchZeroRate7d: { kind: "reference", unit: "ratio", rule: "informational: share of searches that returned nothing", description: "Share of searches that returned no results." },
+  searchDegradedRate7d: { kind: "threshold", unit: "ratio", rule: "<= 0.2 (a configured channel that failed)", description: "Share of searches where a configured vector or rerank channel failed; null without search samples." },
+  searchAvgMs7d: { kind: "reference", unit: "ms", rule: "informational: mean latency per memory_search", description: "Mean end-to-end memory_search latency." },
+  dbBytes: { kind: "reference", unit: "bytes", rule: "informational", description: "Database size in bytes." },
+};
 
 const count = (db, sql, ...params) => Number(db.prepare(sql).get(...params)?.n ?? 0);
 // The live store can lag the code (a running plugin migrates on its next
@@ -40,6 +69,7 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   const files = listDir(outDir);
   const facts = (where = "1 = 1") => count(db, `SELECT COUNT(*) AS n FROM facts f WHERE ${where}`);
   const origin = Object.fromEntries(db.prepare("SELECT COALESCE(evidence_kind, 'none') AS k, COUNT(*) AS n FROM facts WHERE status = 'active' GROUP BY k ORDER BY n DESC").all().map((row) => [row.k, Number(row.n)]));
+  const activeTotal = facts("f.status = 'active'");
   // Source only: assistant-originated rows that no proposal has upgraded. The old
   // confidence<0.85 metric was mostly the assistant source default (0.6), not a
   // model score, so it says nothing about quality.
@@ -50,6 +80,21 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   const accepted = hasColumn(db, "facts", "approval")
     ? count(db, "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND approval = 'proposal_accepted'")
     : 0;
+  // Only real model self-scores: NULL means the model never supplied a
+  // parsable score and must not be folded into a low-confidence bucket.
+  const hasModelScore = hasColumn(db, "facts", "model_confidence");
+  const modelKnown = hasModelScore ? count(db, "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND model_confidence IS NOT NULL") : 0;
+  const modelLow = hasModelScore ? count(db, "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND model_confidence < 0.6") : 0;
+  const provenance = {
+    origin: {
+      assistant_asserted: origin.assistant_asserted ?? 0,
+      user_stated: origin.user_stated ?? 0,
+      tool_observed: origin.tool_observed ?? 0,
+      none: origin.none ?? 0,
+    },
+    approval: { proposal_accepted: accepted, none: Math.max(0, activeTotal - accepted) },
+    modelConfidence: { known: modelKnown, unknown: Math.max(0, activeTotal - modelKnown), lt060: modelLow, gte060: Math.max(0, modelKnown - modelLow) },
+  };
   // A slot is entity+predicate+scope+qualifiers with more than one live value;
   // state-like predicates should never be here after P0-2. Group exactly like
   // the store's slot (predicate NOCASE) and classify state predicates with the
@@ -123,28 +168,34 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   }
   const evalReport = files.filter((name) => name.endsWith("-retrieval-eval.json")).sort().reverse().find((name) => readJson(join(outDir, name))?.aggregate) ?? null;
   const golden = evalReport ? readJson(join(outDir, evalReport)).aggregate : null;
-  const metrics = {
-    activeFacts: { value: facts("f.status = 'active'"), pass: null, rule: "informational" },
-    supersededFacts: { value: facts("f.status = 'superseded'"), pass: null, rule: "informational" },
-    assistantOnlyActive: { value: assistantOnly, pass: null, rule: "informational: assistant_asserted active rows not accepted through a proposal" },
-    proposalAcceptedActive: { value: accepted, pass: null, rule: "informational: active rows with approval=proposal_accepted (any origin)" },
-    multiValueSlots: { value: multiSlots, pass: multiSlots <= 400, rule: "<= 400 (distinct predicates legitimately repeat)" },
-    stateMultiValueSlots: { value: stateMultiSlots, pass: stateMultiSlots === 0, rule: "= 0 (state slots are single-valued since P0-2)" },
-    pendingWaiting: { value: pending, pass: pending <= 10, rule: "<= 10" },
-    extractErrors7d: { value: errorRuns.length, pass: runs.length === 0 || errorRuns.length / runs.length <= 0.3, rule: "<= 30% of runs in 7 days" },
-    extractRecovered7d: { value: recovered, pass: null, rule: "informational: error runs whose session later succeeded" },
-    dedupStuck: { value: dedupStuck, pass: dedupStuck <= 5, rule: "<= 5 (failed pairs at the attempt cap)" },
-    pendingProposals: { value: proposals.pending ?? 0, pass: null, rule: "informational" },
-    calibrations: { value: calibrations, pass: null, rule: "informational: calibration retired by P1-1 decision; rerank sorts only (rerank_uncalibrated)" },
-    vectorGenerations: { value: vectorGenerations, pass: vectorGenerations <= 1, rule: "<= 1 (old generations are dead weight)" },
-    goldenHit5: { value: golden?.hitRate ?? null, pass: golden ? golden.hitRate >= 0.8 : null, rule: ">= 0.8 (latest retrieval eval)" },
-    goldenMrr: { value: golden?.mrr ?? null, pass: golden ? golden.mrr >= 0.7 : null, rule: ">= 0.7 (latest retrieval eval)" },
-    searchCalls7d: { value: usage ? searches : null, pass: null, rule: "informational: memory_search calls in 7 days" },
-    searchZeroRate7d: { value: usage ? rate("zero_results") : null, pass: null, rule: "informational: share of searches that returned nothing" },
-    searchDegradedRate7d: { value: usage ? rate("degraded") : null, pass: usage && searches > 0 ? (usage.counters.degraded ?? 0) / searches <= 0.2 : null, rule: "<= 0.2 (a configured channel that failed)" },
-    searchAvgMs7d: { value: usage && searches > 0 ? Math.round((usage.counters.latency_ms ?? 0) / searches) : null, pass: null, rule: "informational: mean latency per memory_search" },
-    dbBytes: { value: dbBytes, pass: null, rule: "informational" },
+  const measured = {
+    activeFacts: [activeTotal, null],
+    supersededFacts: [facts("f.status = 'superseded'"), null],
+    assistantOnlyActive: [assistantOnly, null],
+    proposalAcceptedActive: [accepted, null],
+    modelConfidenceKnown: [modelKnown, null],
+    modelLowConfidenceActive: [modelLow, null],
+    multiValueSlots: [multiSlots, multiSlots <= 400],
+    stateMultiValueSlots: [stateMultiSlots, stateMultiSlots === 0],
+    pendingWaiting: [pending, pending <= 10],
+    extractErrors7d: [errorRuns.length, runs.length === 0 || errorRuns.length / runs.length <= 0.3],
+    extractRecovered7d: [recovered, null],
+    dedupStuck: [dedupStuck, dedupStuck <= 5],
+    pendingProposals: [proposals.pending ?? 0, null],
+    calibrations: [calibrations, null],
+    vectorGenerations: [vectorGenerations, vectorGenerations <= 1],
+    goldenHit5: [golden?.hitRate ?? null, golden ? golden.hitRate >= 0.8 : null],
+    goldenMrr: [golden?.mrr ?? null, golden ? golden.mrr >= 0.7 : null],
+    searchCalls7d: [usage ? searches : null, null],
+    searchZeroRate7d: [usage ? rate("zero_results") : null, null],
+    searchDegradedRate7d: [usage ? rate("degraded") : null, usage && searches > 0 ? (usage.counters.degraded ?? 0) / searches <= 0.2 : null],
+    searchAvgMs7d: [usage && searches > 0 ? Math.round((usage.counters.latency_ms ?? 0) / searches) : null, null],
+    dbBytes: [dbBytes, null],
   };
+  const metrics = Object.fromEntries(Object.entries(WEEKLY_METRIC_DEFINITIONS).map(([key, def]) => {
+    const [value, pass] = measured[key] ?? [null, null];
+    return [key, { value, pass, rule: def.rule }];
+  }));
   // Only compare like with like: a report written under another metric definition
   // or report version is still named as the previous file, but its deltas are unknown.
   for (const [key, metric] of Object.entries(metrics)) {
@@ -167,6 +218,7 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     weekStart: since,
     db: dbPath,
     definitions: {
+      metrics: Object.fromEntries(Object.entries(WEEKLY_METRIC_DEFINITIONS).map(([key, def]) => [key, { label: key, ...def }])),
       window: "last 7 days for run-based metrics; point-in-time for the rest",
       multiValueSlots: "active rows grouped by entity_id+predicate+scope+qualifiers_key with >1 value",
       stateMultiValueSlots: "the same, restricted to predicates recognised by src/state.js isStatePredicate (状态/结果/版本/耗时/速度/显存占用/内存占用/status/version/...)",
@@ -178,8 +230,16 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     },
     status,
     metrics,
+    provenance,
     detail: {
       origin,
+      governance: {
+        proposals: { byStatus: proposals, pending: proposals.pending ?? 0 },
+        dedup: { byStatus: dedup, stuck: dedupStuck },
+        extract: { runs7d: runs.length, errors7d: errorRuns.length, recovered7d: recovered, errorCodes },
+        dreams: { byStatus: dreams, hit: dreamHeat.hit, read: dreamHeat.read },
+        pendingWaiting: pending,
+      },
       proposals,
       dedup,
       dreams,
@@ -206,7 +266,7 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     "",
     "| 指标 | 值 | 变化 | 判定 | 口径 |",
     "|---|---:|---:|---|---|",
-    ...Object.entries(report.metrics).map(([key, metric]) => `| ${key} | ${cell(metric.value)} | ${metric.delta === null ? "-" : (metric.delta > 0 ? "+" : "") + metric.delta} | ${mark(metric.pass)} | ${metric.rule} |`),
+    ...Object.entries(report.metrics).map(([key, metric]) => `| ${key} | ${cell(metric.value)} | ${metric.delta === null ? "-" : (metric.delta > 0 ? "+" : "") + metric.delta} | ${mark(metric.pass)} | ${WEEKLY_METRIC_DEFINITIONS[key].rule} |`),
     "",
     "## 三项队列",
     "",
