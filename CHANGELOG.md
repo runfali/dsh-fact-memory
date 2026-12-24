@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 — 2026-12-24
 
 - Quality tab in the fact-memory panel: the weekly report is now also computed on demand from the live store (`POST /api/fact-memory/quality`), saved as `<dataDir>/reports/<date>-weekly-report.{json,md}` and rendered as human-readable cards (verdict, value, delta vs the previous snapshot, plain-language hint per metric, failing metrics first). The report builder moved to `src/weekly.js` so the CLI (`scripts/weekly-report.mjs --out`) and the panel share one definition; the CLI now defaults to `<dataDir>/reports` so panel snapshots, previous-week reports and the golden eval result are found in the same place.
 - AI recommendations (`POST /api/fact-memory/quality-advice`): the configured extraction model receives the report metrics plus error codes and entity/attribute names (never fact values or raw messages) and returns up to six prioritized suggestions with evidence, next step and an optional command; advice is cached in `<dataDir>/quality/advice.json` keyed by the report signature and UI language and shown as stale when metrics no longer match. Same-language requests share one in-flight call; another language queues behind it. No model and unparseable answers produce readable errors with retry in the panel.
