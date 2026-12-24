@@ -84,3 +84,17 @@ test("weekly report uses the previous older report and treats retired calibratio
   assert.equal(second.metrics.activeFacts.delta, 1);
   assert.equal(second.status, "PASS");
 });
+
+test("a damaged history or eval snapshot is skipped instead of failing the whole report", () => {
+  const { store, dbPath, outDir } = freshEnv();
+  try { store.close(); } catch { /* ignore */ }
+  writeFileSync(join(outDir, "2000-01-01-weekly-report.json"), "{broken", "utf8");
+  writeFileSync(join(outDir, "2000-01-02-weekly-report.json"), "[]", "utf8");
+  writeFileSync(join(outDir, "2000-01-03-weekly-report.json"), JSON.stringify({ metrics: { activeFacts: { value: 7 } } }), "utf8");
+  writeFileSync(join(outDir, "2001-01-03-retrieval-eval.json"), "{broken", "utf8");
+  writeFileSync(join(outDir, "2001-01-02-retrieval-eval.json"), JSON.stringify({ aggregate: { hitRate: 0.9, mrr: 0.8 } }), "utf8");
+  const report = runReport(dbPath, outDir);
+  assert.equal(report.detail.previousReport, "2000-01-03-weekly-report.json", "newest non-array readable report wins");
+  assert.equal(report.metrics.goldenHit5.value, 0.9);
+  assert.equal(report.metrics.goldenMrr.value, 0.8);
+});

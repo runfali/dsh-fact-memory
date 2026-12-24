@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
     const NS = "dsh-fact-memory";
     const NET_TIMEOUT_MS = 8000;
     let dateLocale = () => "zh-CN";
+    const qualityLang = () => (String(dateLocale()).toLowerCase().startsWith("en") ? "en" : "zh");
     // A credential is the user's data, but the library is also a screen that gets
     // shared: show it masked until asked for.
     const MASKED = "••••••••";
@@ -2931,6 +2932,7 @@ window.__ModuleLoader__.load({
       "page.quality.fail": "需关注",
       "page.quality.noPrev": "首次记录，无上期可比",
       "page.quality.flat": "与上期持平",
+      "page.quality.notComparable": "暂无同口径上期数据",
       "page.quality.vsPrev": "较上期 {delta}",
       "page.quality.attentionTitle": "需要优先处理",
       "page.quality.attentionHint": "以下指标没有通过阈值，AI 建议会优先解释它们并给出下一步。",
@@ -2938,7 +2940,7 @@ window.__ModuleLoader__.load({
       "page.quality.metricsMeta": "{pass}/{total} 达标",
       "page.quality.infoTitle": "参考指标（只展示，不判好坏）",
       "page.quality.aiTitle": "AI 处理建议",
-      "page.quality.aiHint": "只读分析：AI 只看到上面的汇总数字，不会修改任何数据；涉及生产数据的操作请先 dry-run、备份并确认。",
+      "page.quality.aiHint": "只读分析：AI 看到的是上面的汇总指标、错误码和实体/属性名（不含事实值和会话原文），不会修改任何数据；涉及生产数据的操作请先 dry-run、备份并确认。",
       "page.quality.aiGenerate": "让 AI 分析",
       "page.quality.aiRegenerate": "重新分析",
       "page.quality.aiBusyShort": "分析中…",
@@ -2966,8 +2968,8 @@ window.__ModuleLoader__.load({
       "page.quality.metric.supersededFacts.hint": "历史版本，只留作追溯。",
       "page.quality.metric.lowConfidenceActive.label": "低置信度活跃事实",
       "page.quality.metric.lowConfidenceActive.hint": "置信度低于 0.85 仍在库里的条目，主要是旧数据。",
-      "page.quality.metric.acceptedInference.label": "已采纳的推断",
-      "page.quality.metric.acceptedInference.hint": "曾由模型推断、后来经你确认的数量，仅供参考。",
+      "page.quality.metric.acceptedInference.label": "经提案采纳的活跃事实",
+      "page.quality.metric.acceptedInference.hint": "审批来源为提案采纳、仍在生效的条目；包含少量原本由你直接陈述的事实，仅供参考。",
       "page.quality.metric.multiValueSlots.label": "同槽多值",
       "page.quality.metric.multiValueSlots.hint": "同一主体的同一属性有多个当前值；不同属性的值重复不算问题。",
       "page.quality.metric.stateMultiValueSlots.label": "状态类多值槽",
@@ -3356,6 +3358,7 @@ window.__ModuleLoader__.load({
       "page.quality.fail": "Attention",
       "page.quality.noPrev": "First record — nothing to compare yet",
       "page.quality.flat": "unchanged from previous",
+      "page.quality.notComparable": "No comparable prior value",
       "page.quality.vsPrev": "{delta} vs previous",
       "page.quality.attentionTitle": "Needs attention first",
       "page.quality.attentionHint": "These metrics are outside their thresholds; the AI advice explains them first and suggests next steps.",
@@ -3363,7 +3366,7 @@ window.__ModuleLoader__.load({
       "page.quality.metricsMeta": "{pass}/{total} passing",
       "page.quality.infoTitle": "Reference metrics (shown, not judged)",
       "page.quality.aiTitle": "AI recommendations",
-      "page.quality.aiHint": "Read-only analysis: the model sees only the aggregated numbers above and changes nothing. Any production-data action still needs a dry-run, a backup and your confirmation.",
+      "page.quality.aiHint": "Read-only analysis: the model sees the metrics above plus error codes and entity/attribute names (no fact values or raw conversation text) and changes nothing. Any production-data action still needs a dry-run, a backup and your confirmation.",
       "page.quality.aiGenerate": "Ask AI",
       "page.quality.aiRegenerate": "Re-analyze",
       "page.quality.aiBusyShort": "Analyzing…",
@@ -3391,8 +3394,8 @@ window.__ModuleLoader__.load({
       "page.quality.metric.supersededFacts.hint": "History kept for traceability only.",
       "page.quality.metric.lowConfidenceActive.label": "Low-confidence active facts",
       "page.quality.metric.lowConfidenceActive.hint": "Rows below 0.85 confidence still in the library, mostly legacy data.",
-      "page.quality.metric.acceptedInference.label": "Accepted inferences",
-      "page.quality.metric.acceptedInference.hint": "Originally inferred by a model and later confirmed by you; for reference only.",
+      "page.quality.metric.acceptedInference.label": "Active facts accepted from proposals",
+      "page.quality.metric.acceptedInference.hint": "Active rows whose approval origin is an accepted proposal; includes a few facts originally stated directly by you. For reference only.",
       "page.quality.metric.multiValueSlots.label": "Multi-value slots",
       "page.quality.metric.multiValueSlots.hint": "One subject and attribute with several current values; repeated values across different attributes are fine.",
       "page.quality.metric.stateMultiValueSlots.label": "State slots with multiple values",
@@ -4311,7 +4314,8 @@ window.__ModuleLoader__.load({
         const ticket = (qualityRequest += 1);
         const current = store.getSnapshot().quality;
         patch({ quality: { ...current, loading: true, error: null } });
-        return postJson("quality", {}).then((payload) => {
+        const lang = qualityLang();
+        return postJson("quality", { lang }).then((payload) => {
           if (ticket !== qualityRequest) return payload;
           const now = store.getSnapshot().quality;
           patch({
@@ -4324,20 +4328,21 @@ window.__ModuleLoader__.load({
           });
           // Nothing current to show yet: ask the model once for this report shape.
           const signature = payload.ok ? String(payload.report?.signature ?? "") : "";
-          if (signature !== "" && !payload.advice && signature !== qualityAutoTried) {
-            qualityAutoTried = signature;
-            generateQualityAdvice();
+          const attemptKey = signature + ":" + lang;
+          if (signature !== "" && !payload.advice && attemptKey !== qualityAutoTried) {
+            qualityAutoTried = attemptKey;
+            generateQualityAdvice(lang);
           }
           return payload;
         });
       };
 
-      const generateQualityAdvice = () => {
+      const generateQualityAdvice = (forcedLang) => {
         const current = store.getSnapshot().quality;
         if (current.busy !== "") return Promise.resolve();
         const ticket = (qualityAdviceRequest += 1);
         patch({ quality: { ...current, busy: "advice", adviceError: "", adviceCode: "" } });
-        const lang = String(dateLocale()).toLowerCase().startsWith("en") ? "en" : "zh";
+        const lang = forcedLang === "zh" || forcedLang === "en" ? forcedLang : qualityLang();
         return postJson("quality-advice", { lang }, { timeoutMs: 180000 }).then((payload) => {
           if (ticket !== qualityAdviceRequest) return payload;
           const now = store.getSnapshot().quality;
@@ -8433,7 +8438,7 @@ window.__ModuleLoader__.load({
     function qualityFormatDelta(key, metric, report) {
       const delta = metric?.delta;
       if (delta === null || delta === undefined) {
-        return report?.detail?.previousReport ? "page.quality.flat" : "page.quality.noPrev";
+        return report?.detail?.previousReport ? "page.quality.notComparable" : "page.quality.noPrev";
       }
       if (delta === 0) return "page.quality.flat";
       const abs = Math.abs(delta);

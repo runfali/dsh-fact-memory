@@ -586,6 +586,8 @@ test("QualityPanel shows the verdict, cards, advice and its states", () => {
   assert.ok(full.includes("45.9 MB"), "bytes formatted: " + full.slice(0, 400));
   assert.ok(full.includes("95.6%"));
   assert.ok(full.includes("+2"), "delta rendered");
+  assert.ok(full.includes("page.quality.notComparable"), "missing prior value is not reported as unchanged");
+  assert.ok(!full.includes("page.quality.flat"), "null delta with a previous report must not claim flat");
   assert.ok(full.includes("修复重复状态"));
   assert.ok(full.includes("node scripts/migrate-state-slots.mjs"));
   // PASS report, stale advice, busy and error states.

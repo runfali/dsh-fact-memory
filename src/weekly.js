@@ -5,7 +5,7 @@
  * `definitions` (and repeated in the Markdown), so two weeks are comparable:
  * a metric that changes its meaning is a new metric, not a silent edit.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "./util.js";
 import { isStatePredicate } from "./state.js";
@@ -20,6 +20,15 @@ const localDate = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 const listDir = (dir) => (existsSync(dir) ? readdirSync(dir) : []);
+// A half-written or hand-edited report in the history folder must not take the
+// whole page down; unreadable candidates are simply skipped.
+const readJson = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+};
 
 /** Build the report and its Markdown without touching disk. */
 export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() }) {
@@ -89,13 +98,22 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   const rate = (name) => (searches > 0 ? Math.round(((usage.counters[name] ?? 0) / searches) * 1000) / 1000 : null);
   // Only reports older than today: a second run on the same day must not pick
   // up today's own output as its "previous" and report a delta of zero.
-  const previous = files
+  const previousCandidates = files
     .filter((name) => /^\d{4}-\d{2}-\d{2}-weekly-report\.json$/.test(name) && name.slice(0, 10) < stamp)
     .sort()
-    .at(-1) ?? null;
-  const previousReport = previous ? JSON.parse(readFileSync(join(outDir, previous), "utf8")) : null;
-  const evalReport = files.filter((name) => name.endsWith("-retrieval-eval.json")).sort().at(-1) ?? null;
-  const golden = evalReport ? JSON.parse(readFileSync(join(outDir, evalReport), "utf8")).aggregate : null;
+    .reverse();
+  let previous = null;
+  let previousReport = null;
+  for (const name of previousCandidates) {
+    const parsed = readJson(join(outDir, name));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      previous = name;
+      previousReport = parsed;
+      break;
+    }
+  }
+  const evalReport = files.filter((name) => name.endsWith("-retrieval-eval.json")).sort().reverse().find((name) => readJson(join(outDir, name))?.aggregate) ?? null;
+  const golden = evalReport ? readJson(join(outDir, evalReport)).aggregate : null;
   const metrics = {
     activeFacts: { value: facts("f.status = 'active'"), pass: null, rule: "informational" },
     supersededFacts: { value: facts("f.status = 'superseded'"), pass: null, rule: "informational" },
@@ -123,8 +141,8 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     metric.delta = typeof before === "number" && typeof metric.value === "number" ? Math.round((metric.value - before) * 1000) / 1000 : null;
   }
   const status = Object.values(metrics).some((metric) => metric.pass === false) ? "FAIL" : "PASS";
-  // The signature changes only when a judged number or the overall verdict does,
-  // so an AI advice stays valid across refreshes of the same day.
+  // The signature covers every metric value and verdict (advice may quote
+  // informational metrics too); an unchanged report keeps the same advice.
   const signature = sha256(JSON.stringify({ status, metrics: Object.fromEntries(Object.entries(metrics).map(([key, metric]) => [key, { value: metric.value, pass: metric.pass }])) }));
   const report = {
     generatedAt: now.toISOString(),
@@ -208,7 +226,19 @@ export function writeWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   const built = buildWeeklyReport({ db, dbPath, outDir, now });
   mkdirSync(outDir, { recursive: true });
   const base = `${built.stamp}-weekly-report`;
-  writeFileSync(join(outDir, `${base}.json`), JSON.stringify(built.report, null, 2) + "\n", "utf8");
-  writeFileSync(join(outDir, `${base}.md`), built.markdown, "utf8");
+  // Atomic replace: a concurrent reader (CLI or a second panel tab) sees either
+  // the old pair or the new pair, never a truncated JSON file.
+  const writeAtomic = (file, text) => {
+    const tmp = `${file}.tmp-${process.pid}`;
+    try {
+      writeFileSync(tmp, text, "utf8");
+      renameSync(tmp, file);
+    } catch (error) {
+      try { unlinkSync(tmp); } catch { /* already renamed or never created */ }
+      throw error;
+    }
+  };
+  writeAtomic(join(outDir, `${base}.json`), JSON.stringify(built.report, null, 2) + "\n");
+  writeAtomic(join(outDir, `${base}.md`), built.markdown);
   return { ...built, files: [`${base}.json`, `${base}.md`] };
 }

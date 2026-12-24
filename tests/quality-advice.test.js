@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../index.js";
-import { QUALITY_ADVICE_SCHEMA, buildQualityAdvicePrompt, parseQualityAdvice, readQualityAdvice } from "../src/quality-advice.js";
+import {
+  QUALITY_ADVICE_COMMANDS,
+  QUALITY_ADVICE_SCHEMA,
+  QUALITY_ADVICE_SYSTEM,
+  QUALITY_ADVICE_SYSTEM_EN,
+  buildQualityAdvicePrompt,
+  parseQualityAdvice,
+  readQualityAdvice,
+  writeQualityAdvice,
+} from "../src/quality-advice.js";
 
 const dirs = [];
 const tempDir = () => {
@@ -126,6 +135,25 @@ test("quality advice parsing keeps usable items, clamps severity and drops junk"
   assert.throws(() => parseQualityAdvice(JSON.stringify({ summary: "", items: [] })), /为空/);
   // A missing summary falls back to the item titles instead of an empty card header.
   assert.equal(parseQualityAdvice(JSON.stringify({ items: [{ severity: "low", title: "A", advice: "B" }] })).summary, "A");
+  // Only the five read-only entry points survive; flags, shell payloads and invented scripts are cleared.
+  assert.deepEqual(QUALITY_ADVICE_COMMANDS, [
+    "node scripts/weekly-report.mjs",
+    "node scripts/eval-retrieval.mjs",
+    "node scripts/audit-predicates.mjs",
+    "node scripts/dedup-ledger.mjs",
+    "node scripts/migrate-state-slots.mjs",
+  ]);
+  const gated = parseQualityAdvice(JSON.stringify({
+    summary: "x",
+    items: [
+      { severity: "high", title: "A", advice: "a", command: "node scripts/migrate-state-slots.mjs --apply" },
+      { severity: "high", title: "B", advice: "a", command: "rm -rf /" },
+      { severity: "high", title: "C", advice: "a", command: "node scripts/weekly-report.mjs\n--out x" },
+      { severity: "high", title: "D", advice: "a", command: "node scripts/dedup-ledger.mjs --rearm --apply" },
+      { severity: "info", title: "E", advice: "a", command: "node scripts/audit-predicates.mjs" },
+    ],
+  }));
+  assert.deepEqual(gated.items.map((item) => item.command), ["", "", "", "", "node scripts/audit-predicates.mjs"]);
 });
 
 test("the advice prompt carries the report metrics, not fact values", () => {
@@ -141,6 +169,15 @@ test("the advice prompt carries the report metrics, not fact values", () => {
   assert.match(zh, /"entity": "svc"/);
   assert.match(en, /quality report as JSON/);
   assert.ok(!zh.includes("技能树"), "report contains no fact values");
+  // The prompts describe the panel as it actually is instead of promising bulk/sort features.
+  assert.match(QUALITY_ADVICE_SYSTEM, /没有按置信度排序/);
+  assert.match(QUALITY_ADVICE_SYSTEM, /去重台账/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /no sorting by confidence/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /dedup ledger/);
+  for (const system of [QUALITY_ADVICE_SYSTEM, QUALITY_ADVICE_SYSTEM_EN]) {
+    assert.match(system, /dry-run/, "write actions stay behind dry-run/backup/confirmation");
+    assert.doesNotMatch(system, /只看到.*汇总数字|only the aggregated numbers above/);
+  }
 });
 
 test("the panel route returns the live report and saves it with the shared report files", async () => {
@@ -227,6 +264,118 @@ test("quality advice without a model selection is reported as no_model, not an e
     const res = await callRoute(ctx, "/api/fact-memory/quality-advice", {});
     assert.equal(res.body.ok, false);
     assert.equal(res.body.code, "no_model");
+  } finally {
+    ctx.__dispose();
+  }
+});
+
+function deferredLlm() {
+  const calls = [];
+  const release = [];
+  return {
+    calls,
+    release,
+    stream(options) {
+      calls.push(options);
+      let open;
+      const gate = new Promise((resolve) => { open = resolve; });
+      release.push(open);
+      return (async function* streamed() {
+        await gate;
+        yield { type: "text-delta", text: JSON.stringify({ summary: "ok", items: [] }) };
+        yield { type: "finish", reason: { kind: "stop" } };
+      })();
+    },
+  };
+}
+
+async function waitFor(predicate, message) {
+  const deadline = Date.now() + 3000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(message);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test("stored advice with malformed items is sanitized or ignored, never rendered raw", () => {
+  const dir = tempDir();
+  assert.equal(readQualityAdvice(dir), null);
+  const file = join(dir, "quality", "advice.json");
+  mkdirSync(join(dir, "quality"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ reportSignature: "s", summary: 123, items: [null, 1, { severity: "high", title: "x", advice: "y" }, "junk"] }), "utf8");
+  const read = readQualityAdvice(dir);
+  assert.equal(read.summary, "");
+  assert.deepEqual(read.items, [{ severity: "high", title: "x", advice: "y" }]);
+  writeFileSync(file, JSON.stringify({ reportSignature: "s", summary: "x", items: "nope" }), "utf8");
+  assert.equal(readQualityAdvice(dir), null);
+  writeFileSync(file, "{bad json", "utf8");
+  assert.equal(readQualityAdvice(dir), null);
+});
+
+test("advice is language-specific: another UI language never receives the cached text, and a stale signature is flagged", async () => {
+  const answers = [
+    JSON.stringify({ summary: "中文总结", items: [{ severity: "info", title: "保持", advice: "继续观察。", command: "" }] }),
+    JSON.stringify({ summary: "English summary", items: [{ severity: "info", title: "Keep", advice: "Keep watching.", command: "" }] }),
+  ];
+  const llm = scriptedLlm(answers);
+  const { ctx, dataDir } = boot({ llm, overrides: { extractModelRef: "fake/fake-model" } });
+  try {
+    const zh = await callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "zh" });
+    assert.equal(zh.body.ok, true);
+    assert.equal(zh.body.advice.lang, "zh");
+    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" })).body.advice.summary, "中文总结");
+    const enView = await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" });
+    assert.equal(enView.body.advice, null, "Chinese cache is not served to the English UI");
+    assert.equal(enView.body.staleAdvice, null, "wrong language is not reported as a stale report");
+    const en = await callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "en" });
+    assert.equal(en.body.ok, true);
+    assert.equal(en.body.advice.lang, "en");
+    assert.notEqual(en.body.advice.summary, zh.body.advice.summary);
+    assert.equal(readQualityAdvice(dataDir).lang, "en");
+    assert.match(String(llm.calls[1].system), /quality report advisor/);
+    const zhAfter = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });
+    assert.equal(zhAfter.body.advice, null, "English cache is not served to the Chinese UI either");
+    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" })).body.advice.summary, "English summary");
+    // Same signature, older stored label vs a changed report signature.
+    writeQualityAdvice(dataDir, { reportSignature: "older-signature", generatedAt: "2026-12-23T01:00:00.000Z", reportDate: "2026-12-23", lang: "zh", summary: "旧", items: [] });
+    const stale = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });
+    assert.equal(stale.body.advice, null);
+    assert.equal(stale.body.staleAdvice.reportDate, "2026-12-23");
+    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" })).body.staleAdvice?.reportDate, "2026-12-23");
+  } finally {
+    ctx.__dispose();
+  }
+});
+
+test("same-language advice requests share one call and another language queues behind it", async () => {
+  const llm = deferredLlm();
+  const { ctx } = boot({ llm, overrides: { extractModelRef: "fake/fake-model" } });
+  try {
+    const first = callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "zh" });
+    const second = callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "zh" });
+    await waitFor(() => llm.calls.length === 1, "first advice call did not start");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(llm.calls.length, 1, "a second zh request joins the in-flight call");
+    llm.release[0]();
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(a.body.ok, true);
+    assert.equal(b.body.ok, true);
+    assert.equal(a.body.advice.reportSignature, b.body.advice.reportSignature);
+    assert.equal(llm.calls.length, 1);
+    // Start a fresh zh run; an English request must wait rather than overlap it.
+    const third = callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "zh" });
+    await waitFor(() => llm.calls.length === 2, "third advice call did not start");
+    const fourth = callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "en" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(llm.calls.length, 2, "a different language queues behind the active call");
+    llm.release[1]();
+    await waitFor(() => llm.calls.length === 3, "queued English advice call did not start");
+    assert.match(String(llm.calls[2].system), /quality report advisor/);
+    llm.release[2]();
+    const [c, d] = await Promise.all([third, fourth]);
+    assert.equal(c.body.ok, true);
+    assert.equal(d.body.ok, true);
+    assert.equal(d.body.advice.lang, "en");
   } finally {
     ctx.__dispose();
   }

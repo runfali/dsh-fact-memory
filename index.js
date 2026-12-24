@@ -4924,6 +4924,8 @@ function apply(ctx, config) {
   // and the script share history and deltas. Only one advice call runs at a time;
   // a second tab waits for the first instead of paying for a duplicate model call.
   let qualityAdviceJob = null;
+  let qualityAdviceJobLang = "";
+  const qualityLangOf = (body) => (String(body?.lang ?? "").trim().toLowerCase().startsWith("en") ? "en" : "zh");
   const qualityReportOf = (handle) => {
     const outDir = join(handle.dir, "reports");
     const { report, files } = writeWeeklyReport({ db: handle.store.db, dbPath: handle.store.path ?? join(handle.dir, "memory.db"), outDir });
@@ -4931,20 +4933,23 @@ function apply(ctx, config) {
   };
   registerJsonRoute(ctx, {
     path: "/api/fact-memory/quality",
-    build: () => {
+    build: (body) => {
       const cfg = live();
       const handle = handleFor(cfg);
       if (!handle.store) return { ok: false, error: handle.error };
       try {
+        const lang = qualityLangOf(body);
         const { report, files } = qualityReportOf(handle);
         const stored = readQualityAdvice(handle.dir);
-        const current = stored && stored.reportSignature === report.signature ? stored : null;
+        const sameReport = Boolean(stored && stored.reportSignature === report.signature);
+        // Advice written for another UI language is neither current nor stale.
+        const current = sameReport && String(stored.lang ?? "zh") === lang ? stored : null;
         return {
           ok: true,
           report,
           files,
           advice: current,
-          staleAdvice: stored && !current ? { generatedAt: String(stored.generatedAt ?? ""), reportDate: String(stored.reportDate ?? "") } : null,
+          staleAdvice: stored && !sameReport ? { generatedAt: String(stored.generatedAt ?? ""), reportDate: String(stored.reportDate ?? "") } : null,
         };
       } catch (error) {
         warn(ctx, `dsh-fact-memory: weekly report failed: ${oneLine(error)}`);
@@ -4958,9 +4963,12 @@ function apply(ctx, config) {
       const cfg = live();
       const handle = handleFor(cfg);
       if (!handle.store) return { ok: false, error: handle.error };
-      if (qualityAdviceJob) return qualityAdviceJob;
-      const lang = String(body?.lang ?? "").trim().toLowerCase().startsWith("en") ? "en" : "zh";
+      const lang = qualityLangOf(body);
+      // Same language joins the running call; another language queues behind it.
+      if (qualityAdviceJob && qualityAdviceJobLang === lang) return qualityAdviceJob;
+      const previous = qualityAdviceJob;
       const job = (async () => {
+        if (previous) await previous.catch(() => null);
         try {
           let report;
           try {
@@ -5000,10 +5008,14 @@ function apply(ctx, config) {
         } catch (error) {
           return { ok: false, code: "advice_failed", error: oneLine(error) };
         } finally {
-          if (qualityAdviceJob === job) qualityAdviceJob = null;
+          if (qualityAdviceJob === job) {
+            qualityAdviceJob = null;
+            qualityAdviceJobLang = "";
+          }
         }
       })();
       qualityAdviceJob = job;
+      qualityAdviceJobLang = lang;
       return job;
     },
   });
