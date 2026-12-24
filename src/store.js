@@ -35,6 +35,15 @@ import {
 } from "./util.js";
 
 const FACT_STATUS = new Set(["active", "scheduled", "superseded", "conflict", "expired", "forgotten"]);
+/** Search markers that mean a configured channel (or the search itself) really failed. */
+const SEARCH_FAILURE_MARKERS = new Set([
+  "embedding_failed",
+  "rerank_failed",
+  "rerank_unavailable",
+  "deadline_before_embedding",
+  "deadline_before_rerank",
+  "search_failed",
+]);
 
 /** How many absorbed values a folded slot keeps before dropping the oldest. */
 const FOLD_HISTORY_LIMIT = 20;
@@ -2919,7 +2928,13 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       bump.run(day, "results", Math.max(0, Number(results) || 0));
       bump.run(day, "latency_ms", Math.max(0, Math.round(Number(latencyMs) || 0)));
       if (Number(results) === 0) bump.run(day, "zero_results", 1);
-      if (Array.isArray(degraded) && degraded.length > 0) bump.run(day, "degraded", 1);
+      // `degraded` is the raw notice list (still kept for observation); `failed` counts only real
+      // channel/search failures so normal notices (rerank_uncalibrated, no_match, ...) do not
+      // masquerade as outages in the weekly degraded-rate gate.
+      const reasons = Array.isArray(degraded) ? [...new Set(degraded.map(String))] : [];
+      if (reasons.length > 0) bump.run(day, "degraded", 1);
+      if (reasons.some((reason) => SEARCH_FAILURE_MARKERS.has(reason))) bump.run(day, "failed", 1);
+      for (const reason of reasons) bump.run(day, `degraded_${reason}`, 1);
       if (paths?.vectorUsed) bump.run(day, "vector_used", 1);
       if (paths?.rerankUsed) bump.run(day, "rerank_used", 1);
       for (const id of new Set((hitIds ?? []).map(String))) if (id !== "") hit.run(id, at);

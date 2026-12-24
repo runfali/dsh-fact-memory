@@ -442,6 +442,28 @@ test("search usage keeps aggregate counters and per-fact hits", () => {
   }
 });
 
+test("search usage counts channel failures separately from notice-only markers", () => {
+  const { store } = freshStore();
+  try {
+    const at = new Date().toISOString();
+    store.recordSearch({ at, results: 2, latencyMs: 5, degraded: ["rerank_uncalibrated", "no_vector_match"], paths: { vectorUsed: true, rerankUsed: true } });
+    store.recordSearch({ at, results: 0, latencyMs: 6, degraded: ["no_match"] });
+    store.recordSearch({ at, results: 0, latencyMs: 7, degraded: ["embedding_failed"] });
+    store.recordSearch({ at, results: 0, latencyMs: 8, degraded: ["deadline_before_rerank"] });
+    store.recordSearch({ at, results: 0, latencyMs: 9, degraded: ["search_failed"] });
+    const usage = store.searchUsage({ days: 7, at });
+    assert.equal(usage.counters.searches, 5);
+    assert.equal(usage.counters.degraded, 5, "raw degraded counter still records every marker");
+    assert.equal(usage.counters.failed, 3, "only real channel/search failures count as failed");
+    assert.equal(usage.counters.degraded_rerank_uncalibrated, 1);
+    assert.equal(usage.counters.degraded_no_match, 1);
+    assert.equal(usage.counters.degraded_embedding_failed, 1);
+    assert.equal(usage.counters.degraded_search_failed, 1);
+  } finally {
+    store.close();
+  }
+});
+
 test("a run keeps the text it read and what it refused, bounded", () => {
   const { store } = freshStore();
   const run = store.recordExtractRun({

@@ -108,6 +108,33 @@ test("a damaged history or eval snapshot is skipped instead of failing the whole
   assert.equal(report.metrics.goldenMrr.value, 0.8);
 });
 
+test("weekly report counts only real search failures in searchDegradedRate7d", () => {
+  const clean = freshEnv();
+  let report;
+  try {
+    clean.store.recordSearch({ results: 2, latencyMs: 40, degraded: ["rerank_uncalibrated"], paths: { vectorUsed: true, rerankUsed: true } });
+    clean.store.recordSearch({ results: 0, latencyMs: 20, degraded: ["no_match", "no_vector_match"] });
+  } finally { clean.store.close(); }
+  report = runReport(clean.dbPath, clean.outDir);
+  assert.equal(report.metrics.searchCalls7d.value, 2);
+  assert.equal(report.metrics.searchDegradedRate7d.value, 0);
+  assert.equal(report.metrics.searchDegradedRate7d.pass, true, "uncalibrated rerank and zero-hit searches are not channel failures");
+  assert.equal(report.status, "PASS");
+  assert.equal(report.detail.search.counters.degraded, 2, "raw degraded counter stays for observation");
+  assert.equal(report.detail.search.counters.failed, undefined);
+  assert.equal(report.detail.search.counters.degraded_rerank_uncalibrated, 1);
+
+  const failing = freshEnv();
+  try {
+    for (let index = 0; index < 3; index += 1) failing.store.recordSearch({ results: 1, latencyMs: 10, degraded: [] });
+    failing.store.recordSearch({ results: 0, latencyMs: 10, degraded: ["embedding_failed"] });
+  } finally { failing.store.close(); }
+  report = runReport(failing.dbPath, failing.outDir);
+  assert.equal(report.metrics.searchCalls7d.value, 4);
+  assert.equal(report.metrics.searchDegradedRate7d.value, 0.25);
+  assert.equal(report.metrics.searchDegradedRate7d.pass, false, "a real channel failure above 20% fails the gate");
+});
+
 test("weekly report separates source metrics from old confidence and only counts accepted proposals", () => {
   const { store, dbPath, outDir } = freshEnv();
   try {
@@ -144,7 +171,7 @@ test("M2 report carries definitions, provenance and independent model self-score
   } finally { store.close(); }
   report = runReport(dbPath, outDir);
   assert.equal(report.reportVersion, REPORT_VERSION);
-  assert.equal(report.ruleVersion, "2026-12-24.2");
+  assert.equal(report.ruleVersion, "2026-12-24.3");
   assert.equal(report.status, "PASS");
   assert.equal(report.metrics.modelConfidenceKnown.value, 4, "0.6, 0.59, 0.9 and 0.8 are known; NULL is not");
   assert.equal(report.metrics.modelConfidenceKnown.pass, null);

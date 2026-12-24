@@ -132,16 +132,15 @@ test("quality advice parsing keeps usable items, clamps severity and drops junk"
   assert.equal(parsed.items[0].title, "处理状态重复");
   assert.equal(parsed.items[0].command, "node scripts/migrate-state-slots.mjs");
   assert.equal(parsed.items[1].severity, "info");
-  assert.equal(parsed.items[1].command, "node scripts/eval-retrieval.mjs");
+  assert.equal(parsed.items[1].command, "", "bare eval-retrieval is no longer offered: it does not exercise configured channels");
   assert.deepEqual(Object.keys(parsed.items[0]), ["severity", "title", "evidence", "advice", "command"]);
   assert.throws(() => parseQualityAdvice("not json at all"), /无法解析/);
   assert.throws(() => parseQualityAdvice(JSON.stringify({ summary: "", items: [] })), /为空/);
   // A missing summary falls back to the item titles instead of an empty card header.
   assert.equal(parseQualityAdvice(JSON.stringify({ items: [{ severity: "low", title: "A", advice: "B" }] })).summary, "A");
-  // Only the five read-only entry points survive; flags, shell payloads and invented scripts are cleared.
+  // Only the four read-only entry points survive; flags, shell payloads and invented scripts are cleared.
   assert.deepEqual(QUALITY_ADVICE_COMMANDS, [
     "node scripts/weekly-report.mjs",
-    "node scripts/eval-retrieval.mjs",
     "node scripts/audit-predicates.mjs",
     "node scripts/dedup-ledger.mjs",
     "node scripts/migrate-state-slots.mjs",
@@ -177,6 +176,9 @@ test("the advice prompt carries the report metrics, not fact values", () => {
   assert.match(QUALITY_ADVICE_SYSTEM, /去重台账/);
   assert.match(QUALITY_ADVICE_SYSTEM_EN, /no sorting by confidence/);
   assert.match(QUALITY_ADVICE_SYSTEM_EN, /dedup ledger/);
+  assert.ok(!QUALITY_ADVICE_COMMANDS.includes("node scripts/eval-retrieval.mjs"));
+  assert.match(QUALITY_ADVICE_SYSTEM, /裸跑 `node scripts\/eval-retrieval\.mjs`.*不能.*验证.*向量\/重排通道/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /bare `node scripts\/eval-retrieval\.mjs`.*does not.*configured vector\/rerank channels/);
   for (const system of [QUALITY_ADVICE_SYSTEM, QUALITY_ADVICE_SYSTEM_EN]) {
     assert.match(system, /dry-run/, "write actions stay behind dry-run/backup/confirmation");
     assert.doesNotMatch(system, /只看到.*汇总数字|only the aggregated numbers above/);
@@ -201,7 +203,7 @@ test("no-failing report scope overrides any model action item deterministically"
 });
 
 test("M2 advice policy treats provenance and model self-scores as reference data only", () => {
-  assert.equal(QUALITY_ADVICE_POLICY_VERSION, 3);
+  assert.equal(QUALITY_ADVICE_POLICY_VERSION, 4);
   for (const system of [QUALITY_ADVICE_SYSTEM, QUALITY_ADVICE_SYSTEM_EN]) {
     assert.match(system, /modelConfidenceKnown/);
     assert.match(system, /assistantOnlyActive/);
@@ -214,7 +216,7 @@ test("M2 advice policy treats provenance and model self-scores as reference data
   assert.match(QUALITY_ADVICE_SYSTEM_EN, /Never suggest bulk deletion, expiry or rewriting by origin/);
   const report = {
     reportVersion: 2,
-    ruleVersion: "2026-12-24.2",
+    ruleVersion: "2026-12-24.3",
     status: "PASS",
     definitions: { metrics: { assistantOnlyActive: { kind: "reference", rule: "informational" } } },
     metrics: {
@@ -236,7 +238,7 @@ test("M2 advice policy treats provenance and model self-scores as reference data
   };
   const prompt = buildQualityAdvicePrompt(report, { lang: "zh" });
   assert.ok(prompt.includes('"reportVersion": 2'));
-  assert.ok(prompt.includes('"ruleVersion": "2026-12-24.2"'));
+  assert.ok(prompt.includes('"ruleVersion": "2026-12-24.3"'));
   assert.ok(prompt.includes('"provenance"'));
   assert.ok(prompt.includes('"governance"'));
   assert.ok(prompt.includes('"modelConfidenceKnown": {'));

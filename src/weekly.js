@@ -11,7 +11,7 @@ import { sha256 } from "./util.js";
 import { isStatePredicate } from "./state.js";
 
 export const REPORT_VERSION = 2;
-export const RULE_VERSION = "2026-12-24.2";
+export const RULE_VERSION = "2026-12-24.3";
 
 // One table defines every report metric: its rule (also used for delta
 // compatibility), kind, unit and plain description. The JSON report, Markdown
@@ -37,7 +37,7 @@ export const WEEKLY_METRIC_DEFINITIONS = {
   goldenMrr: { kind: "threshold", unit: "ratio", rule: ">= 0.7 (latest retrieval eval)", description: "Golden retrieval mean reciprocal rank from the latest evaluation file." },
   searchCalls7d: { kind: "reference", unit: "count", rule: "informational: memory_search calls in 7 days", description: "memory_search calls recorded in the window." },
   searchZeroRate7d: { kind: "reference", unit: "ratio", rule: "informational: share of searches that returned nothing", description: "Share of searches that returned no results." },
-  searchDegradedRate7d: { kind: "threshold", unit: "ratio", rule: "<= 0.2 (a configured channel that failed)", description: "Share of searches where a configured vector or rerank channel failed; null without search samples." },
+  searchDegradedRate7d: { kind: "threshold", unit: "ratio", rule: "<= 0.2 (a configured channel or the search itself failed; notices excluded)", description: "Share of searches where a configured vector or rerank channel failed or the search threw, read from the `failed` counter; notice-only markers (no_match, no_vector_match, rerank_uncalibrated, rerank_no_candidates) are excluded. null without search samples." },
   searchAvgMs7d: { kind: "reference", unit: "ms", rule: "informational: mean latency per memory_search", description: "Mean end-to-end memory_search latency." },
   dbBytes: { kind: "reference", unit: "bytes", rule: "informational", description: "Database size in bytes." },
 };
@@ -188,7 +188,7 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     goldenMrr: [golden?.mrr ?? null, golden ? golden.mrr >= 0.7 : null],
     searchCalls7d: [usage ? searches : null, null],
     searchZeroRate7d: [usage ? rate("zero_results") : null, null],
-    searchDegradedRate7d: [usage ? rate("degraded") : null, usage && searches > 0 ? (usage.counters.degraded ?? 0) / searches <= 0.2 : null],
+    searchDegradedRate7d: [usage ? rate("failed") : null, usage && searches > 0 ? (usage.counters.failed ?? 0) / searches <= 0.2 : null],
     searchAvgMs7d: [usage && searches > 0 ? Math.round((usage.counters.latency_ms ?? 0) / searches) : null, null],
     dbBytes: [dbBytes, null],
   };

@@ -10,6 +10,10 @@
  *     [--limit 5] [--pairs-out PATH] [--calibrate]
  *     [--rerank-base-url URL --rerank-model ID [--rerank-api-key-env NAME] [--rerank-score-mode unit_interval]]
  *     [--embed-base-url URL --embed-model ID --embed-dim 1024 [--embed-api-key-env NAME]]
+ *
+ * NOTE: without the provider flags the vector and rerank channels are NOT
+ * exercised (the run is lexical only). A bare `node scripts/eval-retrieval.mjs`
+ * therefore cannot verify that the configured providers work.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

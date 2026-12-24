@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1 — 2026-12-24
+
+- Fix the weekly retrieval-degradation gate: `recordSearch` keeps the raw `degraded` notice counter and adds per-marker `degraded_<reason>` counters, but only real channel/search failures (`embedding_failed`, `rerank_failed`, `rerank_unavailable`, embedding/rerank deadlines, `search_failed`) increment the new `failed` counter that feeds `searchDegradedRate7d`. Notice-only markers (`rerank_uncalibrated`, `no_match`, `no_vector_match`, `rerank_no_candidates`) no longer fail the report. Rule version moves to `2026-12-24.3`; advice policy to 4: bare `node scripts/eval-retrieval.mjs` is no longer offered as a copyable command because without provider flags it exercises only the lexical channel and cannot verify configured vector/rerank channels.
+
 ## 0.15.0 — 2026-12-24
 
 - M2 quality snapshot and provenance: the weekly report moves to `ruleVersion: "2026-12-24.2"` with one `WEEKLY_METRIC_DEFINITIONS` table generating every metric's rule, kind, unit and description (shared by JSON, Markdown and the AI brief). New reference metrics `modelConfidenceKnown` (active facts with a real model self-score; NULL is unknown) and `modelLowConfidenceActive` (<0.6, observation only) sit beside `assistantOnlyActive` and `proposalAcceptedActive`; none affects the verdict. Reports now carry a `provenance` block (origin distribution, approval, model self-score known/unknown and <0.6/≥0.6 counts) and `detail.governance` counters while keeping `detail.origin` for compatibility. The panel adds the two cards plus a lightweight provenance section explaining that a model self-score is not a quality verdict, and fact details show `模型自评 0.xx` only when a score exists. AI advice policy version 3 carries report definitions/provenance and explicitly forbids treating missing self-scores or assistant-only counts as quality problems or bulk-cleanup targets; old cached advice is invalidated. 568 tests pass.
