@@ -136,6 +136,21 @@ test("low confidence becomes a proposal candidate, not a fact", () => {
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].pendingOnly, true);
   assert.equal(candidates[0].evidenceLevel, "unverified");
+  assert.equal(candidates[0].modelConfidence, 0.4);
+});
+
+test("a candidate without a numeric confidence is pending with an unknown score", () => {
+  const source = "svc 端口可能是 9901";
+  const { candidates } = normalizeCandidates(
+    [{ entity: "svc", predicate: "端口", value: "9901", quote: source }],
+    source,
+    { confidenceMin: 0.6 },
+  );
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].pendingOnly, true);
+  assert.equal(candidates[0].evidenceLevel, "unverified");
+  assert.equal(candidates[0].modelConfidence, null);
+  assert.equal(candidates[0].confidence, null);
 });
 
 test("a failure is classified by whether asking again can help", () => {
@@ -165,6 +180,9 @@ test("a below-bar candidate is proposed, never written with an invalid level", a
   const store = MemoryStore.open({ dataDir });
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts WHERE value_text = ?").get("9901").n, 0);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'").get().n, 1);
+  const pending = store.db.prepare("SELECT model_confidence, confidence FROM proposals WHERE status = 'pending'").get();
+  assert.equal(pending.model_confidence, 0.4);
+  assert.equal(pending.confidence, 0.4);
   store.close();
   ctx.__dispose();
 });
@@ -797,10 +815,12 @@ test("a fact in the assistant's report is extracted even when the user only aske
   assert.match(prompt, /答：查到了/, "the assistant's report is read too");
   const store = MemoryStore.open({ dataDir });
   const row = store.db
-    .prepare("SELECT e.name AS entity, f.predicate AS predicate, f.value_text AS value FROM facts f JOIN entities e ON e.id = f.entity_id")
+    .prepare("SELECT e.name AS entity, f.predicate AS predicate, f.value_text AS value, f.evidence_kind AS kind, f.model_confidence AS model_confidence FROM facts f JOIN entities e ON e.id = f.entity_id")
     .get();
   assert.equal(row?.entity, "orders");
   assert.equal(row?.value, "8123");
+  assert.equal(row?.kind, "assistant_asserted");
+  assert.equal(row?.model_confidence, 0.9);
   const source = store.db
     .prepare("SELECT s.role AS role FROM fact_sources s JOIN facts f ON f.id = s.fact_id LIMIT 1")
     .get();
@@ -2866,4 +2886,71 @@ test("extracted durable facts, states and events land in their own sinks", async
   } finally {
     ctx.__dispose();
   }
+});
+
+test("an answer with no confidence becomes a proposal with an unknown score", async () => {
+  const answer = JSON.stringify({
+    facts: [{ entity: "svc", predicate: "端口", value: "9901", cardinality: "single", quote: "svc 的端口可能是 9901" }],
+  });
+  const { ctx, dataDir } = boot({ llm: scriptedLlm([answer]) });
+  try {
+    const events = [userEvent("m1", "记住：svc 的端口可能是 9901")];
+    const session = fakeSession(events);
+    ctx.__agent(session.id);
+    await ctx.__preStep()[0](
+      { agent: { id: session.id }, messages: [], step: 1, modelSelection: { provider: "fake", model: "fake-model" } },
+      async () => ({ kind: "enter", messages: [] }),
+    );
+    ctx.__sessionEvent(session, turnEnd(1, events.length));
+    await until(async () => (await status(ctx)).extraction.lastRun?.status === "ok");
+    const store = MemoryStore.open({ dataDir });
+    try {
+      assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM facts").get().n, 0, "no score means no automatic fact");
+      const proposal = store.db.prepare("SELECT model_confidence, confidence, reason FROM proposals WHERE status = 'pending'").get();
+      assert.equal(proposal?.model_confidence, null);
+      assert.equal(proposal?.confidence, 0.5, "legacy priority still has a numeric default");
+      assert.match(String(proposal?.reason), /未给出可解析置信度/);
+    } finally {
+      store.close();
+    }
+  } finally {
+    ctx.__dispose();
+  }
+});
+
+test("merging keeps the highest finite model score and ignores missing or malformed ones", () => {
+  const base = (value, chunk, extra = {}) => ({
+    entity: { name: "svc", type: "service" }, predicate: "端口", value, cardinality: "single", qualifiers: {}, scope: "global",
+    sources: [chunk], quote: `svc 端口 ${value}`, ...extra,
+  });
+  const merged = mergeCandidates([
+    base("8080", 0, { modelConfidence: 0.9, confidence: 0.9 }),
+    base("8080", 1, { modelConfidence: 0.4, confidence: 0.4 }),
+    base("8080", 2, { modelConfidence: null, confidence: 0.5 }),
+    base("8080", 3, { modelConfidence: 1.4, confidence: 1.4 }),
+  ]);
+  assert.equal(merged.candidates.length, 1);
+  assert.equal(merged.candidates[0].modelConfidence, 1);
+  const unknown = mergeCandidates([
+    base("9090", 0, { modelConfidence: null, confidence: 0.5 }),
+    base("9090", 1, { modelConfidence: "0.8", confidence: 0.8 }),
+  ]);
+  assert.equal(unknown.candidates[0].modelConfidence, null);
+  assert.equal(unknown.candidates[0].confidence, null);
+  const legacy = mergeCandidates([base("7070", 0, { confidence: 0.9 }), base("7070", 1, { confidence: 0.4 })]);
+  assert.equal(legacy.candidates[0].modelConfidence, 0.9);
+});
+
+test("parseMerge only trusts a finite numeric confidence from the merge model", () => {
+  const candidates = [{
+    entity: { name: "svc", type: "service" }, predicate: "端口", value: "8080", cardinality: "single", qualifiers: {},
+    modelConfidence: 0.72, confidence: 0.72, sources: [0], quotes: [],
+  }];
+  const parse = (extra) => parseMerge(JSON.stringify({ facts: [{ entity: "svc", predicate: "端口", value: "8080", sources: [0], ...extra }] }), candidates);
+  assert.equal(parse({ confidence: 0.66 }).candidates[0].modelConfidence, 0.66);
+  assert.equal(parse({}).candidates[0].modelConfidence, 0.72, "an omitted score keeps the candidate score");
+  assert.equal(parse({ confidence: null }).candidates[0].modelConfidence, null, "an explicit unknown score clears it");
+  assert.equal(parse({ confidence: "0.9" }).candidates[0].modelConfidence, null);
+  assert.equal(parse({ confidence: 1.5 }).candidates[0].modelConfidence, 1);
+  assert.equal(parse({ confidence: -0.2 }).candidates[0].modelConfidence, 0);
 });

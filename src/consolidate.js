@@ -236,6 +236,7 @@ function mergeProposal(store, pair, keepId) {
     evidence: [{ factId: pair.left.id, quote: pair.left.value_text }, { factId: pair.right.id, quote: pair.right.value_text }],
     evidenceLevel: "observed",
     confidence: pair.decision === "same" ? 0.8 : 0.5,
+    modelConfidence: null,
     reason: `近重复（${verdict}）：${pair.reason || "模型判定可归并"}`,
   });
   return { result, winner, loser };

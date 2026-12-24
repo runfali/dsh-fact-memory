@@ -36,6 +36,7 @@ import {
   clampCodepoints,
   defaultDataDir,
   looksLikeTranscript,
+  modelConfidenceOf,
   nowIso,
   oneLine,
   privacyHits,
@@ -1460,6 +1461,7 @@ function apply(ctx, config) {
               evidenceMiss: input.evidenceMiss ?? "",
               privacyClass: input.privacyClass ?? "standard",
               modelUseAllowed: input.modelUseAllowed !== false,
+              modelConfidence: input.modelConfidence ?? null,
               observedAt: input.observedAt,
               validFrom: input.validFrom ?? null,
               validTo: input.validTo ?? null,
@@ -1554,7 +1556,8 @@ function apply(ctx, config) {
    * the evidence that produced it — an empty target list would make the review
    * screen show a value with no "current" side.
    */
-  const queueProposal = ({ store, entity, predicate, value, cardinality, qualifiers, scope, confidence, inferred, originKind = null }) => {
+  const queueProposal = ({ store, entity, predicate, value, cardinality, qualifiers, scope, confidence, inferred, originKind = null, modelConfidence = null }) => {
+    const modelScore = modelConfidenceOf(modelConfidence);
     const slotQualifiers = qualifiers && typeof qualifiers === "object" ? qualifiers : {};
     const entityId = store.entityIdOf(entity);
     const targets = [];
@@ -1592,7 +1595,8 @@ function apply(ctx, config) {
       }],
       evidenceLevel: "unverified",
       confidence: Number.isFinite(confidence) ? confidence : 0.5,
-      reason: inferred ? "模型推断，待用户确认" : "置信度低于 0.6，待用户确认",
+      modelConfidence: modelScore,
+      reason: inferred ? "模型推断，待用户确认" : modelScore === null ? "模型未给出可解析置信度，待用户确认" : "置信度低于 0.6，待用户确认",
       baseGeneration: store.meta.generation,
     });
   };
@@ -1887,9 +1891,9 @@ function apply(ctx, config) {
         // hint. When the sentence is what arrived, derive the triple locally —
         // the model never gets to invent the subject/predicate split silently.
         const safety = safetyOf(live());
-        const confidence = Number(args?.confidence);
+        const confidence = modelConfidenceOf(args?.confidence);
         const inferred = args?.basis === "inferred";
-        const lowConfidence = Number.isFinite(confidence) && confidence < 0.6;
+        const lowConfidence = confidence !== null && confidence < 0.6;
 
         if (value === "" && String(args?.text ?? "").trim() !== "") {
           const text = String(args.text).trim();
@@ -1945,6 +1949,7 @@ function apply(ctx, config) {
                 qualifiers: candidate.qualifiers,
                 scope: candidate.scope ?? "global",
                 confidence,
+                modelConfidence: confidence,
                 inferred,
               });
               if (created.status === "created") queued.push(created.proposal);
@@ -1959,6 +1964,7 @@ function apply(ctx, config) {
                 route: explicitRoute(candidate.predicate, text),
                 privacyClass: verdict.privacyClass,
                 modelUseAllowed: verdict.modelUseAllowed,
+                modelConfidence: confidence,
                 evidenceLevel: graded.kind === "user_stated" ? "explicit_user" : "observed",
                 evidenceKind: graded.kind,
                 evidenceMiss: graded.miss,
@@ -2054,6 +2060,7 @@ function apply(ctx, config) {
             qualifiers: args?.qualifiers,
             scope: String(args?.scope ?? "global"),
             confidence,
+            modelConfidence: confidence,
             inferred,
           });
           return {
@@ -2087,6 +2094,7 @@ function apply(ctx, config) {
             validFrom: args?.validFrom,
             privacyClass: verdict.privacyClass,
             modelUseAllowed,
+            modelConfidence: confidence,
             evidenceLevel: graded.kind === "user_stated" ? "explicit_user" : "observed",
             evidenceKind: graded.kind,
             evidenceMiss: graded.miss,
@@ -2978,6 +2986,7 @@ function apply(ctx, config) {
             qualifiers: candidate.qualifiers,
             scope: candidate.scope ?? "global",
             confidence: candidate.confidence,
+            modelConfidence: candidate.modelConfidence ?? null,
             inferred: candidate.evidenceLevel === "inferred" || negativeOnly,
             originKind: candidate.evidenceKind ?? null,
           });
@@ -3041,6 +3050,7 @@ function apply(ctx, config) {
             evidenceMiss: candidate.evidenceMiss ?? "",
             privacyClass: verdict.privacyClass,
             modelUseAllowed: verdict.modelUseAllowed,
+            modelConfidence: candidate.modelConfidence ?? null,
             ...(kind === "event" ? { route: "fact" } : {}),
           },
           source,

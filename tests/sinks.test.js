@@ -165,7 +165,7 @@ test("upgrading a store that already moved rows does not sweep again", () => {
   raw.exec("PRAGMA user_version = 20");
   raw.close();
   const upgraded = MemoryStore.open({ dataDir: dir });
-  assert.equal(upgraded.meta.schemaVersion, 21);
+  assert.equal(upgraded.meta.schemaVersion, 22);
   assert.equal(Number(upgraded.db.prepare("SELECT gate_backfill FROM store_meta WHERE id = 1").get().gate_backfill), 1);
   assert.equal(runGateBackfill(upgraded), null);
   assert.equal(upgraded.getFact(kept.fact.id).status, "active");

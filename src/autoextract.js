@@ -12,7 +12,7 @@ import { judgeFact, judgePredicate } from "./quality.js";
 import { canonicalEntityKey } from "./dedup.js";
 import { englishProsePredicate, hasCjk, languageSample, sourceLanguage } from "./lang.js";
 import { claimKeyOf, qualifierKey } from "./store.js";
-import { casefold, normValue } from "./util.js";
+import { casefold, modelConfidenceOf, normValue } from "./util.js";
 
 /**
  * Signals that a passage is worth the model call. Two tiers, because a false
@@ -365,7 +365,9 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
     const cardinality = kind === "state"
       ? "single"
       : ["single", "multi", "unknown"].includes(item.cardinality) ? item.cardinality : "unknown";
-    const confidence = Math.max(0, Math.min(1, Number(item.confidence ?? 0.5)));
+    const modelConfidence = modelConfidenceOf(item.confidence);
+    // Legacy review-priority score mirrors the model score; null stays unknown.
+    const confidence = modelConfidence;
     // Must stay within the facts table's CHECK set, or the write fails at SQLite.
     const entityType = ["person", "project", "host", "service", "convention"].includes(item.entityType) ? item.entityType : "project";
     const key = claimKeyOf({ entityName: entity, predicate, value });
@@ -384,9 +386,10 @@ export function normalizeCandidates(rawFacts, sourceText, { confidenceMin = 0.6 
       quote: quote.slice(0, 200),
       // Must stay within the facts table's CHECK set: a below-bar candidate is
       // unverified (and pendingOnly), never the non-existent level "inferred".
-      evidenceLevel: confidence >= confidenceMin ? "observed" : "unverified",
-      // Inferred content is never auto-stored: it becomes a proposal.
-      pendingOnly: confidence < confidenceMin,
+      modelConfidence,
+      evidenceLevel: modelConfidence !== null && modelConfidence >= confidenceMin ? "observed" : "unverified",
+      // Missing or below-bar scores are never auto-stored: they become a proposal.
+      pendingOnly: modelConfidence === null || modelConfidence < confidenceMin,
     });
   }
   return { candidates: accepted, rejected };
@@ -496,7 +499,10 @@ export function mergeCandidates(candidates) {
     const existing = byKey.get(key);
     if (existing) {
       existing.sources = [...new Set([...(existing.sources ?? []), ...(candidate.sources ?? [])])];
-      existing.confidence = Math.max(Number(existing.confidence ?? 0), Number(candidate.confidence ?? 0));
+      const scores = [existing.modelConfidence === undefined ? existing.confidence : existing.modelConfidence, candidate.modelConfidence === undefined ? candidate.confidence : candidate.modelConfidence]
+        .map(modelConfidenceOf).filter((value) => value !== null);
+      existing.modelConfidence = scores.length > 0 ? Math.max(...scores) : null;
+      existing.confidence = existing.modelConfidence;
       if (candidate.quote && !(existing.quotes ?? []).includes(candidate.quote)) {
         existing.quotes = [...(existing.quotes ?? []), candidate.quote].slice(0, 3);
       }
@@ -560,7 +566,7 @@ export const MERGE_SCHEMA = {
 
 export function buildMergePrompt({ candidates }) {
   const lines = candidates.map((candidate, index) =>
-    `${index}. entity=${candidate.entity.name} | predicate=${candidate.predicate} | value=${candidate.value} | confidence=${candidate.confidence ?? 0.5}`,
+    `${index}. entity=${candidate.entity.name} | predicate=${candidate.predicate} | value=${candidate.value} | confidence=${candidate.modelConfidence ?? candidate.confidence ?? "unknown"}`,
   );
   return `[CANDIDATES]\n${lines.join("\n")}\n\nOutput the merged JSON.`;
 }
@@ -628,7 +634,8 @@ export function parseMerge(raw, candidates) {
       entity: { ...base.entity, name: String(entry.entity) },
       predicate: String(entry.predicate),
       value: String(entry.value),
-      confidence: Math.max(0, Math.min(1, Number(entry.confidence ?? base.confidence ?? 0.5))),
+      modelConfidence: modelConfidenceOf(entry.confidence !== undefined ? entry.confidence : (base.modelConfidence !== undefined ? base.modelConfidence : base.confidence)),
+      confidence: modelConfidenceOf(entry.confidence !== undefined ? entry.confidence : (base.modelConfidence !== undefined ? base.modelConfidence : base.confidence)),
       sources: [...new Set(sources.flatMap((index) => candidates[index].sources ?? []))],
       quotes: [...new Set(sources.flatMap((index) => candidates[index].quotes ?? []))].slice(0, 3),
     });

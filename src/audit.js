@@ -283,6 +283,7 @@ export function runAudit({ store, limits = AUDIT_LIMITS, includeSensitive = fals
       scope: group.scope,
       cardinality: "unknown",
       confidence: 0.5,
+      modelConfidence: null,
       evidenceLevel: "unverified",
       reason: group.reason,
       targets: group.targets,

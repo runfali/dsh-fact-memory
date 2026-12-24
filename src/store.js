@@ -22,6 +22,7 @@ import {
   casefold,
   hostTimeZone,
   json,
+  modelConfidenceOf,
   normValue,
   nowIso,
   oneLine,
@@ -184,6 +185,8 @@ export function rowToFact(row) {
     qualifiers: safeJson(row.qualifiers || "{}", {}),
     status: row.status,
     confidence: row.confidence,
+    // v22: the model's own self-score, NULL when none was recorded.
+    modelConfidence: row.model_confidence ?? null,
     evidenceLevel: row.evidence_level,
     // v17: approval is a human decision, not a rewrite of where the claim came from.
     approval: row.approval ?? "",
@@ -538,6 +541,7 @@ export class MemoryStore {
       evidenceMiss = "",
       approval = "",
       confidence: inputConfidence = null,
+      modelConfidence = null,
       privacyClass: inputPrivacy = "standard",
       modelUseAllowed: inputVisible = true,
       observedAt = nowIso(),
@@ -556,6 +560,7 @@ export class MemoryStore {
     // Provenance strength (plan §4.6): a guess may never silently replace a
     // measured value or a user statement, but a measurement may replace a guess.
     const newRank = rankOf(evidenceKind, evidenceLevel);
+    const modelScore = modelConfidenceOf(modelConfidence);
     // State slots are single-valued even when a legacy caller (or an old row)
     // called the predicate unknown/multi. kind="state" covers predicates the
     // small family below does not name yet.
@@ -606,6 +611,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
           // A fold is an observation too: a stronger channel must leave its mark
           // on the row the line was folded into (plan §4.6, bypass one).
           this.upgradeEvidenceKind(current.id, evidenceKind);
+          if (modelScore !== null) this.db.prepare("UPDATE facts SET model_confidence = ? WHERE id = ?").run(modelScore, current.id);
           if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, current.id);
           return { ...folded, fact: this.getFact(current.id) };
         }
@@ -616,6 +622,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         const folded = this.foldLogSlotInSlot({ entityId, predicate, scope, qualifiersKey, value, normText, observedAt, source, at });
         if (folded) {
           this.upgradeEvidenceKind(folded.fact.id, evidenceKind);
+          if (modelScore !== null) this.db.prepare("UPDATE facts SET model_confidence = ? WHERE id = ?").run(modelScore, folded.fact.id);
           if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, folded.fact.id);
           return { ...folded, fact: this.getFact(folded.fact.id) };
         }
@@ -623,8 +630,8 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       if (current && current.status === "active") {
         if (normValue(current.value) === normText) {
           this.db
-            .prepare("UPDATE facts SET observed_at = ?, record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
-            .run(observedAt, at, current.id);
+            .prepare("UPDATE facts SET observed_at = ?, model_confidence = COALESCE(?, model_confidence), record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
+            .run(observedAt, modelScore, at, current.id);
           if (source) this.insertSource(current.id, source);
           // Same value, possibly from a stronger channel: only raise the grade
           // (plan §4.6, bypass two), never lower it.
@@ -663,7 +670,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
               id: plannedId,
               entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
               qualifiersJson, qualifiersKey, status: "scheduled", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-              approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision, claimKey, at,
+              approval, confidence: inputConfidence, modelConfidence: modelScore, observedAt, validFrom, validTo, timePrecision, claimKey, at,
             });
             if (source) this.insertSource(plannedId, source);
             this.rebuildFts(plannedId);
@@ -686,7 +693,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
             id,
             entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
             qualifiersJson, qualifiersKey, status: "active", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-            approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision, claimKey, at,
+            approval, confidence: inputConfidence, modelConfidence: modelScore, observedAt, validFrom, validTo, timePrecision, claimKey, at,
           });
           if (source) this.insertSource(id, source);
           this.rebuildFts(id);
@@ -703,7 +710,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
         const id = this.insertRow({
           entityId, predicate, value, normText, valueEntityId, cardinality: "single", scope,
           qualifiersJson, qualifiersKey, status: "conflict", evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-          approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision, claimKey, at, conflictGroupId: groupId,
+          approval, confidence: inputConfidence, modelConfidence: modelScore, observedAt, validFrom, validTo, timePrecision, claimKey, at, conflictGroupId: groupId,
         });
         // C.5.8: a conflict leaves no side looking authoritative. Park the old
         // row as `conflict` before the new one lands, otherwise retrieval would
@@ -721,8 +728,8 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       const duplicate = this.findActiveByValue({ entityId, predicate, scope, qualifiersKey, normText });
       if (duplicate) {
         this.db
-          .prepare("UPDATE facts SET observed_at = ?, record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
-          .run(observedAt, at, duplicate.id);
+          .prepare("UPDATE facts SET observed_at = ?, model_confidence = COALESCE(?, model_confidence), record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
+          .run(observedAt, modelScore, at, duplicate.id);
         if (source) this.insertSource(duplicate.id, source);
         this.upgradeEvidenceKind(duplicate.id, evidenceKind);
         if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, duplicate.id);
@@ -736,8 +743,8 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       const near = this.findNearDuplicateFact({ entityName: entity.name, predicate, value, scope });
       if (near) {
         this.db
-          .prepare("UPDATE facts SET observed_at = ?, record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
-          .run(observedAt, at, near.id);
+          .prepare("UPDATE facts SET observed_at = ?, model_confidence = COALESCE(?, model_confidence), record_revision = record_revision + 1, updated_at = ? WHERE id = ?")
+          .run(observedAt, modelScore, at, near.id);
         if (source) this.insertSource(near.id, source);
         if (approval) this.db.prepare("UPDATE facts SET approval = ? WHERE id = ? AND approval = ''").run(approval, near.id);
         return { status: "duplicate", fact: this.getFact(near.id), previous: null, matchedBy: near.matchedBy };
@@ -749,7 +756,7 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
       const id = this.insertRow({
         entityId, predicate, value, normText, valueEntityId, cardinality: effectiveCardinality, scope,
         qualifiersJson, qualifiersKey, status, evidenceLevel, evidenceKind, evidenceMiss, privacyClass, modelUseAllowed,
-        approval, confidence: inputConfidence, observedAt, validFrom, validTo, timePrecision: isDayPrecision ? "day" : timePrecision, claimKey, at,
+        approval, confidence: inputConfidence, modelConfidence: modelScore, observedAt, validFrom, validTo, timePrecision: isDayPrecision ? "day" : timePrecision, claimKey, at,
       });
       if (source) this.insertSource(id, source);
       this.rebuildFts(id);
@@ -1117,18 +1124,19 @@ const current = this.findActiveBySlot({ entityId, predicate, scope, qualifiersKe
     const rank = rankOf(row.evidenceKind, row.evidenceLevel);
     const supplied = row.confidence === null || row.confidence === undefined ? NaN : Number(row.confidence);
     const confidence = Number.isFinite(supplied) ? Math.min(1, Math.max(0, supplied)) : rank >= 3 ? 1.0 : rank === 2 ? 0.85 : 0.6;
+    const modelConfidence = modelConfidenceOf(row.modelConfidence);
     this.db
       .prepare(
         `INSERT INTO facts (id, entity_id, predicate, value_text, norm_text, value_entity_id, cardinality, scope,
-           qualifiers, qualifiers_key, status, confidence, evidence_level, evidence_kind, evidence_miss, approval,
+           qualifiers, qualifiers_key, status, confidence, model_confidence, evidence_level, evidence_kind, evidence_miss, approval,
            privacy_class, model_use_allowed,
            observed_at, valid_from, valid_to, time_precision, time_zone, conflict_group_id, claim_key,
            record_revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       )
       .run(
         id, row.entityId, row.predicate, String(row.value).trim(), row.normText, row.valueEntityId, row.cardinality,
-        row.scope, row.qualifiersJson, row.qualifiersKey, row.status, confidence, row.evidenceLevel,
+        row.scope, row.qualifiersJson, row.qualifiersKey, row.status, confidence, modelConfidence, row.evidenceLevel,
         row.evidenceKind ?? null, row.evidenceMiss ?? "", row.approval ?? "", row.privacyClass,
         row.modelUseAllowed ? 1 : 0, row.observedAt, row.validFrom, row.validTo,
         row.timePrecision ?? "unknown", this.timezone, row.conflictGroupId ?? null, row.claimKey, row.at, row.at,

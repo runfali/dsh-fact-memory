@@ -9,13 +9,19 @@ import { join } from "node:path";
 
 export const PLUGIN_ID = "dsh-fact-memory";
 /** SQLite schema generation of this build. Must equal `PRAGMA user_version`. */
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 /** Parser generation of the text projection: bump when extraction rules change. */
 export const PARSER_VERSION = "rules-2";
 
 export const nowIso = () => new Date().toISOString();
 export const uuid = () => randomUUID();
 export const sha256 = (text) => createHash("sha256").update(String(text), "utf8").digest("hex");
+
+/** A real model self-score only: finite numbers clamp to 0..1, anything else is unknown (never 0 or 0.5). */
+export function modelConfidenceOf(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(1, Math.max(0, value));
+}
 
 export function oneLine(error) {
   const text = error && typeof error.message === "string" ? error.message : String(error ?? "");

@@ -7,7 +7,7 @@
  * target that changed after the proposal was filed makes it `stale` instead of
  * overwriting the newer value — the plan's E4 fence.
  */
-import { nowIso, normValue, privacyHits, safeJson, sha256, uuid, casefold } from "./util.js";
+import { modelConfidenceOf, nowIso, normValue, privacyHits, safeJson, sha256, uuid, casefold } from "./util.js";
 import { qualifierKey, claimKeyOf } from "./store.js";
 import { proposalOriginKind } from "./evidence.js";
 
@@ -55,6 +55,7 @@ function rowToProposal(row) {
     evidence,
     evidenceLevel: row.evidence_level,
     confidence: Number(row.confidence),
+    modelConfidence: row.model_confidence ?? null,
     reason: row.reason,
     status: row.status,
     revision: Number(row.revision),
@@ -82,6 +83,7 @@ export function createProposal(store, input) {
     ? input.action
     : "create";
   const normalized = normValue(value);
+  const modelConfidence = modelConfidenceOf(input.modelConfidence);
   const fingerprint = proposalFingerprint({ kind, action, entityName, predicate, normValue: normalized, scope, qualifiersKey, targets });
   const existing = store.db.prepare("SELECT * FROM proposals WHERE fingerprint = ? AND status = 'pending'").get(fingerprint);
   if (existing) return { status: "duplicate", proposal: rowToProposal(existing) };
@@ -93,9 +95,9 @@ export function createProposal(store, input) {
       .prepare(
         `INSERT INTO proposals
            (id, kind, action, entity_name, predicate, value_text, norm_value, cardinality, scope, qualifiers,
-            qualifiers_key, targets, evidence_refs, evidence_level, confidence, reason, status, revision,
+            qualifiers_key, targets, evidence_refs, evidence_level, confidence, model_confidence, reason, status, revision,
             base_generation, fingerprint, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -113,6 +115,7 @@ export function createProposal(store, input) {
         JSON.stringify(Array.isArray(input.evidence) ? input.evidence.slice(0, 20) : []),
         input.evidenceLevel === "observed" ? "observed" : "unverified",
         Math.min(1, Math.max(0, Number(input.confidence ?? 0.5))),
+        modelConfidence,
         String(input.reason ?? "").slice(0, 400),
         Number(input.baseGeneration ?? store.meta.generation),
         fingerprint,
@@ -367,6 +370,7 @@ export function applyProposal(store, { proposalId, at = nowIso() } = {}) {
       evidenceKind: originKind,
       approval: "proposal_accepted",
       confidence: Number.isFinite(originalConfidence) ? originalConfidence : null,
+      modelConfidence: proposal.modelConfidence ?? null,
       privacyClass: sensitive ? "sensitive" : "standard",
       modelUseAllowed: !sensitive,
       observedAt: at,

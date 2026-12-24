@@ -1430,3 +1430,45 @@ test("legacy receipts re-render with the sink their own message recorded", async
     } finally { ctx.__dispose(); }
   }
 });
+
+test("memory_write records the model score, queues uncertain writes and never invents a score for manual edits", async () => {
+  const { ctx, dataDir } = boot();
+  try {
+    const write = ctx.__tools.get("memory_write");
+    const saved = await write.execute({ entity: "api", predicate: "port", value: "8080", confidence: 0.87 });
+    assert.equal(saved.outcome, "saved");
+    let store = MemoryStore.open({ dataDir });
+    const original = store.getFact(saved.factId);
+    assert.equal(original.modelConfidence, 0.87);
+    store.close();
+
+    const low = await write.execute({ entity: "api", predicate: "low port", value: "7070", confidence: 0.4 });
+    assert.equal(low.outcome, "pending");
+    const inferred = await write.execute({ entity: "api", predicate: "next port", value: "7071", confidence: 0.95, basis: "inferred" });
+    assert.equal(inferred.outcome, "pending");
+    store = MemoryStore.open({ dataDir });
+    try {
+      const lowRow = store.db.prepare("SELECT model_confidence, confidence FROM proposals WHERE id = ?").get(low.proposalId);
+      assert.equal(lowRow.model_confidence, 0.4);
+      const inferredRow = store.db.prepare("SELECT model_confidence, confidence FROM proposals WHERE id = ?").get(inferred.proposalId);
+      assert.equal(inferredRow.model_confidence, 0.95, "an explicit inference stays pending even with a high score");
+      assert.equal(inferredRow.confidence, 0.95);
+    } finally {
+      store.close();
+    }
+
+    const edited = await callRoute(ctx, "/api/fact-memory/fact-update", { factId: saved.factId, value: "8081", expectedRevision: original.recordRevision });
+    assert.equal(edited.body.ok, true);
+    assert.notEqual(edited.body.fact.id, saved.factId);
+    assert.equal(edited.body.fact.modelConfidence, null, "a manual edit is user input, not model output");
+    assert.equal(edited.body.fact.evidenceKind, "user_stated");
+    store = MemoryStore.open({ dataDir });
+    try {
+      assert.equal(store.getFact(saved.factId).modelConfidence, 0.87, "history keeps the old score");
+    } finally {
+      store.close();
+    }
+  } finally {
+    ctx.__dispose();
+  }
+});

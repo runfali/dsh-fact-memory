@@ -1087,6 +1087,25 @@ const MIGRATIONS = {
       throw error;
     }
   },
+  // v22: keep the model's own self-reported confidence separate from the legacy
+  // source-default score. Additive nullable columns; old rows stay unknown.
+  21: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      addColumnIfMissing(db, "facts", "model_confidence", "REAL CHECK (model_confidence IS NULL OR (model_confidence >= 0 AND model_confidence <= 1))");
+      addColumnIfMissing(db, "proposals", "model_confidence", "REAL CHECK (model_confidence IS NULL OR (model_confidence >= 0 AND model_confidence <= 1))");
+      db.exec("PRAGMA user_version = 22");
+      db.prepare("UPDATE store_meta SET schema_version = 22, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
 };
 
 /**

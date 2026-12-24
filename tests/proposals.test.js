@@ -48,6 +48,7 @@ test("a proposal is created once, carries its diff, and applies into a fact", ()
   assert.equal(again.proposal.id, created.proposal.id);
   assert.equal(again.proposal.status, "pending");
   assert.equal(again.proposal.revision, 1);
+  assert.equal(created.proposal.modelConfidence, null, "no model score was supplied");
 
   const listed = listProposals(store);
   assert.equal(listed.length, 1);
@@ -61,6 +62,7 @@ test("a proposal is created once, carries its diff, and applies into a fact", ()
   assert.equal(fact.evidenceKind, "assistant_asserted");
   assert.equal(fact.approval, "proposal_accepted");
   assert.equal(fact.confidence, 0.4);
+  assert.equal(fact.modelConfidence, null);
   assert.match(formatFact(fact), /\[助手陈述·已采纳\]/);
   assert.doesNotMatch(formatFact(fact), /\[用户/);
   assert.equal(getProposal(store, created.proposal.id).status, "applied");
@@ -214,4 +216,39 @@ test("revising one proposal onto another open value is refused, not a crash", ()
   assert.equal(result.status, "refused");
   assert.match(result.message, /待审提案/);
   assert.equal(getProposal(store, second.proposal.id).value, "9090");
+});
+
+test("an accepted low-confidence proposal carries the model score with its origin", () => {
+  const { store } = freshStore();
+  const created = createProposal(store, proposalInput({ modelConfidence: 0.42 }));
+  assert.equal(created.proposal.modelConfidence, 0.42);
+  const applied = applyProposal(store, { proposalId: created.proposal.id });
+  const fact = store.getFact(applied.factId);
+  assert.equal(fact.modelConfidence, 0.42);
+  assert.equal(fact.confidence, 0.4, "the legacy review priority is unchanged");
+  assert.equal(fact.evidenceKind, "assistant_asserted");
+  assert.equal(fact.approval, "proposal_accepted");
+});
+
+test("governance proposals carry no model score and merging keeps the survivor score", () => {
+  const { store } = freshStore();
+  const audit = createProposal(store, proposalInput({ kind: "audit", action: "retire", value: "retire-me" }));
+  assert.equal(audit.status, "created");
+  assert.equal(audit.proposal.modelConfidence, null);
+  const base = { entity: { name: "api", type: "service" }, predicate: "端口", cardinality: "multi", evidenceLevel: "observed", evidenceKind: "assistant_asserted" };
+  const keep = store.writeFact({ ...base, value: "8080", modelConfidence: 0.8 });
+  const drop = store.writeFact({ ...base, value: "9090", modelConfidence: 0.35 });
+  const merge = createProposal(store, proposalInput({
+    kind: "merge", action: "merge", value: "8080", cardinality: "multi",
+    targets: [
+      { factId: keep.fact.id, recordRevision: keep.fact.recordRevision, role: "keep" },
+      { factId: drop.fact.id, recordRevision: drop.fact.recordRevision, role: "drop" },
+    ],
+  }));
+  assert.equal(merge.status, "created");
+  assert.equal(merge.proposal.modelConfidence, null);
+  const applied = applyProposal(store, { proposalId: merge.proposal.id });
+  assert.equal(applied.status, "applied");
+  assert.equal(store.getFact(keep.fact.id).modelConfidence, 0.8);
+  assert.equal(store.getFact(drop.fact.id).modelConfidence, 0.35);
 });

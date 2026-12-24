@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { MemoryStore } from "../src/store.js";
 import { claimKeyOf } from "../src/store.js";
+import { createProposal, getProposal } from "../src/proposals.js";
 
 const dirs = [];
 function freshStore() {
@@ -35,7 +36,7 @@ const fact = (overrides = {}) => ({
 test("creates schema generation 3 and reports its identity", () => {
   const { store } = freshStore();
   const meta = store.meta;
-  assert.equal(meta.schemaVersion, 21);
+  assert.equal(meta.schemaVersion, 22);
   assert.match(meta.storeId, /[0-9a-f-]{36}/);
   assert.equal(meta.generation, 0);
   assert.equal(store.integrity().ok, true);
@@ -126,7 +127,7 @@ test("a v15 store upgrades to the current schema with the grading columns, appro
   store.close();
 
   const reopened = MemoryStore.open({ dataDir: dir });
-  assert.equal(reopened.meta.schemaVersion, 21);
+  assert.equal(reopened.meta.schemaVersion, 22);
   const tables = reopened.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name));
   for (const table of ["fact_events", "fact_intents"]) assert.ok(tables.includes(table), table + " is missing");
   // A row written before the upgrade keeps its value and reads as ungraded:
@@ -298,7 +299,7 @@ test("a generation 1 store migrates to the current schema in place, keeping its 
   store.close();
 
   const migrated = MemoryStore.open({ dataDir: dir });
-  assert.equal(migrated.meta.schemaVersion, 21);
+  assert.equal(migrated.meta.schemaVersion, 22);
   assert.equal(migrated.stats().active, 1);
   const tables = migrated.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('proposals','fact_vectors','calibrations')")
@@ -587,4 +588,72 @@ test("a property spelled with different case is still the same single-valued slo
   assert.equal(Number(live.n), 1, "one live value for the slot");
   const duplicate = store.writeFact({ ...base, predicate: "PORT", value: "9090", observedAt: "2026-01-03T00:00:00.000Z" });
   assert.equal(duplicate.status, "duplicate", "the same value under another spelling is not a new fact");
+});
+
+test("model-reported confidence persists separately from provenance strength", () => {
+  const { store } = freshStore();
+  const base = { ...fact(), evidenceLevel: "observed", evidenceKind: "assistant_asserted" };
+  const written = store.writeFact({ ...base, modelConfidence: 0.73 });
+  assert.equal(written.fact.modelConfidence, 0.73);
+  assert.equal(written.fact.confidence, 0.6, "the legacy source default stays untouched");
+  const refreshed = store.writeFact({ ...base, modelConfidence: 0.91 });
+  assert.equal(refreshed.status, "duplicate");
+  assert.equal(refreshed.fact.modelConfidence, 0.91, "a new finite score refreshes the existing row");
+  const kept = store.writeFact({ ...base, modelConfidence: null });
+  assert.equal(kept.fact.modelConfidence, 0.91, "a later write without a score keeps the recorded one");
+  const upgraded = store.writeFact({ ...base, evidenceLevel: "explicit_user", evidenceKind: "user_stated" });
+  assert.equal(upgraded.fact.evidenceKind, "user_stated");
+  assert.equal(upgraded.fact.modelConfidence, 0.91, "upgrading provenance does not rewrite the model score");
+  assert.equal(store.getFact(written.fact.id).modelConfidence, 0.91);
+  store.close();
+});
+
+test("superseding a fact leaves the older row and its model score as history", () => {
+  const { store } = freshStore();
+  const base = { ...fact(), evidenceLevel: "observed", evidenceKind: "assistant_asserted" };
+  const older = store.writeFact({ ...base, value: "8080", modelConfidence: 0.91, observedAt: "2026-01-01T00:00:00.000Z" });
+  const newer = store.writeFact({ ...base, value: "9090", modelConfidence: 0.42, observedAt: "2026-01-02T00:00:00.000Z" });
+  assert.equal(newer.status, "superseded");
+  assert.equal(newer.fact.modelConfidence, 0.42);
+  const old = store.getFact(older.fact.id);
+  assert.equal(old.status, "superseded");
+  assert.equal(old.modelConfidence, 0.91);
+  store.close();
+});
+
+test("model confidence is clamped to its range and non-numeric input is unknown", () => {
+  const { store } = freshStore();
+  const cases = [[1.7, 1], [-0.3, 0], [0.42, 0.42], ["0.9", null], [NaN, null], [null, null]];
+  cases.forEach(([input, expected], index) => {
+    const written = store.writeFact(fact({ entity: { name: `range-${index}` }, predicate: "score", value: `value-${index}`, modelConfidence: input }));
+    assert.equal(written.fact.modelConfidence, expected, `input ${String(input)}`);
+    assert.equal(store.getFact(written.fact.id).modelConfidence, expected);
+  });
+  store.close();
+});
+
+test("a v21 store upgrades to model_confidence columns without inventing scores", () => {
+  const { store, dir } = freshStore();
+  const written = store.writeFact({ ...fact(), evidenceLevel: "observed", evidenceKind: "assistant_asserted", modelConfidence: 0.77 });
+  const created = createProposal(store, { kind: "low_confidence", action: "create", entityName: "api", predicate: "待定", value: "x", modelConfidence: 0.42 });
+  store.db.exec("ALTER TABLE facts DROP COLUMN model_confidence");
+  store.db.exec("ALTER TABLE proposals DROP COLUMN model_confidence");
+  store.db.exec("PRAGMA user_version = 21");
+  store.db.prepare("UPDATE store_meta SET schema_version = 21").run();
+  store.close();
+  const reopened = MemoryStore.open({ dataDir: dir });
+  try {
+    assert.equal(reopened.meta.schemaVersion, 22);
+    const migrated = reopened.getFact(written.fact.id);
+    assert.equal(migrated.value, "8080");
+    assert.equal(migrated.confidence, 0.6, "the legacy confidence column is untouched");
+    assert.equal(migrated.modelConfidence, null);
+    const proposal = getProposal(reopened, created.proposal.id);
+    assert.equal(proposal.modelConfidence, null);
+    assert.equal(proposal.confidence, 0.5);
+    assert.ok(reopened.db.prepare("PRAGMA table_info(facts)").all().some((column) => column.name === "model_confidence"));
+    assert.equal(reopened.integrity().ok, true);
+  } finally {
+    reopened.close();
+  }
 });
