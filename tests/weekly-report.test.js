@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MemoryStore } from "../src/store.js";
+import { REPORT_VERSION, RULE_VERSION } from "../src/weekly.js";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts", "weekly-report.mjs");
@@ -65,13 +66,20 @@ test("weekly report counts the whole state predicate family and groups slots lik
 });
 
 test("weekly report uses the previous older report and treats retired calibration as informational", () => {
-  const prior = { metrics: { activeFacts: { value: 0 } } };
+  const prior = {
+    reportVersion: REPORT_VERSION,
+    ruleVersion: RULE_VERSION,
+    status: "PASS",
+    metrics: { activeFacts: { value: 0, pass: null, rule: "informational" } },
+  };
   const { store, dbPath, outDir } = freshEnv();
   try {
     store.writeFact(durable("端口", "7001", { cardinality: "single" }));
   } finally { store.close(); }
   writeFileSync(join(outDir, "2000-01-01-weekly-report.json"), JSON.stringify(prior), "utf8");
   const first = runReport(dbPath, outDir);
+  assert.equal(first.reportVersion, REPORT_VERSION);
+  assert.equal(first.ruleVersion, RULE_VERSION);
   assert.equal(first.detail.previousReport, "2000-01-01-weekly-report.json");
   assert.equal(first.metrics.activeFacts.delta, 1);
   assert.equal(first.metrics.calibrations.value, 0);
@@ -95,6 +103,26 @@ test("a damaged history or eval snapshot is skipped instead of failing the whole
   writeFileSync(join(outDir, "2001-01-02-retrieval-eval.json"), JSON.stringify({ aggregate: { hitRate: 0.9, mrr: 0.8 } }), "utf8");
   const report = runReport(dbPath, outDir);
   assert.equal(report.detail.previousReport, "2000-01-03-weekly-report.json", "newest non-array readable report wins");
+  assert.equal(report.metrics.activeFacts.delta, null, "a legacy report without reportVersion is named but not compared");
   assert.equal(report.metrics.goldenHit5.value, 0.9);
   assert.equal(report.metrics.goldenMrr.value, 0.8);
+});
+
+test("weekly report separates source metrics from old confidence and only counts accepted proposals", () => {
+  const { store, dbPath, outDir } = freshEnv();
+  try {
+    store.writeFact(durable("端口", "7001", { cardinality: "single" }));
+    store.writeFact(durable("负责人", "张三", { cardinality: "single", evidenceKind: "user_stated", evidenceLevel: "explicit_user" }));
+    const accepted = store.writeFact(durable("部署方式", "docker", { cardinality: "single" })).fact;
+    store.db.prepare("UPDATE facts SET approval = 'proposal_accepted' WHERE id = ?").run(accepted.id);
+  } finally { store.close(); }
+  const report = runReport(dbPath, outDir);
+  assert.equal(report.metrics.activeFacts.value, 3);
+  assert.equal(report.metrics.assistantOnlyActive.value, 1, "accepted assistant fact is excluded; user-stated is not assistant-only");
+  assert.equal(report.metrics.assistantOnlyActive.pass, null);
+  assert.equal(report.metrics.proposalAcceptedActive.value, 1);
+  assert.equal(report.metrics.proposalAcceptedActive.pass, null);
+  assert.equal(report.metrics.lowConfidenceActive, undefined);
+  assert.equal(report.metrics.acceptedInference, undefined);
+  assert.equal(report.status, "PASS", "reference metrics never drive the verdict");
 });

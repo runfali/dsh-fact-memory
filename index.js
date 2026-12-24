@@ -70,12 +70,14 @@ import { hasCjk, languageDirective, languageSample, sourceLanguage } from "./src
 import { pick, resolveLanguage as configuredLanguage } from "./src/i18n.js";
 import { writeWeeklyReport } from "./src/weekly.js";
 import {
+  QUALITY_ADVICE_POLICY_VERSION,
   QUALITY_ADVICE_SCHEMA,
   QUALITY_ADVICE_SYSTEM,
   QUALITY_ADVICE_SYSTEM_EN,
   buildQualityAdvicePrompt,
   parseQualityAdvice,
   readQualityAdvice,
+  scopeAdviceToReport,
   writeQualityAdvice,
 } from "./src/quality-advice.js";
 import {
@@ -4942,8 +4944,9 @@ function apply(ctx, config) {
         const { report, files } = qualityReportOf(handle);
         const stored = readQualityAdvice(handle.dir);
         const sameReport = Boolean(stored && stored.reportSignature === report.signature);
-        // Advice written for another UI language is neither current nor stale.
-        const current = sameReport && String(stored.lang ?? "zh") === lang ? stored : null;
+        const samePolicy = Number(stored?.policyVersion) === QUALITY_ADVICE_POLICY_VERSION;
+        // Advice from another language or an older policy is neither current nor stale: it is dropped.
+        const current = sameReport && samePolicy && String(stored.lang ?? "zh") === lang ? stored : null;
         return {
           ok: true,
           report,
@@ -4987,9 +4990,12 @@ function apply(ctx, config) {
             maxTokens: extractBudget(cfg, provider),
             ...effortArgs(cfg, provider),
           });
-          const parsed = parseQualityAdvice(answer);
+          const parsed = scopeAdviceToReport(parseQualityAdvice(answer), report, { lang });
           const advice = {
             ...parsed,
+            policyVersion: QUALITY_ADVICE_POLICY_VERSION,
+            reportVersion: report.reportVersion ?? null,
+            ruleVersion: report.ruleVersion ?? "",
             reportSignature: report.signature,
             reportDate: report.stamp ?? "",
             generatedAt: new Date().toISOString(),

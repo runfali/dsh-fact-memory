@@ -61,7 +61,7 @@ test("a proposal is created once, carries its diff, and applies into a fact", ()
   assert.equal(fact.evidenceKind, "assistant_asserted");
   assert.equal(fact.approval, "proposal_accepted");
   assert.equal(fact.confidence, 0.4);
-  assert.match(formatFact(fact), /\[推断·已采纳\]/);
+  assert.match(formatFact(fact), /\[助手陈述·已采纳\]/);
   assert.doesNotMatch(formatFact(fact), /\[用户/);
   assert.equal(getProposal(store, created.proposal.id).status, "applied");
 
@@ -111,7 +111,7 @@ test("accepting a proposal whose value is already live records approval without 
   assert.equal(fact.evidenceLevel, "observed");
   assert.equal(fact.confidence, 0.6);
   assert.equal(store.stats().active, 1);
-  assert.match(formatFact(fact), /\[推断·已采纳\]/);
+  assert.match(formatFact(fact), /\[助手陈述·已采纳\]/);
 });
 
 test("a proposal whose target changed after filing is stale, not applied", () => {

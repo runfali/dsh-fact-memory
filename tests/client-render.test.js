@@ -649,9 +649,9 @@ test("QualityPanel shows the verdict, cards, advice and its states", () => {
   };
   const calls = [];
   const act = { loadQuality: () => calls.push("load"), generateQualityAdvice: () => calls.push("advice"), notifyCopied: () => {}, notifyCopyFailed: () => {} };
-  const keys = ["activeFacts", "stateMultiValueSlots", "pendingWaiting", "goldenHit5", "dbBytes", "searchAvgMs7d", "searchZeroRate7d"];
+  const keys = ["activeFacts", "assistantOnlyActive", "proposalAcceptedActive", "stateMultiValueSlots", "pendingWaiting", "goldenHit5", "dbBytes", "searchAvgMs7d", "searchZeroRate7d"];
   const metrics = {};
-  for (const key of keys) metrics[key] = { value: key === "goldenHit5" ? 0.956 : key === "dbBytes" ? 48103424 : key === "searchAvgMs7d" ? 123 : key === "stateMultiValueSlots" ? 2 : key === "pendingWaiting" ? 4 : key === "searchZeroRate7d" ? 0.05 : 1200, pass: key === "stateMultiValueSlots" ? false : key === "activeFacts" || key === "searchZeroRate7d" ? null : true, delta: key === "pendingWaiting" ? 2 : null };
+  for (const key of keys) metrics[key] = { value: key === "goldenHit5" ? 0.956 : key === "dbBytes" ? 48103424 : key === "searchAvgMs7d" ? 123 : key === "stateMultiValueSlots" ? 2 : key === "pendingWaiting" ? 4 : key === "searchZeroRate7d" ? 0.05 : 1200, pass: key === "stateMultiValueSlots" ? false : key === "activeFacts" || key === "assistantOnlyActive" || key === "proposalAcceptedActive" || key === "searchZeroRate7d" ? null : true, delta: key === "pendingWaiting" ? 2 : null };
   const report = { stamp: "2026-12-24", generatedAt: "2026-12-24T01:00:00.000Z", signature: "sig1", status: "FAIL", metrics, detail: { previousReport: "2026-12-23-weekly-report.json" } };
   const advice = { summary: "先处理状态槽", items: [{ severity: "high", title: "修复重复状态", evidence: "stateMultiValueSlots=2", advice: "在面板逐条判断", command: "node scripts/migrate-state-slots.mjs" }], reportStatus: "FAIL", model: "fake/model", generatedAt: "2026-12-24T01:01:00.000Z" };
   const t = (key, params) => key + (params ? JSON.stringify(params) : "");
@@ -673,6 +673,11 @@ test("QualityPanel shows the verdict, cards, advice and its states", () => {
   const passText = texts(QualityPanel({ quality: { ...base, data: { report: pass, advice: null, staleAdvice: { generatedAt: "2026-12-23T01:00:00.000Z", reportDate: "2026-12-23" } } }, t, actions: act })).join("|");
   assert.ok(passText.includes("page.quality.allGood"));
   assert.ok(passText.includes("page.quality.aiStale"));
+  const allClear = texts(QualityPanel({ quality: { ...base, data: { report: pass, advice: { summary: "全部通过", items: [], reportStatus: "PASS" }, staleAdvice: null } }, t, actions: act })).join("|");
+  assert.ok(allClear.includes("page.quality.allClear"), "all-pass advice shows the no-action state");
+  assert.ok(!allClear.includes("page.quality.aiNoItems"), "all-pass empty items are not framed as a failed model reply");
+  assert.ok(full.includes("page.quality.metric.assistantOnlyActive.label"));
+  assert.ok(full.includes("page.quality.metric.proposalAcceptedActive.label"));
   assert.ok(texts(QualityPanel({ quality: { ...base, data: { report, advice: null, staleAdvice: null }, busy: "advice" }, t, actions: act })).includes("page.quality.aiBusy"));
   const noModel = texts(QualityPanel({ quality: { ...base, data: { report, advice: null, staleAdvice: null }, adviceError: "没有可用的模型", adviceCode: "no_model" }, t, actions: act })).join("|");
   assert.ok(noModel.includes("page.quality.noModelHint"));

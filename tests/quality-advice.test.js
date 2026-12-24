@@ -5,13 +5,16 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../index.js";
 import {
+  QUALITY_ADVICE_ALL_CLEAR,
   QUALITY_ADVICE_COMMANDS,
+  QUALITY_ADVICE_POLICY_VERSION,
   QUALITY_ADVICE_SCHEMA,
   QUALITY_ADVICE_SYSTEM,
   QUALITY_ADVICE_SYSTEM_EN,
   buildQualityAdvicePrompt,
   parseQualityAdvice,
   readQualityAdvice,
+  scopeAdviceToReport,
   writeQualityAdvice,
 } from "../src/quality-advice.js";
 
@@ -178,6 +181,23 @@ test("the advice prompt carries the report metrics, not fact values", () => {
     assert.match(system, /dry-run/, "write actions stay behind dry-run/backup/confirmation");
     assert.doesNotMatch(system, /只看到.*汇总数字|only the aggregated numbers above/);
   }
+  assert.match(QUALITY_ADVICE_SYSTEM, /只有 pass=false 的阈值指标才算异常/);
+  assert.match(QUALITY_ADVICE_SYSTEM, /items 必须为空数组/);
+  assert.match(QUALITY_ADVICE_SYSTEM, /delta 为 null 表示不可比/);
+  assert.doesNotMatch(QUALITY_ADVICE_SYSTEM, /其次关注 delta/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /Only metrics with pass=false/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /items must be an empty array/);
+  assert.match(QUALITY_ADVICE_SYSTEM_EN, /null delta means not comparable/);
+  assert.equal(zh.includes('"reportVersion"'), true, "the brief carries the report version");
+});
+
+test("no-failing report scope overrides any model action item deterministically", () => {
+  const model = { summary: "建议关注参考指标", items: [{ severity: "high", title: "清理", evidence: "info=100", advice: "清理", command: "" }] };
+  const passing = { status: "PASS", metrics: { threshold: { value: 0, pass: true }, info: { value: 100, pass: null } } };
+  assert.deepEqual(scopeAdviceToReport(model, passing, { lang: "zh" }), { summary: QUALITY_ADVICE_ALL_CLEAR.zh, items: [] });
+  assert.deepEqual(scopeAdviceToReport(model, passing, { lang: "en" }), { summary: QUALITY_ADVICE_ALL_CLEAR.en, items: [] });
+  const failing = { status: "FAIL", metrics: { threshold: { value: 2, pass: false }, info: { value: 100, pass: null } } };
+  assert.equal(scopeAdviceToReport(model, failing), model, "a real threshold failure keeps the model advice for review");
 });
 
 test("the panel route returns the live report and saves it with the shared report files", async () => {
@@ -218,10 +238,12 @@ test("quality advice is generated once by the configured model, persisted and re
     assert.equal(first.status, 200);
     assert.equal(first.body.ok, true);
     assert.equal(first.body.saved, true);
-    assert.equal(first.body.advice.summary, "整体通过；提案队列有少量积压。");
+    assert.equal(first.body.advice.summary, QUALITY_ADVICE_ALL_CLEAR.zh, "information-only output is replaced by the all-clear state");
     assert.equal(first.body.advice.model, "fake/fake-model");
+    assert.equal(first.body.advice.policyVersion, QUALITY_ADVICE_POLICY_VERSION);
+    assert.equal(first.body.advice.reportVersion, first.body.report.reportVersion);
     assert.equal(first.body.advice.reportSignature, first.body.report.signature);
-    assert.equal(first.body.advice.items.length, 2);
+    assert.equal(first.body.advice.items.length, 0);
     assert.equal(llm.calls.length, 1);
     const asked = String(llm.calls[0].messages?.[0]?.content?.[0]?.text ?? "");
     assert.ok(asked.includes('"activeFacts"'), "the prompt carries the report metrics");
@@ -235,6 +257,11 @@ test("quality advice is generated once by the configured model, persisted and re
     assert.equal(reopened.body.advice.summary, first.body.advice.summary);
     assert.equal(reopened.body.staleAdvice, null);
     assert.equal(llm.calls.length, 1);
+    // Advice from an older policy version is dropped, not shown as current or stale.
+    writeQualityAdvice(dataDir, { ...first.body.advice, policyVersion: QUALITY_ADVICE_POLICY_VERSION - 1 });
+    const oldPolicy = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });
+    assert.equal(oldPolicy.body.advice, null);
+    assert.equal(oldPolicy.body.staleAdvice, null);
   } finally {
     ctx.__dispose();
   }
@@ -323,19 +350,21 @@ test("advice is language-specific: another UI language never receives the cached
     const zh = await callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "zh" });
     assert.equal(zh.body.ok, true);
     assert.equal(zh.body.advice.lang, "zh");
-    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" })).body.advice.summary, "中文总结");
+    assert.equal(zh.body.advice.summary, QUALITY_ADVICE_ALL_CLEAR.zh);
+    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" })).body.advice.summary, QUALITY_ADVICE_ALL_CLEAR.zh);
     const enView = await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" });
     assert.equal(enView.body.advice, null, "Chinese cache is not served to the English UI");
     assert.equal(enView.body.staleAdvice, null, "wrong language is not reported as a stale report");
     const en = await callRoute(ctx, "/api/fact-memory/quality-advice", { lang: "en" });
     assert.equal(en.body.ok, true);
     assert.equal(en.body.advice.lang, "en");
+    assert.equal(en.body.advice.summary, QUALITY_ADVICE_ALL_CLEAR.en);
     assert.notEqual(en.body.advice.summary, zh.body.advice.summary);
     assert.equal(readQualityAdvice(dataDir).lang, "en");
     assert.match(String(llm.calls[1].system), /quality report advisor/);
     const zhAfter = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });
     assert.equal(zhAfter.body.advice, null, "English cache is not served to the Chinese UI either");
-    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" })).body.advice.summary, "English summary");
+    assert.equal((await callRoute(ctx, "/api/fact-memory/quality", { lang: "en" })).body.advice.summary, QUALITY_ADVICE_ALL_CLEAR.en);
     // Same signature, older stored label vs a changed report signature.
     writeQualityAdvice(dataDir, { reportSignature: "older-signature", generatedAt: "2026-12-23T01:00:00.000Z", reportDate: "2026-12-23", lang: "zh", summary: "旧", items: [] });
     const stale = await callRoute(ctx, "/api/fact-memory/quality", { lang: "zh" });

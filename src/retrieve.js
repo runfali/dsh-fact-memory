@@ -289,11 +289,11 @@ function evidenceTag(fact, lang = "zh") {
   if (accepted) {
     if (kind === "user_stated") return pick(lang, "[用户陈述·已采纳]", "[user stated·accepted]");
     if (kind === "tool_observed") return pick(lang, "[工具实测·已采纳]", "[tool observed·accepted]");
-    return pick(lang, "[推断·已采纳]", "[inferred·accepted]");
+    return pick(lang, "[助手陈述·已采纳]", "[assistant stated·accepted]");
   }
   if (kind === "user_stated") return pick(lang, "[用户陈述]", "[user stated]");
   if (kind === "tool_observed") return pick(lang, "[工具实测]", "[tool observed]");
-  if (kind === "assistant_asserted") return pick(lang, "[助手推断]", "[assistant inferred]");
+  if (kind === "assistant_asserted") return pick(lang, "[助手陈述]", "[assistant stated]");
   const level = String(fact?.evidenceLevel ?? "");
   if (level === "explicit_user" || level === "confirmed_user") return pick(lang, "[用户陈述]", "[user stated]");
   if (level === "unverified") return pick(lang, "[推断]", "[inferred]");

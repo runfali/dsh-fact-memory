@@ -10,6 +10,9 @@ import { join } from "node:path";
 import { sha256 } from "./util.js";
 import { isStatePredicate } from "./state.js";
 
+export const REPORT_VERSION = 2;
+export const RULE_VERSION = "2026-12-24.1";
+
 const count = (db, sql, ...params) => Number(db.prepare(sql).get(...params)?.n ?? 0);
 // The live store can lag the code (a running plugin migrates on its next
 // start), so a newer column is used only when the table already has it.
@@ -37,7 +40,13 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   const files = listDir(outDir);
   const facts = (where = "1 = 1") => count(db, `SELECT COUNT(*) AS n FROM facts f WHERE ${where}`);
   const origin = Object.fromEntries(db.prepare("SELECT COALESCE(evidence_kind, 'none') AS k, COUNT(*) AS n FROM facts WHERE status = 'active' GROUP BY k ORDER BY n DESC").all().map((row) => [row.k, Number(row.n)]));
-  const lowConfidence = count(db, "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND confidence < 0.85");
+  // Source only: assistant-originated rows that no proposal has upgraded. The old
+  // confidence<0.85 metric was mostly the assistant source default (0.6), not a
+  // model score, so it says nothing about quality.
+  const assistantOnly = count(
+    db,
+    "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND COALESCE(evidence_kind, 'assistant_asserted') = 'assistant_asserted' AND COALESCE(approval, '') != 'proposal_accepted'",
+  );
   const accepted = hasColumn(db, "facts", "approval")
     ? count(db, "SELECT COUNT(*) AS n FROM facts WHERE status = 'active' AND approval = 'proposal_accepted'")
     : 0;
@@ -117,8 +126,8 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
   const metrics = {
     activeFacts: { value: facts("f.status = 'active'"), pass: null, rule: "informational" },
     supersededFacts: { value: facts("f.status = 'superseded'"), pass: null, rule: "informational" },
-    lowConfidenceActive: { value: lowConfidence, pass: null, rule: "informational" },
-    acceptedInference: { value: accepted, pass: null, rule: "informational" },
+    assistantOnlyActive: { value: assistantOnly, pass: null, rule: "informational: assistant_asserted active rows not accepted through a proposal" },
+    proposalAcceptedActive: { value: accepted, pass: null, rule: "informational: active rows with approval=proposal_accepted (any origin)" },
     multiValueSlots: { value: multiSlots, pass: multiSlots <= 400, rule: "<= 400 (distinct predicates legitimately repeat)" },
     stateMultiValueSlots: { value: stateMultiSlots, pass: stateMultiSlots === 0, rule: "= 0 (state slots are single-valued since P0-2)" },
     pendingWaiting: { value: pending, pass: pending <= 10, rule: "<= 10" },
@@ -136,15 +145,22 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     searchAvgMs7d: { value: usage && searches > 0 ? Math.round((usage.counters.latency_ms ?? 0) / searches) : null, pass: null, rule: "informational: mean latency per memory_search" },
     dbBytes: { value: dbBytes, pass: null, rule: "informational" },
   };
+  // Only compare like with like: a report written under another metric definition
+  // or report version is still named as the previous file, but its deltas are unknown.
   for (const [key, metric] of Object.entries(metrics)) {
-    const before = previousReport?.metrics?.[key]?.value;
-    metric.delta = typeof before === "number" && typeof metric.value === "number" ? Math.round((metric.value - before) * 1000) / 1000 : null;
+    const before = previousReport?.metrics?.[key];
+    const comparable = Number(previousReport?.reportVersion) === REPORT_VERSION && before?.rule === metric.rule;
+    metric.delta = comparable && typeof before?.value === "number" && typeof metric.value === "number"
+      ? Math.round((metric.value - before.value) * 1000) / 1000
+      : null;
   }
   const status = Object.values(metrics).some((metric) => metric.pass === false) ? "FAIL" : "PASS";
   // The signature covers every metric value and verdict (advice may quote
   // informational metrics too); an unchanged report keeps the same advice.
-  const signature = sha256(JSON.stringify({ status, metrics: Object.fromEntries(Object.entries(metrics).map(([key, metric]) => [key, { value: metric.value, pass: metric.pass }])) }));
+  const signature = sha256(JSON.stringify({ reportVersion: REPORT_VERSION, ruleVersion: RULE_VERSION, status, metrics: Object.fromEntries(Object.entries(metrics).map(([key, metric]) => [key, { value: metric.value, pass: metric.pass }])) }));
   const report = {
+    reportVersion: REPORT_VERSION,
+    ruleVersion: RULE_VERSION,
     generatedAt: now.toISOString(),
     stamp,
     signature,
@@ -157,6 +173,8 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
       extractRecovered7d: "error runs in the window whose session has a later ok run",
       golden: "tests/fixtures/golden-retrieval.json replayed by scripts/eval-retrieval.mjs",
       searchUsage: "aggregate counters from memory_search (search_stats) and per-fact hit counts (fact_hits); no query text or values are stored",
+      assistantOnlyActive: "active facts whose evidence_kind is assistant_asserted and which were not accepted through a proposal; source description only, not a quality score",
+      proposalAcceptedActive: "active facts approved through a proposal, regardless of original origin",
     },
     status,
     metrics,
@@ -182,6 +200,7 @@ export function buildWeeklyReport({ db, dbPath = "", outDir, now = new Date() })
     `# 记忆质量周报（${stamp}）`,
     "",
     `- 总体：**${report.status}**`,
+    `- 口径版本：reportVersion ${REPORT_VERSION} / ${RULE_VERSION}`,
     `- 窗口：${report.weekStart} 起 7 天（运行类指标）；其余为当前时点`,
     `- 上期报告：${report.detail.previousReport ?? "无"}；黄金集：${report.detail.evalReport ?? "无"}`,
     "",

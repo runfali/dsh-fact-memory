@@ -21,10 +21,10 @@ test("English fact receipts translate metadata and keep source values verbatim",
   assert.match(rendered, /sensitive/);
   assert.doesNotMatch(rendered.replace(value, ""), /[㐀-鿿]/u);
   for (const [evidenceKind, evidenceLevel, expected] of [
-    ["tool_observed", null, "[tool observed]"], ["assistant_asserted", null, "[assistant inferred]"],
+    ["tool_observed", null, "[tool observed]"], ["assistant_asserted", null, "[assistant stated]"],
     [null, "confirmed_user", "[user stated]"], [null, "unverified", "[inferred]"],
   ]) assert.ok(formatFact({ ...fact, evidenceKind, evidenceLevel }, { lang: "en" }).includes(expected));
-  assert.ok(formatFact({ ...fact, evidenceKind: "assistant_asserted", approval: "proposal_accepted" }, { lang: "en" }).includes("[inferred·accepted]"));
+  assert.ok(formatFact({ ...fact, evidenceKind: "assistant_asserted", approval: "proposal_accepted" }, { lang: "en" }).includes("[assistant stated·accepted]"));
   assert.match(formatFact({ ...fact, status: "conflict" }, { lang: "en" }), /unresolved conflict/);
   const omitted = renderHits([fact, { ...fact, id: "second" }], { lang: "en", maxChars: 170 });
   assert.match(omitted, /more fact/);
