@@ -6325,6 +6325,19 @@ export function deriveAutoScope(store, entityName, sessionId) {
 const gateBackfilled = new WeakSet();
 export function runGateBackfill(store, { logger = null } = {}) {
   if (!store || gateBackfilled.has(store)) return null;
+  // The marker is the durable guard: a process restart used to treat every
+  // active row as pre-gate and moved facts the gate had already accepted.
+  let marker;
+  try {
+    marker = store.db.prepare("SELECT gate_backfill FROM store_meta WHERE id = 1").get();
+  } catch (error) {
+    logger?.(`dsh-fact-memory: gate backfill marker unavailable: ${oneLine(error)}`);
+    return null;
+  }
+  if (Number(marker?.gate_backfill ?? 0) === 1) {
+    gateBackfilled.add(store);
+    return null;
+  }
   // A sensitive row must never enter a sink: those tables carry no privacy
   // columns, so memory_timeline and the panel would print the value.
   const privateRow = (row) =>
@@ -6371,6 +6384,7 @@ export function runGateBackfill(store, { logger = null } = {}) {
     // Mark only after a whole pass succeeded: a failed first SELECT used to
     // disable retries for this process forever.
     if (movedEvent + movedIntent > 0) store.bumpGeneration();
+    store.db.prepare("UPDATE store_meta SET gate_backfill = 1, updated_at = ? WHERE id = 1").run(nowIso());
     gateBackfilled.add(store);
     return { expectedEvent, expectedIntent, movedEvent, movedIntent, skipped };
   } catch (error) {

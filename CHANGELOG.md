@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix facts written after the M-21 gate being expired on the next process start: the one-time legacy gate backfill was guarded only by an in-process `WeakSet`, so every restart reclassified all live facts and archived explicit facts whose predicate merely contained an event keyword (such as 修复) into the event log. The backfill completion is now persisted in `store_meta.gate_backfill` (schema v21): a store that already contains a backfilled sink row or has no facts starts marked done, while a legacy store with facts is swept once and then marked. A migrated live copy stays untouched except for the marker; 549 tests pass.
+
 ## 0.14.0 — 2026-12-24
 
 - Quality tab in the fact-memory panel: the weekly report is now also computed on demand from the live store (`POST /api/fact-memory/quality`), saved as `<dataDir>/reports/<date>-weekly-report.{json,md}` and rendered as human-readable cards (verdict, value, delta vs the previous snapshot, plain-language hint per metric, failing metrics first). The report builder moved to `src/weekly.js` so the CLI (`scripts/weekly-report.mjs --out`) and the panel share one definition; the CLI now defaults to `<dataDir>/reports` so panel snapshots, previous-week reports and the golden eval result are found in the same place.

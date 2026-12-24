@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { MemoryStore } from "../src/store.js";
 import { commitImport, exportFile, previewImport } from "../src/jsonl.js";
@@ -91,6 +92,8 @@ test("an intent upserts on the open slot and closes once", () => {
 
 test("backfill moves pre-gate rows once and leaves attributes alone", () => {
   const { store } = fresh();
+  // Simulate a pre-gate database: the migration marks a fresh store done.
+  store.db.prepare("UPDATE store_meta SET gate_backfill = 0 WHERE id = 1").run();
   const attribute = store.writeFact({ entity: { name: "api", type: "service" }, predicate: "端口", value: "8080", cardinality: "single" });
   const event = store.writeFact({ entity: { name: "api", type: "service" }, predicate: "改动内容", value: "已修复登录超时", cardinality: "single" });
   const intent = store.writeFact({ entity: { name: "api", type: "service" }, predicate: "待办", value: "迁移数据库", cardinality: "single" });
@@ -111,6 +114,63 @@ test("backfill moves pre-gate rows once and leaves attributes alone", () => {
   store.close();
 });
 
+
+test("the backfill marker survives a restart and keeps later facts active", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fm-sinks-"));
+  dirs.push(dir);
+  let store = MemoryStore.open({ dataDir: dir });
+  store.db.prepare("UPDATE store_meta SET gate_backfill = 0 WHERE id = 1").run();
+  store.writeFact({ entity: { name: "api", type: "service" }, predicate: "改动内容", value: "已修复旧接口", cardinality: "single" });
+  assert.equal(runGateBackfill(store).movedEvent, 1);
+  assert.equal(Number(store.db.prepare("SELECT gate_backfill FROM store_meta WHERE id = 1").get().gate_backfill), 1);
+  store.close();
+
+  // A fact explicitly stored after the gate existed: its predicate merely
+  // contains an event keyword, which must not let a later boot archive it.
+  store = MemoryStore.open({ dataDir: dir });
+  const kept = store.writeFact({
+    entity: { name: "代码审计", type: "project" },
+    predicate: "修复范围与循环审计规则",
+    value: "代码审计时必须修复所有 P0-P2 问题",
+    cardinality: "single",
+  });
+  store.close();
+
+  store = MemoryStore.open({ dataDir: dir });
+  assert.equal(runGateBackfill(store), null, "a new process must not rescan a completed backfill");
+  assert.equal(store.getFact(kept.fact.id).status, "active");
+  assert.equal(store.listEvents({ entity: "代码审计" }).length, 0);
+  store.close();
+});
+
+test("upgrading a store that already moved rows does not sweep again", () => {
+  const { store, dir } = fresh();
+  store.insertEvent({
+    entity: { name: "api", type: "service" },
+    predicate: "改动内容",
+    value: "已修复登录超时",
+    source: { kind: "backfill", factId: "old", gate: "m21c" },
+  });
+  const kept = store.writeFact({
+    entity: { name: "代码审计", type: "project" },
+    predicate: "修复范围与循环审计规则",
+    value: "代码审计时必须修复所有 P0-P2 问题",
+    cardinality: "single",
+  });
+  store.close();
+  // Rebuild the pre-v21 shape: no marker column, schema 20, one prior move.
+  const raw = new DatabaseSync(join(dir, "memory.db"));
+  raw.exec("ALTER TABLE store_meta DROP COLUMN gate_backfill");
+  raw.exec("UPDATE store_meta SET schema_version = 20");
+  raw.exec("PRAGMA user_version = 20");
+  raw.close();
+  const upgraded = MemoryStore.open({ dataDir: dir });
+  assert.equal(upgraded.meta.schemaVersion, 21);
+  assert.equal(Number(upgraded.db.prepare("SELECT gate_backfill FROM store_meta WHERE id = 1").get().gate_backfill), 1);
+  assert.equal(runGateBackfill(upgraded), null);
+  assert.equal(upgraded.getFact(kept.fact.id).status, "active");
+  upgraded.close();
+});
 test("forgetting a subject clears timeline rows even when no facts are left", () => {
   const { store } = fresh();
   store.insertEvent(EVENT);
@@ -255,6 +315,7 @@ test("a <=15 manifest skips sink records instead of rejecting the file", () => {
 
 test("moving every rival out of a conflict group resolves the group", () => {
   const { store } = fresh();
+  store.db.prepare("UPDATE store_meta SET gate_backfill = 0 WHERE id = 1").run();
   store.writeFact({ entity: { name: "api", type: "service" }, predicate: "改动内容", value: "已修复登录超时", cardinality: "single", evidenceLevel: "explicit_user" });
   const rival = store.writeFact({ entity: { name: "api", type: "service" }, predicate: "改动内容", value: "已修复支付超时", cardinality: "single", evidenceLevel: "observed" });
   assert.equal(rival.status, "conflict");
@@ -268,6 +329,7 @@ test("moving every rival out of a conflict group resolves the group", () => {
 
 test("a sensitive fact is never moved into a sink", () => {
   const { store } = fresh();
+  store.db.prepare("UPDATE store_meta SET gate_backfill = 0 WHERE id = 1").run();
   const privateFact = store.writeFact({
     entity: { name: "github", type: "service" },
     predicate: "提交身份",

@@ -1053,6 +1053,40 @@ const MIGRATIONS = {
       throw error;
     }
   },
+  // v21: persist that the M-21c gate backfill has run. Without this marker the
+  // process-local WeakSet reset on every restart, so each boot reclassified the
+  // live library with gate heuristics and expired facts written after the gate
+  // (e.g. an explicit memory_write whose predicate merely contains 修复).
+  // A store that already contains a backfilled sink row (or has no legacy fact
+  // to inspect at all) starts marked done; a legacy store with facts is swept
+  // once by the new build, which then sets the marker.
+  20: (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      addColumnIfMissing(db, "store_meta", "gate_backfill", "INTEGER NOT NULL DEFAULT 0");
+      const moved = db
+        .prepare(
+          `SELECT 1 FROM fact_events WHERE source LIKE '%"gate":"m21c"%'
+           UNION ALL
+           SELECT 1 FROM fact_intents WHERE source LIKE '%"gate":"m21c"%'
+           LIMIT 1`,
+        )
+        .get();
+      const hasFacts = db.prepare("SELECT 1 FROM facts LIMIT 1").get();
+      const done = (moved || !hasFacts) ? 1 : 0;
+      db.prepare("UPDATE store_meta SET gate_backfill = ?, updated_at = ?").run(done, nowIso());
+      db.exec("PRAGMA user_version = 21");
+      db.prepare("UPDATE store_meta SET schema_version = 21, updated_at = ?").run(nowIso());
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* the original error is the one worth reporting */
+      }
+      throw error;
+    }
+  },
 };
 
 /**
