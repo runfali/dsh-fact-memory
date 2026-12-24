@@ -543,6 +543,84 @@ test("proposal filters narrow by source and confidence without changing the queu
   assert.equal(proposalKindLabel(() => undefined, "brand_new"), "brand_new", "a missing translation does not erase the label");
 });
 
+test("expired facts expose restore on the row and in the detail pane", () => {
+  const rowStart = source.indexOf("function StatusPill(");
+  const rowEnd = source.indexOf("function EmptyState(", rowStart);
+  const detailStart = source.indexOf("function FactDetail(");
+  const detailEnd = source.indexOf("function EntityDetail(", detailStart);
+  assert.ok(rowStart > 0 && rowEnd > rowStart, "fact row helpers exist");
+  assert.ok(detailStart > 0 && detailEnd > detailStart, "FactDetail has an end");
+  const jsx = (type, props) => ({ type, props });
+  const jsxs = jsx;
+  const Glyph = ({ kind }) => ({ type: "glyph", props: { kind } });
+  const enumText = (_t, _key, fallback) => String(fallback ?? "");
+  const rowFactory = new Function("jsx", "jsxs", "enumText", "MASKED", source.slice(rowStart, rowEnd) + "\nreturn { StatusPill, TimeAgo, FactRow };");
+  const { StatusPill, TimeAgo, FactRow } = rowFactory(jsx, jsxs, enumText, "••••");
+  const state = (init) => [init, () => {}];
+  const detailFactory = new Function("jsx", "jsxs", "Glyph", "StatusPill", "TimeAgo", "MASKED", "useState", "useEffect", source.slice(detailStart, detailEnd) + "\nreturn FactDetail;");
+  const FactDetail = detailFactory(jsx, jsxs, Glyph, StatusPill, TimeAgo, "••••", state, () => {});
+  const t = (key) => key;
+  const buttons = (node, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (Array.isArray(node)) { node.forEach((child) => buttons(child, out)); return out; }
+    if (node.type === "button") out.push(node);
+    if (node.props && node.props.children !== undefined) buttons(node.props.children, out);
+    return out;
+  };
+  const baseFact = {
+    id: "f-1",
+    entity: "代码审计",
+    predicate: "事实状态",
+    value: "已过期",
+    status: "expired",
+    observedAt: "2026-12-24T02:26:43.000Z",
+    evidenceLevel: "observed",
+    evidenceKind: "assistant_asserted",
+    approval: "",
+    scope: "global",
+    recordRevision: 7,
+  };
+  const restored = [];
+  let opened = 0;
+  const row = FactRow({
+    fact: baseFact,
+    t,
+    selected: false,
+    zone: "Asia/Shanghai",
+    onOpen: () => { opened += 1; },
+    onEntity: () => {},
+    onRestore: (...args) => restored.push(args),
+  });
+  const rowRestore = buttons(row).find((button) => button.props.children === "page.restore");
+  assert.ok(rowRestore, "an expired row carries a restore button");
+  let stopped = false;
+  rowRestore.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true, "restoring from the row does not also open the detail pane");
+  assert.deepEqual(restored, [["f-1", 7]]);
+  assert.equal(opened, 0);
+  const activeRow = FactRow({
+    fact: { ...baseFact, status: "active" },
+    t,
+    selected: false,
+    zone: "Asia/Shanghai",
+    onOpen: () => {},
+    onEntity: () => {},
+    onRestore: () => restored.push(["active"]),
+  });
+  assert.equal(buttons(activeRow).some((button) => button.props.children === "page.restore"), false, "only expired rows offer restore");
+  const calls = [];
+  const actions = { restoreFact: (...args) => calls.push(["restore", ...args]), expireFact: (...args) => calls.push(["expire", ...args]), updateValue: () => {}, closeDetail: () => {} };
+  const expiredDetail = FactDetail({ detail: { data: { fact: baseFact, history: [], sources: [] } }, t, zone: "Asia/Shanghai", actions });
+  const detailRestore = buttons(expiredDetail).find((button) => JSON.stringify(button.props.children).includes("page.restore"));
+  assert.ok(detailRestore, "the expired detail pane offers restore");
+  detailRestore.props.onClick();
+  assert.deepEqual(calls, [["restore", "f-1", 7]]);
+  assert.equal(buttons(expiredDetail).some((button) => JSON.stringify(button.props.children).includes("page.expire")), false);
+  const activeDetail = FactDetail({ detail: { data: { fact: { ...baseFact, status: "active" }, history: [], sources: [] } }, t, zone: "Asia/Shanghai", actions });
+  assert.equal(buttons(activeDetail).some((button) => JSON.stringify(button.props.children).includes("page.restore")), false);
+  assert.ok(buttons(activeDetail).some((button) => JSON.stringify(button.props.children).includes("page.expire")), "active facts still offer expire");
+});
+
 test("QualityPanel shows the verdict, cards, advice and its states", () => {
   const start = source.indexOf("const QUALITY_PERCENT");
   const end = source.indexOf("function MemoryPage(", start);
@@ -603,4 +681,3 @@ test("QualityPanel shows the verdict, cards, advice and its states", () => {
   btns.forEach((b) => b.props.onClick && b.props.onClick());
   assert.ok(calls.includes("load") && calls.includes("advice"));
 });
-

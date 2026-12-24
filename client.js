@@ -2249,6 +2249,7 @@ window.__ModuleLoader__.load({
       ".FM_pgFact:hover{transform:translateY(-1px);border-color:var(--dsw-alias-label-dimmed);background:var(--dsw-alias-bg-layer-2);box-shadow:0 6px 18px rgba(0,0,0,.10)}" +
       ".FM_pgFactOn{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}" +
       ".FM_pgFactTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}" +
+      ".FM_pgFactRestore{margin-left:auto}" +
       ".FM_pgEntity{appearance:none;border:none;background:0 0;padding:0;font:inherit;font-size:12px;font-weight:600;letter-spacing:.2px;color:var(--dsw-alias-label-primary);cursor:pointer;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
       ".FM_pgEntity:hover{text-decoration:underline}" +
       ".FM_pgEntityLg{font-size:17px;font-weight:600}" +
@@ -2635,6 +2636,8 @@ window.__ModuleLoader__.load({
       "page.cancel": "取消",
       "page.edit": "改值",
       "page.expire": "标记失效",
+      "page.restore": "恢复",
+      "page.restoreTip": "恢复为生效事实",
       "page.close": "关闭",
       "page.openEntity": "查看这个主体的全部事实",
       "page.accept": "采纳",
@@ -3061,6 +3064,8 @@ window.__ModuleLoader__.load({
       "page.cancel": "Cancel",
       "page.edit": "Edit value",
       "page.expire": "Mark expired",
+      "page.restore": "Restore",
+      "page.restoreTip": "Restore this fact to active",
       "page.close": "Close",
       "page.openEntity": "See every fact about this subject",
       "page.accept": "Accept",
@@ -4727,7 +4732,7 @@ window.__ModuleLoader__.load({
       return jsx("time", { className: "FM_pgTimeAgo", dateTime: String(iso), title: shortTime(iso, zone), children: timeAgo(iso, t) });
     }
 
-    function FactRow({ fact, t, selected, zone, onOpen, onEntity }) {
+    function FactRow({ fact, t, selected, zone, onOpen, onEntity, onRestore }) {
       return jsxs("article", {
         className: selected ? "FM_pgFact FM_pgFactOn" : "FM_pgFact",
         role: "button",
@@ -4757,6 +4762,18 @@ window.__ModuleLoader__.load({
               jsx("span", { className: "FM_pgSep", children: "·" }),
               jsx("span", { className: "FM_pgPred", children: fact.predicate }),
               jsx(StatusPill, { status: fact.status, t }),
+              fact.status === "expired" && onRestore
+                ? jsx("button", {
+                    className: "FM_pgMiniBtn FM_pgFactRestore",
+                    type: "button",
+                    title: t("page.restoreTip"),
+                    onClick: (event) => {
+                      event.stopPropagation();
+                      onRestore(fact.id, fact.recordRevision);
+                    },
+                    children: t("page.restore"),
+                  })
+                : null,
             ],
           }),
           jsx("p", { className: "FM_pgValue", children: fact.secret ? MASKED : fact.value }),
@@ -4925,6 +4942,15 @@ window.__ModuleLoader__.load({
                     type: "button",
                     onClick: () => actions.expireFact(fact.id, fact.recordRevision),
                     children: [jsx(Glyph, { kind: "clock", size: 14 }), t("page.expire")],
+                  })
+                : null,
+              fact.status === "expired"
+                ? jsxs("button", {
+                    className: "FM_pgGhost",
+                    type: "button",
+                    title: t("page.restoreTip"),
+                    onClick: () => actions.restoreFact(fact.id, fact.recordRevision),
+                    children: [jsx(Glyph, { kind: "refresh", size: 14 }), t("page.restore")],
                   })
                 : null,
             ],
@@ -9014,6 +9040,7 @@ window.__ModuleLoader__.load({
                                             selected: state.detail && state.detail.kind === "fact" && state.detail.data?.fact?.id === fact.id,
                                             onOpen: actions.openFact,
                                             onEntity: actions.openEntity,
+                                            onRestore: actions.restoreFact,
                                           },
                                           fact.id,
                                         ),

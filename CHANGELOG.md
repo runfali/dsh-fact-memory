@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fix facts written after the M-21 gate being expired on the next process start: the one-time legacy gate backfill was guarded only by an in-process `WeakSet`, so every restart reclassified all live facts and archived explicit facts whose predicate merely contained an event keyword (such as 修复) into the event log. The backfill completion is now persisted in `store_meta.gate_backfill` (schema v21): a store that already contains a backfilled sink row or has no facts starts marked done, while a legacy store with facts is swept once and then marked. A migrated live copy stays untouched except for the marker; 549 tests pass.
+- Restore expired facts from the panel: the 已过期 list now shows a 恢复 button on every expired row (without opening the detail pane), and the detail pane offers the same action. It calls the existing guarded `fact-restore` route, which still refuses when a newer single-value fact holds the slot. 550 tests pass.
 
 ## 0.14.0 — 2026-12-24
 
