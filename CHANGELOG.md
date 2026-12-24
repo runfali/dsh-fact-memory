@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Quality tab in the fact-memory panel: the weekly report is now also computed on demand from the live store (`POST /api/fact-memory/quality`), saved as `<dataDir>/reports/<date>-weekly-report.{json,md}` and rendered as human-readable cards (verdict, value, delta vs the previous snapshot, plain-language hint per metric, failing metrics first). The report builder moved to `src/weekly.js` so the CLI (`scripts/weekly-report.mjs --out`) and the panel share one definition; the CLI now defaults to `<dataDir>/reports` so panel snapshots, previous-week reports and the golden eval result are found in the same place.
+- AI recommendations (`POST /api/fact-memory/quality-advice`): the configured extraction model receives only the aggregated report numbers (never fact values) and returns up to six prioritized suggestions with evidence, next step and an optional command; advice is cached in `<dataDir>/quality/advice.json` keyed by the report signature and shown as stale when metrics no longer match. Single-flight, no model and unparseable answers produce readable errors with retry in the panel. 543 tests pass.
+
 ## 0.13.9 — 2026-12-23
 
 - P3 follow-up (536 tests pass): a transient write failure that retries a whole extraction pass no longer duplicates an event already appended in that pass — session-extracted events now carry a deterministic operation key built from the turn anchor, evidence hash and claim, and `insertEvent` returns the existing receipt for a reused explicit id without writing or bumping the generation. Also settle conflict rivals case-insensitively in `settleSlotConflicts`, matching the slot lookup, so a `Status` vs `status` spelling cannot leave an open conflict row. Low-confidence event proposals still write as normal facts (documented, needs a proposal schema migration).

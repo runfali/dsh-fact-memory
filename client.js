@@ -2507,7 +2507,64 @@ window.__ModuleLoader__.load({
       ".FM_pgSheetBackdrop{display:none}" +
       "@media (max-width:1180px){.FM_pgSheetBackdrop{display:block;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.34)}.FM_pgBodySplit .FM_pgRail{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:61;max-height:78vh;overflow:auto;border-radius:16px 16px 0 0;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);box-shadow:0 -18px 44px rgba(0,0,0,.30);padding:14px 16px 18px}.FM_pgBodySplit .FM_pgRail::before{content:'';display:block;width:38px;height:4px;margin:0 auto 10px;border-radius:999px;background:var(--dsw-alias-border-l2)}}" +
       "@media (prefers-reduced-motion:reduce){.FM_pgSkeletonRow{animation:none}.FM_pgToast{animation:none}}" +
-      ".FM_pgNebulaFallback{display:flex;flex-direction:column;gap:6px}";
+      ".FM_pgNebulaFallback{display:flex;flex-direction:column;gap:6px}" +
+      ".FM_pgQuality{display:flex;flex-direction:column;gap:14px}" +
+      ".FM_pgQHero{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;border-radius:16px;border:1px solid var(--dsw-alias-border-l2);background:linear-gradient(135deg,var(--dsw-alias-bg-layer-2),var(--dsw-alias-bg-layer-1));overflow:hidden}" +
+      ".FM_pgQHeroOk{box-shadow:inset 3px 0 0 var(--dsw-alias-state-success-primary,#3ba55d)}" +
+      ".FM_pgQHeroBad{box-shadow:inset 3px 0 0 var(--dsw-alias-label-error)}" +
+      ".FM_pgQHeroMain{display:flex;align-items:flex-start;gap:13px;min-width:0;flex:1 1 320px}" +
+      ".FM_pgQHeroBadge{flex:none;width:38px;height:38px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center}" +
+      ".FM_pgQHeroOk .FM_pgQHeroBadge{color:var(--dsw-alias-state-success-primary,#3ba55d);background:rgba(59,165,93,.13)}" +
+      ".FM_pgQHeroBad .FM_pgQHeroBadge{color:var(--dsw-alias-label-error);background:rgba(220,80,80,.12)}" +
+      ".FM_pgQHeroTitle{margin:0 0 4px;font-size:17px;font-weight:600;line-height:1.4;color:var(--dsw-alias-label-primary)}" +
+      ".FM_pgQHeroSub{margin:0 0 6px;font-size:12.5px;line-height:1.6;color:var(--dsw-alias-label-secondary)}" +
+      ".FM_pgQMeta{margin:0;font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-tertiary);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}" +
+      ".FM_pgQDot{width:3px;height:3px;border-radius:50%;background:var(--dsw-alias-label-tertiary);opacity:.6;display:inline-block}" +
+      ".FM_pgQHeroActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}" +
+      ".FM_pgQSection{display:flex;flex-direction:column;gap:8px}" +
+      ".FM_pgQSectionHead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}" +
+      ".FM_pgQSectionTitle{margin:0;font-size:12px;font-weight:600;letter-spacing:.3px;color:var(--dsw-alias-label-secondary)}" +
+      ".FM_pgQGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}" +
+      ".FM_pgQCard{display:flex;flex-direction:column;gap:4px;min-width:0;padding:12px 14px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);transition:border-color .16s,transform .14s}" +
+      ".FM_pgQCard:hover{border-color:var(--dsw-alias-label-dimmed);transform:translateY(-1px)}" +
+      ".FM_pgQCard_fail{border-color:rgba(220,80,80,.45);background:linear-gradient(180deg,rgba(220,80,80,.08),var(--dsw-alias-bg-layer-1))}" +
+      ".FM_pgQCardTop{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}" +
+      ".FM_pgQLabel{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);line-height:1.5}" +
+      ".FM_pgQValue{font-size:24px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}" +
+      ".FM_pgQValue_info{font-size:19px}" +
+      ".FM_pgQDelta{font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}" +
+      ".FM_pgQHint{font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-tertiary)}" +
+      ".FM_pgQAttention{display:flex;flex-direction:column;gap:8px;padding:13px 15px;border-radius:13px;border:1px solid rgba(220,80,80,.28);background:rgba(220,80,80,.06)}" +
+      ".FM_pgQAttentionList{display:flex;flex-direction:column;gap:6px}" +
+      ".FM_pgQAttentionRow{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.55}" +
+      ".FM_pgQAttentionRow strong{color:var(--dsw-alias-label-primary);font-weight:600}" +
+      ".FM_pgQAdvice{border:1px solid var(--dsw-alias-border-l2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--dsw-alias-bg-layer-2),var(--dsw-alias-bg-layer-1));display:flex;flex-direction:column;gap:11px}" +
+      ".FM_pgQAdviceHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}" +
+      ".FM_pgQAdviceHeadText{min-width:0;flex:1 1 280px;display:flex;flex-direction:column;gap:3px}" +
+      ".FM_pgQAdviceTitle{margin:0;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}" +
+      ".FM_pgQAdviceTitle svg{color:var(--dsw-alias-brand-primary)}" +
+      ".FM_pgQSummary{margin:0;font-size:13.5px;line-height:1.7;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-3);border-radius:11px;padding:11px 13px;border:1px solid var(--dsw-alias-border-l2)}" +
+      ".FM_pgQAdviceList{display:flex;flex-direction:column;gap:9px}" +
+      ".FM_pgQAdviceCard{border-radius:12px;border:1px solid var(--dsw-alias-border-l2);border-left:3px solid var(--dsw-alias-label-dimmed);background:var(--dsw-alias-bg-layer-1);padding:11px 13px;display:flex;flex-direction:column;gap:6px}" +
+      ".FM_pgQSev_high{border-left-color:var(--dsw-alias-label-error)}" +
+      ".FM_pgQSev_medium{border-left-color:var(--dsw-alias-state-warn-label,#b8860b)}" +
+      ".FM_pgQSev_low{border-left-color:var(--dsw-alias-brand-primary)}" +
+      ".FM_pgQAdviceCardHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}" +
+      ".FM_pgQAdviceCardHead strong{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);line-height:1.5}" +
+      ".FM_pgQAdviceText{margin:0;font-size:12.5px;line-height:1.65;color:var(--dsw-alias-label-secondary);word-break:break-word}" +
+      ".FM_pgQLab{display:inline-block;margin-right:6px;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);text-transform:uppercase;letter-spacing:.3px}" +
+      ".FM_pgQCommandWrap{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:9px;padding:7px 9px}" +
+      ".FM_pgQCommand{flex:1 1 200px;min-width:0;font-family:var(--dsw-font-markdown-code-block,ui-monospace,monospace);font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-all}" +
+      ".FM_pgQAdviceEmpty{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;padding:18px 12px;border:1px dashed var(--dsw-alias-border-l2);border-radius:12px}" +
+      ".FM_pgQEmptyTitle{margin:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}" +
+      ".FM_pgQWarn{margin:0;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-error);background:rgba(220,80,80,.08);border:1px solid rgba(220,80,80,.25);word-break:break-word}" +
+      ".FM_pgQStale{margin:0;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.6;color:var(--dsw-alias-state-warn-label,#b8860b);background:rgba(218,165,32,.10);border:1px solid rgba(218,165,32,.28)}" +
+      ".FM_pgQBusy{margin:0;font-size:12.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);display:flex;align-items:center;gap:8px}" +
+      ".FM_pgQBusy::before{content:'';width:12px;height:12px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-brand-primary);animation:FM_pgQSpin .8s linear infinite;display:inline-block}" +
+      "@keyframes FM_pgQSpin{to{transform:rotate(360deg)}}" +
+      ".FM_pgQNote{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-tertiary)}" +
+      "@media (prefers-reduced-motion:reduce){.FM_pgQCard,.FM_pgQBusy::before{transition:none;animation:none}}" +
+      "@media (max-width:720px){.FM_pgQGrid{grid-template-columns:minmax(0,1fr)}.FM_pgQHero{padding:15px}}";
 
     // Injected immediately after its declaration: pageCss is a `const` in this
     // factory, so referencing it any earlier throws a TDZ error at load time.
@@ -2673,6 +2730,7 @@ window.__ModuleLoader__.load({
       "page.dream.activeMore": "共 {n} 条，这里只列最近 {shown} 条",
       "page.dream.unverified": "含未核实细节",
       "page.tab.queue": "抽取队列",
+      "page.tab.quality": "质量周报",
       "page.queue.auto": "自动刷新",
       "page.queue.autoOff": "关闭",
       "page.queue.seconds": "{s} 秒",
@@ -2862,6 +2920,86 @@ window.__ModuleLoader__.load({
       "page.failed.resolve": "裁决失败",
       "page.failed.vectors": "重建向量索引失败",
       "page.failed.restore": "恢复失败",
+      "page.quality.title": "本周健康度",
+      "page.quality.subtitle": "按当前事实库实时计算：哪些指标达标、哪些需要处理、和上一期比有没有变化。",
+      "page.quality.allGood": "阈值检查全部达标",
+      "page.quality.needAttention": "{n} 项指标需要关注",
+      "page.quality.checks": "阈值检查 {pass}/{total} 达标",
+      "page.quality.updated": "生成于 {time}",
+      "page.quality.refresh": "刷新数据",
+      "page.quality.pass": "达标",
+      "page.quality.fail": "需关注",
+      "page.quality.noPrev": "首次记录，无上期可比",
+      "page.quality.flat": "与上期持平",
+      "page.quality.vsPrev": "较上期 {delta}",
+      "page.quality.attentionTitle": "需要优先处理",
+      "page.quality.attentionHint": "以下指标没有通过阈值，AI 建议会优先解释它们并给出下一步。",
+      "page.quality.metricsTitle": "阈值指标",
+      "page.quality.metricsMeta": "{pass}/{total} 达标",
+      "page.quality.infoTitle": "参考指标（只展示，不判好坏）",
+      "page.quality.aiTitle": "AI 处理建议",
+      "page.quality.aiHint": "只读分析：AI 只看到上面的汇总数字，不会修改任何数据；涉及生产数据的操作请先 dry-run、备份并确认。",
+      "page.quality.aiGenerate": "让 AI 分析",
+      "page.quality.aiRegenerate": "重新分析",
+      "page.quality.aiBusyShort": "分析中…",
+      "page.quality.aiBusy": "AI 正在分析本周指标，通常需要十几秒到一分钟…",
+      "page.quality.aiEmptyTitle": "还没有本周的 AI 建议",
+      "page.quality.aiEmptyHint": "AI 会先解释未达标的指标，再给出可以照着做的下一步。",
+      "page.quality.aiNoItems": "AI 这次没有给出具体建议，可以重新分析一次。",
+      "page.quality.aiStale": "指标已经变化，上次的 AI 建议已过期。",
+      "page.quality.aiStaleAt": "上次生成于 {time}",
+      "page.quality.aiModel": "模型 {model}",
+      "page.quality.aiTime": "生成于 {time}",
+      "page.quality.aiStatusMismatch": "这份建议基于不同的总体判定生成，仅供参考；建议重新分析。",
+      "page.quality.severity.high": "优先处理",
+      "page.quality.severity.medium": "建议处理",
+      "page.quality.severity.low": "可以观察",
+      "page.quality.severity.info": "背景参考",
+      "page.quality.evidence": "依据",
+      "page.quality.advice": "建议",
+      "page.quality.command": "参考命令",
+      "page.quality.copy": "复制",
+      "page.quality.noModelHint": "没有可用的抽取模型？到设置页的「自动抽取」里选一个模型或填写端点后再试。",
+      "page.quality.metric.activeFacts.label": "当前有效事实",
+      "page.quality.metric.activeFacts.hint": "还在生效的事实条数。",
+      "page.quality.metric.supersededFacts.label": "已被替换的旧值",
+      "page.quality.metric.supersededFacts.hint": "历史版本，只留作追溯。",
+      "page.quality.metric.lowConfidenceActive.label": "低置信度活跃事实",
+      "page.quality.metric.lowConfidenceActive.hint": "置信度低于 0.85 仍在库里的条目，主要是旧数据。",
+      "page.quality.metric.acceptedInference.label": "已采纳的推断",
+      "page.quality.metric.acceptedInference.hint": "曾由模型推断、后来经你确认的数量，仅供参考。",
+      "page.quality.metric.multiValueSlots.label": "同槽多值",
+      "page.quality.metric.multiValueSlots.hint": "同一主体的同一属性有多个当前值；不同属性的值重复不算问题。",
+      "page.quality.metric.stateMultiValueSlots.label": "状态类多值槽",
+      "page.quality.metric.stateMultiValueSlots.hint": "运行状态、版本号这类应只有一个当前值的槽，出现多个值就是隐患。",
+      "page.quality.metric.pendingWaiting.label": "抽取积压",
+      "page.quality.metric.pendingWaiting.hint": "抽取失败后还没恢复的批次；超过 10 条要检查模型端点。",
+      "page.quality.metric.extractErrors7d.label": "近 7 天抽取失败",
+      "page.quality.metric.extractErrors7d.hint": "失败次数；占全部运行的比例超过 30% 才不达标，失败会自动重试兜底。",
+      "page.quality.metric.extractRecovered7d.label": "近 7 天恢复的抽取",
+      "page.quality.metric.extractRecovered7d.hint": "失败后由后续重试成功兜回的次数。",
+      "page.quality.metric.dedupStuck.label": "卡住的重试对",
+      "page.quality.metric.dedupStuck.hint": "去重任务耗尽重试次数仍未得到结论的候选对。",
+      "page.quality.metric.pendingProposals.label": "待裁决提案",
+      "page.quality.metric.pendingProposals.hint": "等你确认的低置信度、归并或体检建议。",
+      "page.quality.metric.calibrations.label": "重排校准记录",
+      "page.quality.metric.calibrations.hint": "现行策略只按相关性重排、不按分数过滤，这项仅作背景。",
+      "page.quality.metric.vectorGenerations.label": "向量代际",
+      "page.quality.metric.vectorGenerations.hint": "旧向量模型留下的代；超过 1 代会白占磁盘。",
+      "page.quality.metric.goldenHit5.label": "黄金题命中率 Top5",
+      "page.quality.metric.goldenHit5.hint": "评测题里，正确答案出现在前 5 条结果的比例。",
+      "page.quality.metric.goldenMrr.label": "黄金题 MRR",
+      "page.quality.metric.goldenMrr.hint": "正确答案排得越靠前越高，满分是 1。",
+      "page.quality.metric.searchCalls7d.label": "近 7 天检索次数",
+      "page.quality.metric.searchCalls7d.hint": "模型主动调用 memory_search 的次数。",
+      "page.quality.metric.searchZeroRate7d.label": "检索空手率",
+      "page.quality.metric.searchZeroRate7d.hint": "没有命中任何一条记忆的检索占比。",
+      "page.quality.metric.searchDegradedRate7d.label": "检索降级率",
+      "page.quality.metric.searchDegradedRate7d.hint": "配置了向量或重排却临时失败的比例，超过 20% 值得查。",
+      "page.quality.metric.searchAvgMs7d.label": "检索平均耗时",
+      "page.quality.metric.searchAvgMs7d.hint": "每次 memory_search 的平均端到端时间。",
+      "page.quality.metric.dbBytes.label": "数据库体积",
+      "page.quality.metric.dbBytes.hint": "事实库文件大小，主要在向量表上。",
     };
 
     const enPage = {
@@ -3017,6 +3155,7 @@ window.__ModuleLoader__.load({
       "page.dream.activeMore": "{n} in total; the {shown} most recent are listed",
       "page.dream.unverified": "unverified details",
       "page.tab.queue": "Extraction queue",
+      "page.tab.quality": "Quality",
       "page.queue.auto": "Auto refresh",
       "page.queue.autoOff": "Off",
       "page.queue.seconds": "{s}s",
@@ -3206,6 +3345,86 @@ window.__ModuleLoader__.load({
       "page.failed.resolve": "Could not resolve it",
       "page.failed.vectors": "Could not rebuild the vectors",
       "page.failed.restore": "Could not restore it",
+      "page.quality.title": "This week's health",
+      "page.quality.subtitle": "Computed live from the fact library: what passes, what needs attention, and what changed since last time.",
+      "page.quality.allGood": "all threshold checks pass",
+      "page.quality.needAttention": "{n} metric(s) need attention",
+      "page.quality.checks": "{pass} of {total} threshold checks pass",
+      "page.quality.updated": "Generated {time}",
+      "page.quality.refresh": "Refresh",
+      "page.quality.pass": "OK",
+      "page.quality.fail": "Attention",
+      "page.quality.noPrev": "First record — nothing to compare yet",
+      "page.quality.flat": "unchanged from previous",
+      "page.quality.vsPrev": "{delta} vs previous",
+      "page.quality.attentionTitle": "Needs attention first",
+      "page.quality.attentionHint": "These metrics are outside their thresholds; the AI advice explains them first and suggests next steps.",
+      "page.quality.metricsTitle": "Threshold checks",
+      "page.quality.metricsMeta": "{pass}/{total} passing",
+      "page.quality.infoTitle": "Reference metrics (shown, not judged)",
+      "page.quality.aiTitle": "AI recommendations",
+      "page.quality.aiHint": "Read-only analysis: the model sees only the aggregated numbers above and changes nothing. Any production-data action still needs a dry-run, a backup and your confirmation.",
+      "page.quality.aiGenerate": "Ask AI",
+      "page.quality.aiRegenerate": "Re-analyze",
+      "page.quality.aiBusyShort": "Analyzing…",
+      "page.quality.aiBusy": "AI is reading this week's metrics — usually a few seconds to a minute…",
+      "page.quality.aiEmptyTitle": "No AI advice for this report yet",
+      "page.quality.aiEmptyHint": "The model explains failing metrics first and suggests concrete next steps you can follow.",
+      "page.quality.aiNoItems": "The model returned no specific advice this time; try re-analyzing.",
+      "page.quality.aiStale": "The metrics changed, so the previous AI advice is out of date.",
+      "page.quality.aiStaleAt": "Last generated {time}",
+      "page.quality.aiModel": "Model {model}",
+      "page.quality.aiTime": "Generated {time}",
+      "page.quality.aiStatusMismatch": "This advice was produced for a different overall verdict; treat it as a hint and re-analyze.",
+      "page.quality.severity.high": "Act now",
+      "page.quality.severity.medium": "Should do",
+      "page.quality.severity.low": "Monitor",
+      "page.quality.severity.info": "FYI",
+      "page.quality.evidence": "Evidence",
+      "page.quality.advice": "What to do",
+      "page.quality.command": "Suggested command",
+      "page.quality.copy": "Copy",
+      "page.quality.noModelHint": "No extraction model available? Pick a model or fill in an endpoint under Automatic extraction in Settings, then try again.",
+      "page.quality.metric.activeFacts.label": "Active facts",
+      "page.quality.metric.activeFacts.hint": "Facts that are still in force.",
+      "page.quality.metric.supersededFacts.label": "Superseded values",
+      "page.quality.metric.supersededFacts.hint": "History kept for traceability only.",
+      "page.quality.metric.lowConfidenceActive.label": "Low-confidence active facts",
+      "page.quality.metric.lowConfidenceActive.hint": "Rows below 0.85 confidence still in the library, mostly legacy data.",
+      "page.quality.metric.acceptedInference.label": "Accepted inferences",
+      "page.quality.metric.acceptedInference.hint": "Originally inferred by a model and later confirmed by you; for reference only.",
+      "page.quality.metric.multiValueSlots.label": "Multi-value slots",
+      "page.quality.metric.multiValueSlots.hint": "One subject and attribute with several current values; repeated values across different attributes are fine.",
+      "page.quality.metric.stateMultiValueSlots.label": "State slots with multiple values",
+      "page.quality.metric.stateMultiValueSlots.hint": "Run state, version and similar attributes should hold one current value; several values are a risk.",
+      "page.quality.metric.pendingWaiting.label": "Extraction backlog",
+      "page.quality.metric.pendingWaiting.hint": "Batches that failed and have not recovered; above 10, check the model endpoint.",
+      "page.quality.metric.extractErrors7d.label": "Extraction failures (7d)",
+      "page.quality.metric.extractErrors7d.hint": "Number of failed runs; the check fails only above 30% of all runs. Failures are retried automatically.",
+      "page.quality.metric.extractRecovered7d.label": "Recovered extractions (7d)",
+      "page.quality.metric.extractRecovered7d.hint": "Failures that a later retry brought back.",
+      "page.quality.metric.dedupStuck.label": "Stuck dedup pairs",
+      "page.quality.metric.dedupStuck.hint": "Candidate pairs whose retry budget ran out without a verdict.",
+      "page.quality.metric.pendingProposals.label": "Proposals awaiting review",
+      "page.quality.metric.pendingProposals.hint": "Low-confidence, merge or audit suggestions waiting for your decision.",
+      "page.quality.metric.calibrations.label": "Rerank calibrations",
+      "page.quality.metric.calibrations.hint": "Current policy reranks by relevance and never filters by score; shown for context only.",
+      "page.quality.metric.vectorGenerations.label": "Vector generations",
+      "page.quality.metric.vectorGenerations.hint": "Generations left by old embedding models; more than one wastes disk.",
+      "page.quality.metric.goldenHit5.label": "Golden hit rate @5",
+      "page.quality.metric.goldenHit5.hint": "Share of eval questions whose correct answer appears in the top 5.",
+      "page.quality.metric.goldenMrr.label": "Golden MRR",
+      "page.quality.metric.goldenMrr.hint": "Higher when the right answer ranks nearer the top; the maximum is 1.",
+      "page.quality.metric.searchCalls7d.label": "Searches (7d)",
+      "page.quality.metric.searchCalls7d.hint": "Times the model called memory_search on its own.",
+      "page.quality.metric.searchZeroRate7d.label": "Empty searches",
+      "page.quality.metric.searchZeroRate7d.hint": "Share of searches that returned no fact at all.",
+      "page.quality.metric.searchDegradedRate7d.label": "Degraded searches",
+      "page.quality.metric.searchDegradedRate7d.hint": "Share of searches where a configured vector or rerank channel failed; above 20% is worth a look.",
+      "page.quality.metric.searchAvgMs7d.label": "Average search latency",
+      "page.quality.metric.searchAvgMs7d.hint": "Mean end-to-end time of one memory_search call.",
+      "page.quality.metric.dbBytes.label": "Database size",
+      "page.quality.metric.dbBytes.hint": "Fact library file size, mostly the vector table.",
     };
 
     const useState = react.useState;
@@ -3321,6 +3540,8 @@ window.__ModuleLoader__.load({
         // The dream tab is a review surface: loaded on entry, after every action,
         // and never polled — a classic pass is minutes apart.
         dream: { loading: false, data: null, error: null, focus: "", busy: "", open: "", openNote: "", notePage: 1, indexPage: 1, archivedPage: 1, draftTitle: "", draftBody: "", notice: null, confirmBackfill: false },
+        // Weekly quality: report + saved AI advice + in-flight analysis state.
+        quality: { loading: false, data: null, error: null, busy: "", adviceError: "", adviceCode: "" },
         status: null,
         // "New since you last looked", frozen at the moment the queue was opened:
         // marking it seen clears the server-side count, so the page keeps its own
@@ -3350,6 +3571,11 @@ window.__ModuleLoader__.load({
       let timelineRequest = 0;
       let todosRequest = 0;
       let dreamsRequest = 0;
+      let qualityRequest = 0;
+      let qualityAdviceRequest = 0;
+      // Signature of the report we already auto-analyzed in this page session:
+      // a missing or failed advice must not re-trigger a model call on every open.
+      let qualityAutoTried = "";
 
       const refreshStatus = () =>
         postJson("status", {}).then((payload) => {
@@ -3555,6 +3781,8 @@ window.__ModuleLoader__.load({
         // nodes" happened once.
         if (tab === "graph") loadGraph(state.graph.entity || "", state.graph.view);
         if (tab === "dream") loadDreams({ force: true });
+        // The report is recomputed on every entry; it is cheap and always current.
+        if (tab === "quality") loadQuality();
         if (tab === "timeline") loadTimeline({ force: true });
         if (tab === "todos") loadTodos({ force: true });
         if (tab === "queue") {
@@ -4077,6 +4305,61 @@ window.__ModuleLoader__.load({
         });
       };
 
+      // Weekly quality report: recomputed server-side and saved as a dated snapshot;
+      // any saved AI advice comes back only while it still matches the metrics.
+      const loadQuality = () => {
+        const ticket = (qualityRequest += 1);
+        const current = store.getSnapshot().quality;
+        patch({ quality: { ...current, loading: true, error: null } });
+        return postJson("quality", {}).then((payload) => {
+          if (ticket !== qualityRequest) return payload;
+          const now = store.getSnapshot().quality;
+          patch({
+            quality: {
+              ...now,
+              loading: false,
+              error: payload.ok ? null : payload.error || "failed",
+              data: payload.ok ? payload : null,
+            },
+          });
+          // Nothing current to show yet: ask the model once for this report shape.
+          const signature = payload.ok ? String(payload.report?.signature ?? "") : "";
+          if (signature !== "" && !payload.advice && signature !== qualityAutoTried) {
+            qualityAutoTried = signature;
+            generateQualityAdvice();
+          }
+          return payload;
+        });
+      };
+
+      const generateQualityAdvice = () => {
+        const current = store.getSnapshot().quality;
+        if (current.busy !== "") return Promise.resolve();
+        const ticket = (qualityAdviceRequest += 1);
+        patch({ quality: { ...current, busy: "advice", adviceError: "", adviceCode: "" } });
+        const lang = String(dateLocale()).toLowerCase().startsWith("en") ? "en" : "zh";
+        return postJson("quality-advice", { lang }, { timeoutMs: 180000 }).then((payload) => {
+          if (ticket !== qualityAdviceRequest) return payload;
+          const now = store.getSnapshot().quality;
+          if (payload.ok && payload.advice) {
+            patch({
+              quality: {
+                ...now,
+                busy: "",
+                adviceError: "",
+                adviceCode: "",
+                data: now.data
+                  ? { ...now.data, report: payload.report ?? now.data.report, advice: payload.advice, staleAdvice: null }
+                  : now.data,
+              },
+            });
+          } else {
+            patch({ quality: { ...now, busy: "", adviceError: payload.error || "failed", adviceCode: String(payload.code || "") } });
+          }
+          return payload;
+        });
+      };
+
       // A manual run ignores every threshold, so "skipped" has to say why: a
       // silent no-op reads as a broken button.
       const runDreamNow = () => {
@@ -4240,12 +4523,16 @@ window.__ModuleLoader__.load({
           timelineRequest += 1;
           todosRequest += 1;
           dreamsRequest += 1;
+          qualityRequest += 1;
+          qualityAdviceRequest += 1;
         },
         // Called after a factory reset: the page must drop every cached list and
         // projection instead of showing the store it had before the wipe.
         afterWipe: () => {
+          qualityAutoTried = "";
           patch({
             detail: null,
+            quality: { loading: false, data: null, error: null, busy: "", adviceError: "", adviceCode: "" },
             proposalFilter: { source: "all", confidence: "all" },
             facts: { loading: true, items: [], error: null, hasMore: false },
             proposals: { loading: false, items: [], error: null },
@@ -4312,6 +4599,8 @@ window.__ModuleLoader__.load({
           resumeQueuePolling,
           indexVectors,
           loadDreams: () => loadDreams({ force: true }),
+          loadQuality,
+          generateQualityAdvice,
           runDream: runDreamNow,
           acceptDream,
           rejectDream,
@@ -8122,6 +8411,259 @@ window.__ModuleLoader__.load({
       });
     }
 
+    // Weekly quality report: threshold cards first, then reference numbers and the
+    // model's recommendations. Everything shown comes from the latest /quality
+    // payload; the page never keeps a report that the server no longer agrees with.
+    const QUALITY_PERCENT = new Set(["goldenHit5", "goldenMrr", "searchZeroRate7d", "searchDegradedRate7d"]);
+
+    function qualityFormatBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(1) + " GB";
+      return (n / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    function qualityFormatValue(key, value) {
+      if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+      if (key === "dbBytes") return qualityFormatBytes(value);
+      if (key === "searchAvgMs7d") return String(value) + " ms";
+      if (QUALITY_PERCENT.has(key)) return (Number(value) * 100).toFixed(1) + "%";
+      return Number.isInteger(Number(value)) ? String(value) : String(Math.round(Number(value) * 1000) / 1000);
+    }
+
+    function qualityFormatDelta(key, metric, report) {
+      const delta = metric?.delta;
+      if (delta === null || delta === undefined) {
+        return report?.detail?.previousReport ? "page.quality.flat" : "page.quality.noPrev";
+      }
+      if (delta === 0) return "page.quality.flat";
+      const abs = Math.abs(delta);
+      const sign = delta > 0 ? "+" : "-";
+      let text;
+      if (key === "dbBytes") text = sign + qualityFormatBytes(abs);
+      else if (key === "searchAvgMs7d") text = sign + String(abs) + " ms";
+      else if (QUALITY_PERCENT.has(key)) text = sign + (abs * 100).toFixed(1) + "pp";
+      else text = sign + String(abs);
+      return { key: "page.quality.vsPrev", params: { delta: text } };
+    }
+
+    function QualityPanel({ quality, t, zone, actions }) {
+      const data = quality.data;
+      const report = data?.report ?? null;
+      const advice = data?.advice ?? null;
+      const stale = data?.staleAdvice ?? null;
+      const busy = quality.busy === "advice";
+      if (!report) {
+        if (quality.error) {
+          return jsx("div", { className: "FM_pgQuality", children: jsx(LoadError, { error: quality.error, t, onRetry: () => actions.loadQuality() }) });
+        }
+        return jsx("div", { className: "FM_pgQuality", children: jsx("p", { className: "FM_pgMuted", children: t("page.loading") }) });
+      }
+      const metrics = report.metrics || {};
+      const keys = Object.keys(metrics);
+      const judged = keys.filter((key) => metrics[key] && metrics[key].pass !== null && metrics[key].pass !== undefined);
+      const info = keys.filter((key) => metrics[key] && (metrics[key].pass === null || metrics[key].pass === undefined));
+      const failing = judged.filter((key) => metrics[key].pass === false);
+      const passing = judged.length - failing.length;
+      const failed = failing.length > 0 || report.status === "FAIL";
+      const deltaOf = (key) => {
+        const shown = qualityFormatDelta(key, metrics[key], report);
+        if (typeof shown === "string") return t(shown);
+        return t(shown.key, shown.params);
+      };
+      const copyCommand = (text) => {
+        const clip = typeof navigator !== "undefined" && navigator ? navigator.clipboard : null;
+        if (clip && typeof clip.writeText === "function") {
+          clip.writeText(text).then(() => actions.notifyCopied()).catch(() => actions.notifyCopyFailed());
+        } else {
+          actions.notifyCopyFailed();
+        }
+      };
+      const metricCard = (key, informational) => {
+        const metric = metrics[key] || {};
+        const bad = metric.pass === false;
+        return jsxs(
+          "article",
+          {
+            className: "FM_pgQCard" + (bad ? " FM_pgQCard_fail" : ""),
+            children: [
+              jsxs("div", {
+                className: "FM_pgQCardTop",
+                children: [
+                  jsx("span", { className: "FM_pgQLabel", children: t("page.quality.metric." + key + ".label") }),
+                  informational
+                    ? null
+                    : jsx("span", {
+                        className: "FM_pgPill " + (bad ? "FM_pgPill_danger" : "FM_pgPill_ok"),
+                        children: t(bad ? "page.quality.fail" : "page.quality.pass"),
+                      }),
+                ],
+              }),
+              jsx("strong", { className: informational ? "FM_pgQValue FM_pgQValue_info" : "FM_pgQValue", children: qualityFormatValue(key, metric.value) }),
+              jsx("div", { className: "FM_pgQDelta", children: deltaOf(key) }),
+              jsx("p", { className: "FM_pgQHint", children: t("page.quality.metric." + key + ".hint") }),
+            ],
+          },
+          key,
+        );
+      };
+      const adviceButton = (primary) =>
+        jsx("button", {
+          className: primary ? "FM_pgPrimary" : "FM_pgGhost",
+          type: "button",
+          disabled: busy || quality.loading,
+          onClick: () => actions.generateQualityAdvice(),
+          children: busy ? t("page.quality.aiBusyShort") : t(advice ? "page.quality.aiRegenerate" : "page.quality.aiGenerate"),
+        });
+      const adviceItems = Array.isArray(advice?.items) ? advice.items : [];
+      let adviceBody;
+      if (busy) {
+        adviceBody = [
+          jsx("div", { className: "FM_pgQBusy", key: "busy", children: t("page.quality.aiBusy") }),
+        ];
+      } else if (quality.adviceError) {
+        adviceBody = [
+          jsxs("div", { className: "FM_pgQWarn", key: "err", children: [
+            jsx("span", { children: quality.adviceError }),
+            jsx("button", { className: "FM_pgMiniBtn", type: "button", onClick: () => actions.generateQualityAdvice(), children: t("page.quality.aiGenerate") }),
+          ] }),
+          quality.adviceCode === "no_model" ? jsx("p", { className: "FM_pgQNote", children: t("page.quality.noModelHint") }) : null,
+        ];
+      } else if (advice) {
+        const mismatch = advice.reportStatus && report.status && advice.reportStatus !== report.status;
+        adviceBody = [
+          mismatch ? jsx("div", { className: "FM_pgQWarn", key: "mismatch", children: t("page.quality.aiStatusMismatch") }) : null,
+          advice.summary ? jsx("p", { className: "FM_pgQSummary", key: "summary", children: advice.summary }) : null,
+          adviceItems.length === 0
+            ? jsx("p", { className: "FM_pgQNote", key: "none", children: t("page.quality.aiNoItems") })
+            : jsx("div", { className: "FM_pgQAdviceList", key: "list", children: adviceItems.map((item, index) => {
+                const sev = ["high", "medium", "low", "info"].includes(item.severity) ? item.severity : "info";
+                return jsxs("article", {
+                  className: "FM_pgQAdviceCard",
+                  children: [
+                    jsxs("div", { className: "FM_pgQAdviceCardHead", children: [
+                      jsx("span", { className: "FM_pgPill FM_pgQSev_" + sev, children: t("page.quality.severity." + sev) }),
+                      jsx("strong", { children: item.title }),
+                    ] }),
+                    item.evidence ? jsxs("p", { className: "FM_pgQAdviceText", children: [jsx("span", { className: "FM_pgQLab", children: t("page.quality.evidence") }), " ", item.evidence] }) : null,
+                    item.advice ? jsxs("p", { className: "FM_pgQAdviceText", children: [jsx("span", { className: "FM_pgQLab", children: t("page.quality.advice") }), " ", item.advice] }) : null,
+                    item.command ? jsxs("div", { className: "FM_pgQCommandWrap", children: [
+                      jsx("code", { className: "FM_pgQCommand", children: item.command }),
+                      jsx("button", { className: "FM_pgMiniBtn", type: "button", onClick: () => copyCommand(item.command), children: t("page.quality.copy") }),
+                    ] }) : null,
+                  ],
+                }, index);
+              }) }),
+          advice.model || advice.generatedAt
+            ? jsx("p", { className: "FM_pgQNote", children: [
+                advice.model ? t("page.quality.aiModel", { model: advice.model }) : "",
+                advice.model && advice.generatedAt ? " · " : "",
+                advice.generatedAt ? t("page.quality.aiTime", { time: shortTime(advice.generatedAt, zone) }) : "",
+              ].join("") })
+            : null,
+        ];
+      } else if (stale) {
+        adviceBody = [
+          jsxs("div", { className: "FM_pgQStale", key: "stale", children: [
+            jsx("strong", { children: t("page.quality.aiStale") }),
+            stale.generatedAt ? jsx("span", { children: t("page.quality.aiStaleAt", { time: shortTime(stale.generatedAt, zone) }) }) : null,
+          ] }),
+          jsx("div", { className: "FM_pgQAdviceEmpty", children: [
+            jsx("strong", { className: "FM_pgQEmptyTitle", children: t("page.quality.aiEmptyTitle") }),
+            jsx("p", { children: t("page.quality.aiEmptyHint") }),
+            adviceButton(true),
+          ] }),
+        ];
+      } else {
+        adviceBody = [
+          jsxs("div", { className: "FM_pgQAdviceEmpty", key: "empty", children: [
+            jsx("strong", { className: "FM_pgQEmptyTitle", children: t("page.quality.aiEmptyTitle") }),
+            jsx("p", { children: t("page.quality.aiEmptyHint") }),
+            adviceButton(true),
+          ] }),
+        ];
+      }
+      return jsxs("div", {
+        className: "FM_pgQuality",
+        children: [
+          jsxs("section", {
+            className: "FM_pgQHero" + (failed ? " FM_pgQHeroBad" : " FM_pgQHeroOk"),
+            children: [
+              jsxs("div", { className: "FM_pgQHeroMain", children: [
+                jsx("span", { className: "FM_pgQHeroBadge", children: t(failed ? "page.quality.fail" : "page.quality.pass") }),
+                jsx("h2", { className: "FM_pgQHeroTitle", children: t(failed ? "page.quality.needAttention" : "page.quality.allGood", { n: failing.length }) }),
+                jsx("p", { className: "FM_pgQHeroSub", children: t("page.quality.subtitle") }),
+                jsxs("div", { className: "FM_pgQMeta", children: [
+                  jsx("span", { children: t("page.quality.checks", { pass: passing, total: judged.length }) }),
+                  jsx("span", { className: "FM_pgQDot", children: "·" }),
+                  jsx("span", { children: t("page.quality.updated", { time: shortTime(report.generatedAt, zone) }) }),
+                ] }),
+              ] }),
+              jsxs("div", { className: "FM_pgQHeroActions", children: [
+                jsx("button", { className: "FM_pgGhost", type: "button", disabled: quality.loading || busy, onClick: () => actions.loadQuality(), children: quality.loading ? t("page.loading") : t("page.quality.refresh") }),
+                adviceButton(true),
+              ] }),
+            ],
+          }),
+          failing.length > 0
+            ? jsxs("section", {
+                className: "FM_pgQSection",
+                children: [
+                  jsx("div", { className: "FM_pgQSectionHead", children: jsx("h3", { className: "FM_pgQSectionTitle", children: t("page.quality.attentionTitle") }) }),
+                  jsxs("div", { className: "FM_pgQAttention", children: [
+                    jsx("p", { className: "FM_pgQAttentionHint", children: t("page.quality.attentionHint") }),
+                    jsx("div", { className: "FM_pgQAttentionList", children: failing.map((key) => jsxs("div", { className: "FM_pgQAttentionRow", children: [
+                      jsx("span", { className: "FM_pgPill FM_pgPill_danger", children: t("page.quality.fail") }),
+                      jsx("strong", { children: t("page.quality.metric." + key + ".label") }),
+                      jsx("span", { className: "FM_pgQValue", children: qualityFormatValue(key, metrics[key].value) }),
+                      jsx("span", { className: "FM_pgQHint", children: t("page.quality.metric." + key + ".hint") }),
+                      jsx("span", { className: "FM_pgQDelta", children: deltaOf(key) }),
+                    ] }, key)) }),
+                  ] }),
+                ],
+              })
+            : null,
+          jsxs("section", {
+            className: "FM_pgQSection",
+            children: [
+              jsxs("div", { className: "FM_pgQSectionHead", children: [
+                jsx("h3", { className: "FM_pgQSectionTitle", children: t("page.quality.metricsTitle") }),
+                jsx("span", { className: "FM_pgQSectionMeta", children: t("page.quality.metricsMeta", { pass: passing, total: judged.length }) }),
+              ] }),
+              jsx("div", { className: "FM_pgQGrid", children: judged.map((key) => metricCard(key, false)) }),
+            ],
+          }),
+          info.length > 0
+            ? jsxs("section", {
+                className: "FM_pgQSection",
+                children: [
+                  jsx("div", { className: "FM_pgQSectionHead", children: jsx("h3", { className: "FM_pgQSectionTitle", children: t("page.quality.infoTitle") }) }),
+                  jsx("div", { className: "FM_pgQGrid", children: info.map((key) => metricCard(key, true)) }),
+                ],
+              })
+            : null,
+          jsxs("section", {
+            className: "FM_pgQSection",
+            children: [
+              jsx("div", { className: "FM_pgQSectionHead", children: jsx("h3", { className: "FM_pgQSectionTitle", children: t("page.quality.aiTitle") }) }),
+              jsxs("article", {
+                className: "FM_pgQAdvice",
+                children: [
+                  jsxs("div", { className: "FM_pgQAdviceHead", children: [
+                    jsxs("div", { className: "FM_pgQAdviceHeadText", children: [
+                      jsx("strong", { className: "FM_pgQAdviceTitle", children: t("page.quality.aiTitle") }),
+                      jsx("p", { className: "FM_pgQAttentionHint", children: t("page.quality.aiHint") }),
+                    ] }),
+                    adviceButton(false),
+                  ] }),
+                  adviceBody,
+                ],
+              }),
+            ],
+          }),
+        ],
+      });
+    }
+
     function MemoryPage(props) {
       const state = props.useMemoryPage((snapshot) => snapshot);
       const { t, actions } = props;
@@ -8152,6 +8694,8 @@ window.__ModuleLoader__.load({
         // Dreams waiting for review are the only human decision the layer needs;
         // active notes are reference material and must not inflate the badge.
         { id: "dream", label: t("page.tab.dream"), count: status?.dream?.counts?.pending ?? 0 },
+        // Weekly health: the badge is the number of metrics outside thresholds.
+        { id: "quality", label: t("page.tab.quality"), count: null },
       ];
       // The digest is the controller's snapshot, not a derived count: marking the
       // queue seen zeroes the server side on the very next refresh.
@@ -8346,7 +8890,7 @@ window.__ModuleLoader__.load({
                   "aria-selected": state.tab === tab.id,
                   onClick: () => actions.setTab(tab.id),
                   children: [
-                    jsx(Glyph, { kind: tab.id === "facts" ? "layers" : tab.id === "timeline" ? "clock" : tab.id === "todos" ? "check" : tab.id === "graph" ? "graph" : tab.id === "proposals" ? "spark" : tab.id === "queue" ? "clock" : "alert", size: 15 }),
+                    jsx(Glyph, { kind: tab.id === "facts" ? "layers" : tab.id === "timeline" ? "clock" : tab.id === "todos" ? "check" : tab.id === "graph" ? "graph" : tab.id === "proposals" ? "spark" : tab.id === "queue" ? "clock" : tab.id === "quality" ? "check" : "alert", size: 15 }),
                     tab.label,
                     tab.count === null ? null : jsx("span", { className: "FM_pgTabCount", children: tab.count }),
                   ],
@@ -8705,6 +9249,7 @@ window.__ModuleLoader__.load({
                     : null,
                   state.tab === "queue" ? jsx(QueuePanel, { queue: state.queue, t, zone, actions }) : null,
                   state.tab === "dream" ? jsx(DreamPanel, { dream: state.dream, t, zone, actions }) : null,
+                  state.tab === "quality" ? jsx(QualityPanel, { quality: state.quality, t, zone, actions }) : null,
                 ],
               }),
               state.detail

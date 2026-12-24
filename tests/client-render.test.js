@@ -542,3 +542,63 @@ test("proposal filters narrow by source and confidence without changing the queu
   assert.equal(proposalKindLabel((key) => key, "brand_new"), "brand_new");
   assert.equal(proposalKindLabel(() => undefined, "brand_new"), "brand_new", "a missing translation does not erase the label");
 });
+
+test("QualityPanel shows the verdict, cards, advice and its states", () => {
+  const start = source.indexOf("const QUALITY_PERCENT");
+  const end = source.indexOf("function MemoryPage(", start);
+  assert.ok(start > 0 && end > start, "QualityPanel block exists");
+  const errStart = source.indexOf("function loadErrorText(");
+  const errEnd = source.indexOf("function StatusPill(", errStart);
+  const errHelpers = source.slice(errStart, errEnd);
+  const jsx = (type, props) => ({ type, props });
+  const jsxs = jsx;
+  const factory = new Function("jsx", "jsxs", "LoadError", "shortTime", errHelpers + source.slice(start, end) + "\nreturn QualityPanel;");
+  const QualityPanel = factory(jsx, jsxs, ({ error }) => ({ type: "error", props: { children: String(error) } }), (value) => String(value ?? ""));
+  const texts = (node, out = []) => {
+    if (node === null || node === undefined || typeof node === "boolean") return out;
+    if (typeof node === "string" || typeof node === "number") { out.push(String(node)); return out; }
+    if (Array.isArray(node)) { node.forEach((child) => texts(child, out)); return out; }
+    if (typeof node.type === "function") return texts(node.type(node.props), out);
+    if (node.props && node.props.children !== undefined) texts(node.props.children, out);
+    return out;
+  };
+  const buttons = (node, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (Array.isArray(node)) { node.forEach((child) => buttons(child, out)); return out; }
+    if (node.type === "button") out.push(node);
+    if (node.props && node.props.children !== undefined) buttons(node.props.children, out);
+    return out;
+  };
+  const calls = [];
+  const act = { loadQuality: () => calls.push("load"), generateQualityAdvice: () => calls.push("advice"), notifyCopied: () => {}, notifyCopyFailed: () => {} };
+  const keys = ["activeFacts", "stateMultiValueSlots", "pendingWaiting", "goldenHit5", "dbBytes", "searchAvgMs7d", "searchZeroRate7d"];
+  const metrics = {};
+  for (const key of keys) metrics[key] = { value: key === "goldenHit5" ? 0.956 : key === "dbBytes" ? 48103424 : key === "searchAvgMs7d" ? 123 : key === "stateMultiValueSlots" ? 2 : key === "pendingWaiting" ? 4 : key === "searchZeroRate7d" ? 0.05 : 1200, pass: key === "stateMultiValueSlots" ? false : key === "activeFacts" || key === "searchZeroRate7d" ? null : true, delta: key === "pendingWaiting" ? 2 : null };
+  const report = { stamp: "2026-12-24", generatedAt: "2026-12-24T01:00:00.000Z", signature: "sig1", status: "FAIL", metrics, detail: { previousReport: "2026-12-23-weekly-report.json" } };
+  const advice = { summary: "先处理状态槽", items: [{ severity: "high", title: "修复重复状态", evidence: "stateMultiValueSlots=2", advice: "在面板逐条判断", command: "node scripts/migrate-state-slots.mjs" }], reportStatus: "FAIL", model: "fake/model", generatedAt: "2026-12-24T01:01:00.000Z" };
+  const t = (key, params) => key + (params ? JSON.stringify(params) : "");
+  const base = { loading: false, data: null, error: null, busy: "", adviceError: "", adviceCode: "" };
+  // Loading, first error, and full failure report with advice.
+  assert.ok(texts(QualityPanel({ quality: base, t, actions: act })).includes("page.loading"));
+  assert.ok(texts(QualityPanel({ quality: { ...base, error: "db failure" }, t, actions: act })).length > 0);
+  const full = texts(QualityPanel({ quality: { ...base, data: { report, advice, staleAdvice: null } }, t, actions: act })).join("|");
+  assert.ok(full.includes("page.quality.needAttention"));
+  assert.ok(full.includes("45.9 MB"), "bytes formatted: " + full.slice(0, 400));
+  assert.ok(full.includes("95.6%"));
+  assert.ok(full.includes("+2"), "delta rendered");
+  assert.ok(full.includes("修复重复状态"));
+  assert.ok(full.includes("node scripts/migrate-state-slots.mjs"));
+  // PASS report, stale advice, busy and error states.
+  const pass = { ...report, signature: "sig2", status: "PASS", metrics: { ...metrics, stateMultiValueSlots: { value: 0, pass: true, delta: -2 } } };
+  const passText = texts(QualityPanel({ quality: { ...base, data: { report: pass, advice: null, staleAdvice: { generatedAt: "2026-12-23T01:00:00.000Z", reportDate: "2026-12-23" } } }, t, actions: act })).join("|");
+  assert.ok(passText.includes("page.quality.allGood"));
+  assert.ok(passText.includes("page.quality.aiStale"));
+  assert.ok(texts(QualityPanel({ quality: { ...base, data: { report, advice: null, staleAdvice: null }, busy: "advice" }, t, actions: act })).includes("page.quality.aiBusy"));
+  const noModel = texts(QualityPanel({ quality: { ...base, data: { report, advice: null, staleAdvice: null }, adviceError: "没有可用的模型", adviceCode: "no_model" }, t, actions: act })).join("|");
+  assert.ok(noModel.includes("page.quality.noModelHint"));
+  const btns = buttons(QualityPanel({ quality: { ...base, data: { report, advice: null, staleAdvice: null } }, t, actions: act }));
+  assert.ok(btns.length >= 3);
+  btns.forEach((b) => b.props.onClick && b.props.onClick());
+  assert.ok(calls.includes("load") && calls.includes("advice"));
+});
+

@@ -201,6 +201,8 @@ test("apply registers the six tools, the context and the routes", () => {
       "/api/fact-memory/proposal-reject",
       "/api/fact-memory/proposal-revise",
       "/api/fact-memory/proposals",
+      "/api/fact-memory/quality",
+      "/api/fact-memory/quality-advice",
       "/api/fact-memory/queue",
       "/api/fact-memory/rebuild",
       "/api/fact-memory/resolve",

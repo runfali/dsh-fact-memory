@@ -68,6 +68,16 @@ import { edgeFacts, graphNeighborhood, graphNebula, graphStats } from "./src/gra
 import { calibrate, embeddingFingerprint, indexVectors, rerankFingerprint, saveCalibration } from "./src/semantic.js";
 import { hasCjk, languageDirective, languageSample, sourceLanguage } from "./src/lang.js";
 import { pick, resolveLanguage as configuredLanguage } from "./src/i18n.js";
+import { writeWeeklyReport } from "./src/weekly.js";
+import {
+  QUALITY_ADVICE_SCHEMA,
+  QUALITY_ADVICE_SYSTEM,
+  QUALITY_ADVICE_SYSTEM_EN,
+  buildQualityAdvicePrompt,
+  parseQualityAdvice,
+  readQualityAdvice,
+  writeQualityAdvice,
+} from "./src/quality-advice.js";
 import {
   EXTRACT_SCHEMA,
   EXTRACT_SYSTEM,
@@ -4905,6 +4915,96 @@ function apply(ctx, config) {
           ? { provider: session.provider, model: session.model, reasoningEffort: String(session.reasoningEffort ?? ""), efforts: sessionEfforts }
           : null,
       };
+    },
+  });
+
+  // ── weekly quality report + AI advice ────────────────────────────────
+  // The report is computed from the live store and saved beside the database
+  // (<dataDir>/reports), the same folder the CLI writes by default, so the panel
+  // and the script share history and deltas. Only one advice call runs at a time;
+  // a second tab waits for the first instead of paying for a duplicate model call.
+  let qualityAdviceJob = null;
+  const qualityReportOf = (handle) => {
+    const outDir = join(handle.dir, "reports");
+    const { report, files } = writeWeeklyReport({ db: handle.store.db, dbPath: handle.store.path ?? join(handle.dir, "memory.db"), outDir });
+    return { report, files };
+  };
+  registerJsonRoute(ctx, {
+    path: "/api/fact-memory/quality",
+    build: () => {
+      const cfg = live();
+      const handle = handleFor(cfg);
+      if (!handle.store) return { ok: false, error: handle.error };
+      try {
+        const { report, files } = qualityReportOf(handle);
+        const stored = readQualityAdvice(handle.dir);
+        const current = stored && stored.reportSignature === report.signature ? stored : null;
+        return {
+          ok: true,
+          report,
+          files,
+          advice: current,
+          staleAdvice: stored && !current ? { generatedAt: String(stored.generatedAt ?? ""), reportDate: String(stored.reportDate ?? "") } : null,
+        };
+      } catch (error) {
+        warn(ctx, `dsh-fact-memory: weekly report failed: ${oneLine(error)}`);
+        return { ok: false, error: oneLine(error) };
+      }
+    },
+  });
+  registerJsonRoute(ctx, {
+    path: "/api/fact-memory/quality-advice",
+    build: async (body) => {
+      const cfg = live();
+      const handle = handleFor(cfg);
+      if (!handle.store) return { ok: false, error: handle.error };
+      if (qualityAdviceJob) return qualityAdviceJob;
+      const lang = String(body?.lang ?? "").trim().toLowerCase().startsWith("en") ? "en" : "zh";
+      const job = (async () => {
+        try {
+          let report;
+          try {
+            report = qualityReportOf(handle).report;
+          } catch (error) {
+            return { ok: false, code: "report_failed", error: oneLine(error) };
+          }
+          const provider = await extractionProvider(modelSessionId, cfg);
+          if (!provider) return { ok: false, code: "no_model", error: "没有可用的模型：先配置抽取端点，或在本会话里选一个模型。" };
+          const model = String(provider.provider ?? provider.kind ?? "") + "/" + String(provider.model ?? "");
+          const answer = await callExtractModel(provider, {
+            prompt: buildQualityAdvicePrompt(report, { lang }),
+            system: lang === "en" ? QUALITY_ADVICE_SYSTEM_EN : QUALITY_ADVICE_SYSTEM,
+            schema: QUALITY_ADVICE_SCHEMA,
+            timeoutMs: 120_000,
+            maxTokens: extractBudget(cfg, provider),
+            ...effortArgs(cfg, provider),
+          });
+          const parsed = parseQualityAdvice(answer);
+          const advice = {
+            ...parsed,
+            reportSignature: report.signature,
+            reportDate: report.stamp ?? "",
+            generatedAt: new Date().toISOString(),
+            model,
+            lang,
+            reportStatus: report.status,
+          };
+          let saved = true;
+          try {
+            writeQualityAdvice(handle.dir, advice);
+          } catch (error) {
+            saved = false;
+            warn(ctx, `dsh-fact-memory: quality advice save failed: ${oneLine(error)}`);
+          }
+          return { ok: true, advice, report, saved };
+        } catch (error) {
+          return { ok: false, code: "advice_failed", error: oneLine(error) };
+        } finally {
+          if (qualityAdviceJob === job) qualityAdviceJob = null;
+        }
+      })();
+      qualityAdviceJob = job;
+      return job;
     },
   });
 
